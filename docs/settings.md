@@ -11,7 +11,7 @@ Everything is in `backend-checker.toml`, or the file given with `--config`. A ke
 | `build` | Command to run before starting. Optional |
 | `folder` | Folder the commands run in, relative to the settings file |
 | `share` | Files and folders that aren't in Git but are needed to run, such as `node_modules`, `.venv` or `.env`. Relative to `folder` |
-| `watch` | Automatic checks only run after an edit to one of these files or folders, such as `["src/main", "pom.xml"]`. Relative to `folder`. Without it, any edit counts |
+| `watch` | Automatic checks only run after an edit to one of these files or folders, such as `["src/main", "pom.xml"]`. Relative to `folder`. Without it, any edit counts. `find` uses it too |
 | `env` | Environment variables for the app, on top of the ones you already have set |
 | `openapi` | Path where the app serves its OpenAPI description as JSON |
 | `ready_seconds` | How long to wait for `ready`. 60 by default |
@@ -69,6 +69,17 @@ A saved `{name}` works in `send`, `body`, `form` and headers. If the old version
 - A request that gets another status the second time is listed. It often depends on something that isn't in the recording, such as a login from before.
 - CSS, scripts, images, fonts and `OPTIONS` requests aren't recorded, and a `GET` that got the same answer before isn't either, unless something was written in between.
 - Of the headers, only `Authorization` and the ones that start with `X-` are kept.
+
+## Finding a commit
+
+`backend-checker find <commit>` compares that commit with your current files. If something changed, it runs the version in the middle and goes on with each half that still has a change.
+
+- With `watch` set, commits that don't touch those paths are left out.
+- Merged branches count as one commit, the merge.
+- A commit that doesn't build or start is skipped. If the change could be in it or in the next one, both are listed.
+- A change that was undone later in the range can be missed.
+- Every version gets a copy of the same database, so go back only as far as the old code still works with it.
+- Build output stays in the checkout from one version to the next. If your build tool keeps files that are gone from the source, clean them in `build`.
 
 ## Automatic checks
 
