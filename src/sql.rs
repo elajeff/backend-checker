@@ -8,8 +8,8 @@ static VALUES: LazyLock<Regex> = LazyLock::new(|| {
         r#"(?xs)
         (?<name> "[^"]*")
         | (?<comment> /\*.*?\*/ | --[^\n]*)
-        | [eE]?'(?:[^'\\]|''|\\.)*'
-        | \$\d+
+        | [eE]?'(?<text>(?:[^'\\]|''|\\.)*)'
+        | \$(?<parameter>\d+)
         | \b\d+(?:\.\d+)?\b
         "#,
     )
@@ -35,9 +35,35 @@ pub fn shape(sql: &str) -> Option<String> {
     (!shape.is_empty() && !shape.starts_with("DEALLOCATE")).then(|| shape.to_string())
 }
 
+/// The values that `shape` takes out, in the same order.
+pub fn values(sql: &str, parameters: &[String]) -> Vec<String> {
+    let value = |found: Captures| {
+        if found.name("name").is_some() || found.name("comment").is_some() {
+            return None;
+        }
+        if let Some(text) = found.name("text") {
+            return Some(text.as_str().replace("''", "'"));
+        }
+        let parameter = found.name("parameter").and_then(|number| {
+            parameters.get(number.as_str().parse::<usize>().ok()?.checked_sub(1)?)
+        });
+        Some(parameter.cloned().unwrap_or_else(|| found[0].to_string()))
+    };
+    VALUES.captures_iter(sql).filter_map(value).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lists_the_values() {
+        let sql = "SELECT 'it''s', $2 FROM \"Tag 2\" WHERE id = $1 LIMIT 5 -- 7";
+        assert_eq!(
+            values(sql, &["a".into(), "b".into()]),
+            ["it's", "b", "a", "5"]
+        );
+    }
 
     #[test]
     fn takes_the_values_out() {

@@ -6,12 +6,21 @@ use std::thread::{self, JoinHandle};
 
 use anyhow::Result;
 
+use crate::parameters;
+
 /// Statements between two points where the connection was outside a transaction.
 #[derive(Debug, PartialEq)]
 pub struct Transaction {
     /// The request that was being answered when the first statement was sent.
     pub request: usize,
-    pub statements: Vec<String>,
+    pub statements: Vec<Statement>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Statement {
+    pub sql: String,
+    /// What was sent for `$1`, `$2` and so on.
+    pub parameters: Vec<String>,
 }
 
 /// Sits between the app and Postgres and notes the statements that go through.
@@ -68,11 +77,11 @@ impl Proxy {
 /// Statements of one connection that aren't part of a finished transaction yet.
 #[derive(Default)]
 struct Pending {
-    sending: Vec<(usize, String)>,
+    sending: Vec<(usize, Statement)>,
     /// Statements up to each Query or Sync message. Postgres answers every one of those with a
     /// ReadyForQuery, which says whether a transaction is still open.
-    batches: VecDeque<Vec<(usize, String)>>,
-    transaction: Vec<(usize, String)>,
+    batches: VecDeque<Vec<(usize, Statement)>>,
+    transaction: Vec<(usize, Statement)>,
 }
 
 impl Pending {
@@ -87,7 +96,10 @@ impl Pending {
         let request = statements.first()?.0;
         Some(Transaction {
             request,
-            statements: statements.into_iter().map(|(_, sql)| sql).collect(),
+            statements: statements
+                .into_iter()
+                .map(|(_, statement)| statement)
+                .collect(),
         })
     }
 }
@@ -140,27 +152,40 @@ fn read_statements(
     let mut prepared = HashMap::new();
     loop {
         let (header, body) = read_message(&mut client)?;
-        let mut texts = body.split(|byte| *byte == 0);
-        let mut text = || String::from_utf8_lossy(texts.next().unwrap_or_default()).into_owned();
+        let mut rest = &body[..];
+        let mut text = || {
+            let end = rest.iter().position(|byte| *byte == 0);
+            let (text, after) = rest.split_at(end.unwrap_or(rest.len()));
+            rest = after.get(1..).unwrap_or_default();
+            String::from_utf8_lossy(text).into_owned()
+        };
         let request = log.lock().unwrap().request;
         match header[0] {
             // Query
             b'Q' => {
                 let mut pending = pending.lock().unwrap();
-                pending.sending.push((request, text()));
+                let parameters = Vec::new();
+                let sql = text();
+                pending
+                    .sending
+                    .push((request, Statement { sql, parameters }));
                 let batch = std::mem::take(&mut pending.sending);
                 pending.batches.push_back(batch);
             }
-            // Parse: statement name, SQL
+            // Parse: statement name, SQL, types
             b'P' => {
-                prepared.insert(text(), text());
+                let (name, sql) = (text(), text());
+                let types = parameters::types(rest);
+                prepared.insert(name, (sql, types));
             }
-            // Bind: portal name, statement name
+            // Bind: portal name, statement name, parameters
             b'B' => {
-                let _portal = text();
-                if let Some(sql) = prepared.get(&text()) {
-                    let sql = String::clone(sql);
-                    pending.lock().unwrap().sending.push((request, sql));
+                let (_portal, name) = (text(), text());
+                if let Some((sql, types)) = prepared.get(&name) {
+                    let sql = sql.clone();
+                    let parameters = parameters::read(rest, types).unwrap_or_default();
+                    let statement = Statement { sql, parameters };
+                    pending.lock().unwrap().sending.push((request, statement));
                 }
             }
             // Sync and FunctionCall
@@ -214,18 +239,25 @@ fn read_body(from: &mut impl Read, length: [u8; 4]) -> io::Result<Vec<u8>> {
 mod tests {
     use super::*;
 
+    fn statement(sql: &str) -> Statement {
+        Statement {
+            sql: sql.into(),
+            parameters: Vec::new(),
+        }
+    }
+
     #[test]
     fn groups_statements_by_transaction() {
         let mut pending = Pending::default();
         for (request, sql) in [(3, "BEGIN"), (3, "INSERT"), (4, "COMMIT"), (5, "SELECT")] {
-            pending.batches.push_back(vec![(request, sql.into())]);
+            pending.batches.push_back(vec![(request, statement(sql))]);
         }
         assert_eq!(pending.ready_for_query(b'T'), None);
         assert_eq!(pending.ready_for_query(b'T'), None);
         let transaction = |request, statements: &[&str]| {
             Some(Transaction {
                 request,
-                statements: statements.iter().map(|sql| sql.to_string()).collect(),
+                statements: statements.iter().map(|sql| statement(sql)).collect(),
             })
         };
         // The commit came during request 4, but the work belongs to request 3.

@@ -78,8 +78,11 @@ fn lines(changes: &[Difference], full_sql: bool) -> Vec<String> {
         .map(|(change, text)| {
             // Two statements can differ only in their columns.
             let same = short.iter().filter(|other| *other == text).count();
-            match change.kind {
+            match &change.kind {
                 Kind::Statements(count) if same == 1 => format!("{count:+}x {text}"),
+                Kind::Value { change, statement } => {
+                    format!("{change} in {}", without_columns(statement))
+                }
                 _ => change.text.clone(),
             }
         })
@@ -111,6 +114,7 @@ fn rank(changes: &[Difference]) -> usize {
         match change.kind {
             Kind::Answer => return 0,
             Kind::Statements(count) => more += count,
+            Kind::Value { .. } => more += 1,
         }
     }
     if changes.iter().any(|change| writes(&change.place)) {
