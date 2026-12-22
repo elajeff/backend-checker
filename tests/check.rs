@@ -225,7 +225,7 @@ fn add_database(project: &Project, name: &str) -> Client {
 fn gives_each_version_its_own_copy_of_the_database() {
     let routes = r#"{
         "GET /health": { "status": 200 },
-        "POST /notes": { "status": 201, "sql": ["INSERT INTO notes (title) VALUES ('a') RETURNING id"] },
+        "POST /notes": { "status": 201, "sql": ["INSERT INTO notes (title) VALUES ('a')"] },
         "GET /notes": { "status": 200, "sql": ["SELECT title FROM notes"] }
     }"#;
     let requests =
@@ -242,9 +242,39 @@ fn gives_each_version_its_own_copy_of_the_database() {
     // Both versions got the ids 1 and 2, so only the changed query shows up.
     assert_eq!(
         text,
-        "GET /notes\n  0.0: \"a\" -> \"1\"\n  1.0: \"a\" -> \"2\"\n\n1 of 3 requests changed\n"
+        "GET /notes
+  0.0: \"a\" -> \"1\"
+  1.0: \"a\" -> \"2\"
+  +1x SELECT id FROM notes
+  -1x SELECT title FROM notes
+
+1 of 3 requests changed
+"
     );
 
     let copies = "SELECT 1 FROM pg_database WHERE datname LIKE 'bc_copies_%'";
     assert!(postgres.query(copies, &[]).unwrap().is_empty());
+}
+
+#[test]
+#[ignore = "needs TEST_DATABASE_URL"]
+fn shows_queries_that_changed_behind_the_same_answer() {
+    let routes = r#"{
+        "GET /health": { "status": 200 },
+        "POST /notes": { "status": 201, "sql": ["BEGIN", "INSERT INTO notes (title) VALUES ('a')", "COMMIT"] }
+    }"#;
+    let requests = "[[request]]\nsend = \"POST /notes\"\n";
+    let project = Project::new("queries", requests, routes);
+    add_database(&project, "bc_queries");
+    let edited = routes
+        .replace(r#""BEGIN", "#, "")
+        .replace(r#", "COMMIT""#, "");
+    project.write("routes.json", &edited);
+
+    let output = project.check();
+    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    assert_eq!(
+        text,
+        "POST /notes\n  -1x BEGIN\n  -1x COMMIT\n\n1 of 1 requests changed\n"
+    );
 }

@@ -3,7 +3,7 @@
 //!
 //! { "GET /health": { "status": 200, "body": {} } }
 //!
-//! `sql` is a list of statements to run, and the rows they return become the body.
+//! `sql` is a list of statements to run, and the rows a SELECT returns become the body.
 //! The port goes into `port.txt`. `needs` is text the request has to contain, or it gets a 401. `cookie` sets a cookie. Status 0
 //! closes the connection without an answer.
 
@@ -75,10 +75,16 @@ fn answer(stream: TcpStream, routes: &Value, database: Option<&mut Client>) {
     .unwrap();
 }
 
+/// Reads with a plain query and writes with a prepared statement, to cover both protocols.
 fn rows(database: &mut Client, statements: &[Value]) -> Value {
     let mut rows = Vec::new();
     for statement in statements {
-        for message in database.simple_query(statement.as_str().unwrap()).unwrap() {
+        let statement = statement.as_str().unwrap();
+        if !statement.starts_with("SELECT") {
+            database.execute(statement, &[]).unwrap();
+            continue;
+        }
+        for message in database.simple_query(statement).unwrap() {
             if let SimpleQueryMessage::Row(row) = message {
                 rows.push((0..row.len()).map(|i| json!(row.get(i))).collect::<Value>());
             }
