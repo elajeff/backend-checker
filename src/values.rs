@@ -14,6 +14,7 @@ static CHANGING: LazyLock<Regex> = LazyLock::new(|| {
         (?<id> [0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})
         | (?<time> (?<year>\d{4})-(?<month>\d\d)-(?<day>\d\d)(?<gap>[T\ ])
             (?<hour>\d\d):(?<minute>\d\d)(:(?<second>\d\d(\.\d+)?))?(?<zone>Z|[+-]\d\d(:?\d\d)?)?)
+        | (?<header_day>\d\d)\ (?<header_month>[A-Z][a-z]{2})\ (?<header_year>\d{4})\ (?<clock>\d\d:\d\d:\d\d)
         | eyJ[\w-]+\.(?<claims>[\w-]+)\.[\w-]+
         | \b(?<epoch>\d{10})(?<fraction>\d{3}|\d{6}|\.\d+)?\b
         ",
@@ -151,6 +152,13 @@ fn seconds(found: &Captures) -> Option<f64> {
     if let Some(epoch) = number("epoch") {
         return Some(epoch);
     }
+    if let Some(clock) = found.name("clock") {
+        const MONTHS: &str = "JanFebMarAprMayJunJulAugSepOctNovDec";
+        let month = MONTHS.find(&found["header_month"])? / 3 + 1;
+        let (year, day) = (&found["header_year"], &found["header_day"]);
+        let text = format!("{year}-{month:02}-{day} {}", clock.as_str());
+        return seconds(&CHANGING.captures(&text)?);
+    }
     let (year, month, day) = (number("year")?, number("month")?, number("day")?);
     // Counted from March, so the leap day is the last one of the year.
     let (year, month) = match month < 3.0 {
@@ -228,6 +236,9 @@ mod tests {
         let mut values = values(&fixed);
         assert!(values.same("2026-12-22T10:00:01.123Z", "2026-12-22T10:00:06Z"));
         assert!(values.same("1797933601", "1797933606"));
+        // A cookie that expires. The weekday isn't part of it.
+        assert!(values.same("22 Dec 2026 10:00:01 GMT", "22 Dec 2026 10:00:06 GMT"));
+        assert!(!values.same("22 Dec 2026 10:00:01 GMT", "22 Jan 2027 10:00:06 GMT"));
         assert!(values.same("1797933601123", "1797933606123"));
         // A deadline 6 hours from now, and then 24.
         assert!(!values.same("2026-12-22 16:00:01", "2026-12-23 10:00:06"));

@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use serde_json::Value;
 
@@ -11,6 +11,7 @@ use crate::values::{self, Values};
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
     Answer,
+    Header,
     /// How many more or fewer times the statement was sent.
     Statements(i32),
     /// The same statement, but with another value in it.
@@ -105,6 +106,7 @@ fn compare_answers(old: &Answer, new: &Answer, values: &mut Values) -> Vec<Diffe
     if old.status.is_none() || new.status.is_none() {
         return found;
     }
+    compare_headers(&old.headers, &new.headers, values, &mut found);
     // In a fixed order, since equal changes are only grouped if they're listed the same way.
     let parsed = |body: &str| {
         serde_json::from_str(body).map(|mut body: Value| {
@@ -123,6 +125,56 @@ fn compare_answers(old: &Answer, new: &Answer, values: &mut Values) -> Vec<Diffe
         ),
     }
     found
+}
+
+type Headers = BTreeMap<String, String>;
+
+fn compare_headers(
+    old: &[(String, String)],
+    new: &[(String, String)],
+    values: &mut Values,
+    found: &mut Vec<Difference>,
+) {
+    let (old, new) = (by_place(old), by_place(new));
+    let places: BTreeSet<_> = old.keys().chain(new.keys()).collect();
+    for place in places {
+        let text = match (old.get(place), new.get(place)) {
+            (Some(old), Some(new)) if values.same(old, new) => continue,
+            (Some(old), Some(new)) => format!("{place}: {} -> {}", cut(old), cut(new)),
+            (Some(old), None) if old.is_empty() => format!("{place} is gone"),
+            (Some(old), None) => format!("{place} is gone, was {}", cut(old)),
+            (None, Some(new)) if !new.is_empty() => format!("{place} is new: {}", cut(new)),
+            (None, _) => format!("{place} is new"),
+        };
+        found.push(Difference {
+            kind: Kind::Header,
+            ..Difference::new(place, text)
+        });
+    }
+}
+
+/// A cookie's value and each of its options get their own place, since only the value is
+/// different in every run.
+fn by_place(headers: &[(String, String)]) -> Headers {
+    let mut places = Headers::new();
+    for (name, value) in headers {
+        if name != "set-cookie" {
+            let values = places.entry(format!("header {name}")).or_default();
+            *values += if values.is_empty() { "" } else { ", " };
+            *values += value;
+            continue;
+        }
+        let mut parts = value
+            .split(';')
+            .map(|part| part.trim().split_once('=').unwrap_or((part.trim(), "")));
+        let (cookie, content) = parts.next().unwrap_or_default();
+        places.insert(format!("cookie {cookie}"), content.into());
+        for (option, setting) in parts {
+            let option = option.to_lowercase();
+            places.insert(format!("cookie {cookie} {option}"), setting.into());
+        }
+    }
+    places
 }
 
 /// Statements that were sent more or less often, or with other values.
@@ -325,6 +377,7 @@ mod tests {
     fn differences(old: &str, new: &str) -> Vec<String> {
         let answer = |body: &str| Answer {
             status: Some(200),
+            headers: Vec::new(),
             body: body.into(),
             not_saved: Vec::new(),
         };
@@ -370,9 +423,33 @@ mod tests {
         );
     }
 
+    #[test]
+    fn compares_headers_and_cookie_options() {
+        let headers = |cookie: &str, location: &str| {
+            [("location", location), ("set-cookie", cookie)]
+                .map(|(name, value)| (name.to_string(), value.to_string()))
+        };
+        let old = headers("sid=1; Path=/; HttpOnly", "/notes/1");
+        let new = headers("sid=2; Path=/; Secure", "/notes");
+        let run = run(&[]);
+        let fixed = HashSet::new();
+        let mut found = Vec::new();
+        compare_headers(&old, &new, &mut Values::new(&run, &run, &fixed), &mut found);
+        assert_eq!(
+            texts(found),
+            [
+                "cookie sid: 1 -> 2",
+                "cookie sid httponly is gone",
+                "cookie sid secure is new",
+                "header location: /notes/1 -> /notes",
+            ]
+        );
+    }
+
     fn run(transactions: &[(usize, &[&str])]) -> Run {
         let answer = || Answer {
             status: Some(200),
+            headers: Vec::new(),
             body: String::new(),
             not_saved: Vec::new(),
         };

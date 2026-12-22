@@ -207,9 +207,9 @@ fn changed_requests(
     let fixed = values::shared_ids(first, second);
     let noise = compare::runs(first, second, &fixed, &background);
     let found = compare::runs(old, new, &fixed, &background);
-    // A value that changes by itself, such as a password hash, does so in every request, and it can
-    // still be the same twice in one of them.
-    let is_value = |change: &&Difference| matches!(change.kind, Kind::Value { .. });
+    // A value that changes by itself, such as a password hash or the time an answer took, does so in
+    // every request, and it can still be the same twice in one of them.
+    let is_value = |change: &&Difference| matches!(change.kind, Kind::Value { .. } | Kind::Header);
     let random: HashSet<_> = noise
         .iter()
         .flatten()
