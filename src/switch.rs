@@ -1,16 +1,73 @@
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
 use anyhow::{Context, Result, bail};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::checkout::git;
 
 /// Read with Git's own rules, so a project's setting goes before the one for everywhere.
 const SETTING: &str = "backend-checker.auto";
 
-/// Long enough for a slow build. Claude Code stops the check after that.
+/// Long enough for a slow build. The AI tools stop the check after that.
 const TIMEOUT_SECONDS: u32 = 600;
+
+/// An AI tool that can run a command when it has finished an answer.
+struct Tool {
+    name: &'static str,
+    /// Environment variable with another path for `folder`.
+    variable: Option<&'static str>,
+    /// Exists in the home folder if the tool has been used.
+    folder: &'static str,
+    file: &'static str,
+    event: &'static str,
+    /// Hook files need a version, general settings files don't.
+    version: bool,
+}
+
+const TOOLS: [Tool; 5] = [
+    Tool {
+        name: "Claude Code",
+        variable: Some("CLAUDE_CONFIG_DIR"),
+        folder: ".claude",
+        file: "settings.json",
+        event: "Stop",
+        version: false,
+    },
+    Tool {
+        name: "Codex",
+        variable: Some("CODEX_HOME"),
+        folder: ".codex",
+        file: "hooks.json",
+        event: "Stop",
+        version: false,
+    },
+    Tool {
+        name: "Gemini CLI",
+        variable: None,
+        folder: ".gemini",
+        file: "settings.json",
+        event: "AfterAgent",
+        version: false,
+    },
+    Tool {
+        name: "Cursor",
+        variable: None,
+        folder: ".cursor",
+        file: "hooks.json",
+        event: "stop",
+        version: true,
+    },
+    Tool {
+        name: "Copilot",
+        variable: Some("COPILOT_HOME"),
+        folder: ".copilot",
+        file: "hooks/backend-checker.json",
+        event: "agentStop",
+        version: true,
+    },
+];
 
 /// Turns automatic checks on or off, in every project or only in the current folder's.
 pub fn turn(on: bool, only_here: bool) -> Result<()> {
@@ -22,13 +79,27 @@ pub fn turn(on: bool, only_here: bool) -> Result<()> {
         "everywhere"
     };
     if on {
-        change_hooks(true)?;
+        let mut names = Vec::new();
+        for tool in &TOOLS {
+            if tool.folder()?.exists() {
+                tool.change_hook(true)?;
+                names.push(tool.name);
+            }
+        }
+        if names.is_empty() {
+            bail!("found none of the AI tools this works with");
+        }
         git(&folder, &["config", scope, SETTING, "true"])?;
-        println!("Automatic checks are on {place}, after Claude Code edits something.");
+        println!("Automatic checks are on {place}, for {}.", names.join(", "));
         println!("They only run in projects with a backend-checker.toml.");
+        if names.contains(&"Codex") {
+            println!("Codex runs new hooks only after you allow them. Type /hooks in Codex.");
+        }
     } else {
         if !only_here {
-            change_hooks(false)?;
+            for tool in &TOOLS {
+                tool.change_hook(false)?;
+            }
         }
         git(&folder, &["config", scope, SETTING, "false"])?;
         println!("Automatic checks are off {place}.");
@@ -37,22 +108,18 @@ pub fn turn(on: bool, only_here: bool) -> Result<()> {
 }
 
 pub fn show() -> Result<()> {
-    let file = claude_settings()?;
-    let hook = file.exists()
-        && read(&file)?["hooks"]["Stop"]
-            .as_array()
-            .is_some_and(|groups| {
-                groups
-                    .iter()
-                    .filter_map(|group| group["hooks"].as_array())
-                    .flatten()
-                    .any(is_ours)
-            });
-    let on = hook && is_on(&env::current_dir()?);
-    println!(
-        "Automatic checks are {} here.",
-        if on { "on" } else { "off" }
-    );
+    let mut names = Vec::new();
+    for tool in &TOOLS {
+        let file = tool.folder()?.join(tool.file);
+        if file.exists() && is_ours(&read(&file)?["hooks"][tool.event]) {
+            names.push(tool.name);
+        }
+    }
+    if names.is_empty() || !is_on(&env::current_dir()?) {
+        println!("Automatic checks are off here.");
+    } else {
+        println!("Automatic checks are on here, for {}.", names.join(", "));
+    }
     Ok(())
 }
 
@@ -60,87 +127,137 @@ pub fn is_on(folder: &Path) -> bool {
     git(folder, &["config", "--type=bool", "--get", SETTING]).is_ok_and(|value| value == "true")
 }
 
-/// Adds the hook to Claude Code's settings for this user or removes it. Other hooks stay.
-fn change_hooks(add: bool) -> Result<()> {
-    let file = claude_settings()?;
-    if !file.exists() {
-        if !add {
+impl Tool {
+    fn folder(&self) -> Result<PathBuf> {
+        if let Some(folder) = self.variable.and_then(env::var_os) {
+            return Ok(folder.into());
+        }
+        Ok(env::home_dir().context("no home folder")?.join(self.folder))
+    }
+
+    /// Adds the hook for this user or removes it. Other hooks and settings stay.
+    fn change_hook(&self, add: bool) -> Result<()> {
+        let file = self.folder()?.join(self.file);
+        if !add && !file.exists() {
             return Ok(());
         }
-        if !file.parent().is_some_and(Path::exists) {
-            bail!(
-                "Claude Code isn't set up here, {} doesn't exist",
-                file.display()
-            );
+        let mut settings = match file.exists() {
+            true => read(&file)?,
+            false if self.version => json!({ "version": 1 }),
+            false => json!({}),
+        };
+        let before = settings.clone();
+        let hooks = settings
+            .as_object_mut()
+            .with_context(|| format!("{} isn't a JSON object", file.display()))?
+            .entry("hooks")
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+            .with_context(|| format!("`hooks` in {} isn't an object", file.display()))?;
+        self.replace_entry(hooks, add)
+            .with_context(|| format!("can't change {}", file.display()))?;
+        if hooks.is_empty() {
+            settings.as_object_mut().unwrap().shift_remove("hooks");
         }
-    }
-    let mut settings = read(&file)?;
-    let before = settings.clone();
-    let hooks = object(&mut settings, "hooks")?;
-    let stop = hooks.entry("Stop").or_insert_with(|| json!([]));
-    let stop = stop.as_array_mut().context("`hooks.Stop` isn't a list")?;
-    for group in stop.iter_mut() {
-        if let Some(hooks) = group["hooks"].as_array_mut() {
-            hooks.retain(|hook| !is_ours(hook));
+
+        // `settings.json` belongs to the tool, the others can go if there's nothing left in them.
+        let empty = settings == json!({}) || settings == json!({ "version": 1 });
+        if empty && !self.file.ends_with("settings.json") {
+            fs::remove_file(&file)?;
+        } else if settings != before {
+            fs::create_dir_all(file.parent().unwrap())?;
+            fs::write(&file, serde_json::to_string_pretty(&settings)? + "\n")
+                .with_context(|| format!("can't write {}", file.display()))?;
         }
+        Ok(())
     }
-    stop.retain(|group| group["hooks"] != json!([]));
-    if add {
-        // asyncRewake runs it in the background, and wakes Claude only if it exits with 2.
-        stop.push(json!({ "hooks": [{
-            "type": "command",
-            "command": env::current_exe()?,
-            "args": ["auto-check"],
-            "asyncRewake": true,
-            "timeout": TIMEOUT_SECONDS,
-        }] }));
+
+    fn replace_entry(&self, hooks: &mut Map<String, Value>, add: bool) -> Result<()> {
+        let entries = hooks.entry(self.event).or_insert_with(|| json!([]));
+        let entries = entries
+            .as_array_mut()
+            .with_context(|| format!("`hooks.{}` isn't a list", self.event))?;
+        // Some tools have groups of hooks in the list, the others have the hooks themselves.
+        entries.retain_mut(|entry| match entry.get_mut("hooks") {
+            Some(Value::Array(group)) => {
+                group.retain(|hook| !is_ours(hook));
+                !group.is_empty()
+            }
+            _ => !is_ours(entry),
+        });
+        if add {
+            entries.push(self.entry()?);
+        }
+        if entries.is_empty() {
+            hooks.shift_remove(self.event);
+        }
+        Ok(())
     }
-    if stop.is_empty() {
-        hooks.shift_remove("Stop");
+
+    fn entry(&self) -> Result<Value> {
+        let (posix, powershell) = commands("auto-check --json")?;
+        // Gemini CLI and Cursor use PowerShell on Windows.
+        let command = if cfg!(windows) { &powershell } else { &posix };
+        Ok(match self.name {
+            // asyncRewake runs it in the background, and wakes Claude only if it exits with 2.
+            // The other tools wait for the check.
+            "Claude Code" => json!({ "hooks": [{
+                "type": "command",
+                "command": commands("auto-check")?.0,
+                "asyncRewake": true,
+                "timeout": TIMEOUT_SECONDS,
+            }] }),
+            "Codex" => json!({ "hooks": [{
+                "type": "command",
+                "command": posix,
+                "timeout": TIMEOUT_SECONDS,
+                "statusMessage": "Checking the backend",
+            }] }),
+            "Gemini CLI" => json!({ "hooks": [{
+                "type": "command",
+                "name": "backend-checker",
+                "command": command,
+                "timeout": TIMEOUT_SECONDS * 1000,
+            }] }),
+            "Cursor" => json!({ "command": command, "timeout": TIMEOUT_SECONDS }),
+            _ => json!({
+                "type": "command",
+                "bash": posix,
+                "powershell": powershell,
+                "timeoutSec": TIMEOUT_SECONDS,
+            }),
+        })
     }
-    if hooks.is_empty() {
-        settings.as_object_mut().unwrap().shift_remove("hooks");
-    }
-    if settings != before {
-        fs::write(&file, serde_json::to_string_pretty(&settings)? + "\n")
-            .with_context(|| format!("can't write {}", file.display()))?;
-    }
-    Ok(())
 }
 
-fn object<'a>(
-    settings: &'a mut Value,
-    name: &str,
-) -> Result<&'a mut serde_json::Map<String, Value>> {
-    settings
-        .as_object_mut()
-        .context("Claude Code's settings aren't a JSON object")?
-        .entry(name)
-        .or_insert_with(|| json!({}))
-        .as_object_mut()
-        .with_context(|| format!("`{name}` in Claude Code's settings isn't an object"))
+/// This program with `args`, for sh, Git Bash and cmd, and for PowerShell.
+fn commands(args: &str) -> Result<(String, String)> {
+    let program = env::current_exe()?.into_os_string().into_string();
+    let program = program.map_err(|path: OsString| {
+        anyhow::anyhow!("the path of this program isn't valid text: {path:?}")
+    })?;
+    let program = match cfg!(windows) {
+        true => program.replace('\\', "/"),
+        false => program,
+    };
+    // Without quotes it works in every shell, whichever one a tool picks.
+    let plain = |c: char| c.is_alphanumeric() || "/:._-".contains(c);
+    Ok(match program.chars().all(plain) {
+        true => (format!("{program} {args}"), format!("{program} {args}")),
+        false => (
+            format!("\"{program}\" {args}"),
+            format!("& \"{program}\" {args}"),
+        ),
+    })
 }
 
 /// The path of the command changes when it's installed somewhere else.
 fn is_ours(hook: &Value) -> bool {
-    hook["args"] == json!(["auto-check"])
-        && hook["command"]
-            .as_str()
-            .is_some_and(|command| command.contains("backend-checker"))
+    let text = hook.to_string();
+    text.contains("backend-checker") && text.contains("auto-check")
 }
 
 fn read(file: &Path) -> Result<Value> {
-    if !file.exists() {
-        return Ok(json!({}));
-    }
     let text = fs::read_to_string(file)?;
     serde_json::from_str(&text).with_context(|| format!("can't read {}", file.display()))
-}
-
-fn claude_settings() -> Result<PathBuf> {
-    let folder = match env::var_os("CLAUDE_CONFIG_DIR") {
-        Some(folder) => folder.into(),
-        None => env::home_dir().context("no home folder")?.join(".claude"),
-    };
-    Ok(folder.join("settings.json"))
 }
