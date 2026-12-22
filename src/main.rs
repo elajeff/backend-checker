@@ -84,18 +84,9 @@ fn run() -> Result<u8> {
                 }
                 return Ok(0);
             }
-            // For hooks, so it isn't in the usage. Exit code 2 is how Claude Code gets the text.
-            "auto-check" => {
-                return Ok(
-                    match auto::run().context("the automatic check didn't work")? {
-                        Some(text) => {
-                            eprintln!("{text}");
-                            2
-                        }
-                        None => 0,
-                    },
-                );
-            }
+            // For hooks, so it isn't in the usage. Claude Code gets the text with exit code 2, and
+            // the other tools read JSON.
+            "auto-check" => return auto::run(args.next().as_deref() == Some("--json")),
             "--against" => against = args.next().context("--against needs a commit")?,
             "--config" => config = args.next().context("--config needs a file")?.into(),
             "--sql" => full_sql = true,

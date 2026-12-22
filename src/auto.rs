@@ -3,7 +3,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::checkout::{self, git};
 use crate::settings::Settings;
@@ -16,30 +16,81 @@ const CHECKED: &str = "refs/worktree/backend-checker";
 /// Claude Code cuts long hook output, so the whole report goes into a file.
 const LONGEST_REPORT: usize = 6000;
 
-/// Checks what changed since the last automatic check. The AI tool passes its hook input on
-/// stdin. Returns the text for the AI if the backend does something else now.
-pub fn run() -> Result<Option<String>> {
+/// Runs as a hook when an AI has finished its answer. The tool passes the hook's input on stdin.
+/// Returns the exit code.
+pub fn run(json: bool) -> Result<u8> {
     let input: Value = serde_json::from_reader(io::stdin()).context("can't read the hook input")?;
-    let folder = PathBuf::from(input["cwd"].as_str().context("no cwd in the hook input")?);
-    if !switch::is_on(&folder) {
+    // Only Cursor sends this. It ignores a message after an answer that was stopped.
+    if input["status"]
+        .as_str()
+        .is_some_and(|status| status != "completed")
+    {
+        return Ok(0);
+    }
+    let mut messages = Vec::new();
+    for folder in folders(&input)? {
+        match check(&folder) {
+            Ok(message) => messages.extend(message),
+            Err(error) => messages.push(format!(
+                "backend-checker couldn't check the last edit: {error:#}"
+            )),
+        }
+    }
+    if messages.is_empty() {
+        return Ok(0);
+    }
+    let text = messages.join("\n");
+    // Cursor also runs the hooks in Claude Code's settings, so the options don't tell who asks.
+    if input.get("cursor_version").is_some() {
+        println!("{}", json!({ "followup_message": text }));
+    } else if json {
+        println!("{}", json!({ "decision": "block", "reason": text }));
+    } else {
+        eprintln!("{text}");
+        return Ok(2);
+    }
+    Ok(0)
+}
+
+/// The folders the AI works in. Cursor has a list, and writes `/c:/project` on Windows.
+fn folders(input: &Value) -> Result<Vec<PathBuf>> {
+    if let Some(folder) = input["cwd"].as_str() {
+        return Ok(vec![folder.into()]);
+    }
+    let roots = input["workspace_roots"]
+        .as_array()
+        .context("no folder in the hook input")?;
+    let roots = roots.iter().filter_map(Value::as_str);
+    Ok(roots
+        .map(|root| match root.strip_prefix('/') {
+            Some(path) if path.get(1..2) == Some(":") => path.into(),
+            _ => root.into(),
+        })
+        .collect())
+}
+
+/// Checks what changed since the last automatic check. Returns the text for the AI if the backend
+/// does something else now.
+fn check(folder: &Path) -> Result<Option<String>> {
+    if !switch::is_on(folder) {
         return Ok(None);
     }
-    let Ok(head) = git(&folder, &["rev-parse", "HEAD"]) else {
+    let Ok(head) = git(folder, &["rev-parse", "HEAD"]) else {
         return Ok(None);
     };
-    let configs = find_settings(&folder)?;
+    let configs = find_settings(folder)?;
     if configs.is_empty() {
         return Ok(None);
     }
 
-    let _lock = checkout::lock(&folder)?;
-    let new = checkout::snapshot(&folder)?;
-    let old = git(&folder, &["rev-parse", "--verify", CHECKED]).unwrap_or(head);
-    if git(&folder, &["diff", "--name-only", &old, &new])?.is_empty() {
+    let _lock = checkout::lock(folder)?;
+    let new = checkout::snapshot(folder)?;
+    let old = git(folder, &["rev-parse", "--verify", CHECKED]).unwrap_or(head);
+    if git(folder, &["diff", "--name-only", &old, &new])?.is_empty() {
         return Ok(None);
     }
     // Also when the check fails, so the same error isn't repeated after every answer.
-    git(&folder, &["update-ref", CHECKED, &new])?;
+    git(folder, &["update-ref", CHECKED, &new])?;
 
     let mut reports = Vec::new();
     for config in configs {
@@ -56,7 +107,7 @@ pub fn run() -> Result<Option<String>> {
         return Ok(None);
     }
     let report = reports.join("\n");
-    let file = checkout::data_folder(&folder)?.join("report.txt");
+    let file = checkout::data_folder(folder)?.join("report.txt");
     fs::write(&file, &report)?;
     Ok(Some(message(&report, &file)))
 }
