@@ -14,6 +14,7 @@ mod run;
 mod settings;
 mod sql;
 mod switch;
+mod values;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -200,10 +201,11 @@ fn changed_requests(
 ) -> Vec<report::Changed> {
     let [first, second] = unchanged;
     let background = compare::background(&[first, second, old, new]);
+    let fixed = values::shared_ids(first, second);
+    let noise = compare::runs(first, second, &fixed, &background);
+    let found = compare::runs(old, new, &fixed, &background);
     let mut changed = Vec::new();
-    for (index, request) in sent(settings).enumerate() {
-        let noise = compare::runs(index, first, second, &background);
-        let mut changes = compare::runs(index, old, new, &background);
+    for ((request, mut changes), noise) in sent(settings).zip(found).zip(noise) {
         changes.retain(|change| noise.iter().all(|other| other.place != change.place));
         if !changes.is_empty() {
             changed.push((request.label(), changes));

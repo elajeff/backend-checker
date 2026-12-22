@@ -1,21 +1,12 @@
 use std::collections::{BTreeMap, HashSet};
-use std::sync::LazyLock;
 
-use regex::Regex;
 use serde_json::Value;
 
 use crate::proxy::Transaction;
 use crate::requests::Answer;
 use crate::run::{IDLE, READY_CHECK, Run, STARTUP};
 use crate::sql;
-
-/// Values that are new on every run: UUIDs, timestamps and signed tokens.
-static CHANGES_EVERY_RUN: LazyLock<Regex> = LazyLock::new(|| {
-    let uuid = r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}";
-    let time = r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:?\d\d)?";
-    let token = r"eyJ[\w-]+\.[\w-]+\.[\w-]+";
-    Regex::new(&format!("{uuid}|{time}|{token}")).unwrap()
-});
+use crate::values::{self, Values};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
@@ -39,16 +30,21 @@ impl Difference {
             .filter(|part| part.parse::<usize>().is_err());
         Self {
             kind: Kind::Answer,
-            place: names.collect::<Vec<_>>().join("."),
+            place: values::masked(&names.collect::<Vec<_>>().join(".")),
             text,
         }
     }
 }
 
-/// What the request with this index did differently in two runs.
-pub fn runs(index: usize, old: &Run, new: &Run, background: &HashSet<String>) -> Vec<Difference> {
-    let mut found = answers(&old.answers[index], &new.answers[index]);
-    let own = |run: &Run| -> Vec<Vec<String>> {
+/// What each request did differently in two runs. `fixed` are ids that have to stay the same.
+pub fn runs(
+    old: &Run,
+    new: &Run,
+    fixed: &HashSet<String>,
+    background: &HashSet<String>,
+) -> Vec<Vec<Difference>> {
+    let mut values = Values::new(old, new, fixed);
+    let own = |run: &Run, index: usize| -> Vec<Vec<String>> {
         run.transactions
             .iter()
             .filter(|transaction| transaction.request == index + 1)
@@ -56,8 +52,14 @@ pub fn runs(index: usize, old: &Run, new: &Run, background: &HashSet<String>) ->
             .filter(|shapes| first(shapes).is_none_or(|shape| !background.contains(shape)))
             .collect()
     };
-    found.extend(statements(&own(old), &own(new)));
-    found
+    let answers = old.answers.iter().zip(&new.answers).enumerate();
+    answers
+        .map(|(index, (old_answer, new_answer))| {
+            let mut found = compare_answers(old_answer, new_answer, &mut values);
+            found.extend(statements(&own(old, index), &own(new, index)));
+            found
+        })
+        .collect()
 }
 
 /// First statements of the transactions that run while nothing is asked, or at startup.
@@ -85,7 +87,7 @@ fn first(shapes: &[String]) -> Option<&String> {
         .find(|shape| !shape.starts_with("BEGIN") && !shape.starts_with("START TRANSACTION"))
 }
 
-fn answers(old: &Answer, new: &Answer) -> Vec<Difference> {
+fn compare_answers(old: &Answer, new: &Answer, values: &mut Values) -> Vec<Difference> {
     let mut found = Vec::new();
     if old.status != new.status {
         let text = format!("status {} -> {}", old.status(), new.status());
@@ -102,11 +104,12 @@ fn answers(old: &Answer, new: &Answer) -> Vec<Difference> {
         })
     };
     match (parsed(&old.body), parsed(&new.body)) {
-        (Ok(old), Ok(new)) => values("", &old, &new, &mut found),
-        _ => values(
+        (Ok(old), Ok(new)) => compare_json("", &old, &new, values, &mut found),
+        _ => compare_json(
             "",
             &Value::String(old.body.clone()),
             &Value::String(new.body.clone()),
+            values,
             &mut found,
         ),
     }
@@ -131,7 +134,13 @@ fn statements(old: &[Vec<String>], new: &[Vec<String>]) -> Vec<Difference> {
         .collect()
 }
 
-fn values(path: &str, old: &Value, new: &Value, found: &mut Vec<Difference>) {
+fn compare_json(
+    path: &str,
+    old: &Value,
+    new: &Value,
+    values: &mut Values,
+    found: &mut Vec<Difference>,
+) {
     let inside = |key: &str| match path {
         "" => key.to_string(),
         _ => format!("{path}.{key}"),
@@ -141,7 +150,7 @@ fn values(path: &str, old: &Value, new: &Value, found: &mut Vec<Difference>) {
         (Value::Object(old), Value::Object(new)) => {
             for (key, value) in old {
                 match new.get(key) {
-                    Some(other) => values(&inside(key), value, other, found),
+                    Some(other) => compare_json(&inside(key), value, other, values, found),
                     None => found.push(Difference::new(
                         &inside(key),
                         format!("{} is gone, was {}", inside(key), short(value)),
@@ -161,21 +170,15 @@ fn values(path: &str, old: &Value, new: &Value, found: &mut Vec<Difference>) {
         }
         (Value::Array(old), Value::Array(new)) => {
             for (index, (old, new)) in old.iter().zip(new).enumerate() {
-                values(&inside(&index.to_string()), old, new, found);
+                compare_json(&inside(&index.to_string()), old, new, values, found);
             }
         }
-        _ if masked(old) != masked(new) => {
+        _ if !values.same(&old.to_string(), &new.to_string()) => {
             let text = format!("{name}: {} -> {}", short(old), short(new));
             found.push(Difference::new(name, text));
         }
         _ => {}
     }
-}
-
-fn masked(value: &Value) -> String {
-    CHANGES_EVERY_RUN
-        .replace_all(&value.to_string(), "*")
-        .into_owned()
 }
 
 fn short(value: &Value) -> String {
@@ -203,7 +206,10 @@ mod tests {
             body: body.into(),
             not_saved: Vec::new(),
         };
-        texts(answers(&answer(old), &answer(new)))
+        let run = run(&[]);
+        let fixed = HashSet::new();
+        let mut values = Values::new(&run, &run, &fixed);
+        texts(compare_answers(&answer(old), &answer(new), &mut values))
     }
 
     #[test]
@@ -227,18 +233,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn ignores_ids_times_and_tokens() {
-        let old = r#"{"id":"7d3f0b1c-1f7e-4c8e-9d43-0c9a5b8f2a11","at":"2026-12-22T10:00:01.123Z","token":"eyJhbGci.eyJzdWIi.c2ln"}"#;
-        let new = r#"{"id":"00000000-1f7e-4c8e-9d43-0c9a5b8f2a11","at":"2026-12-22T10:00:02Z","token":"eyJhbGci.eyJzdWIi.b3Ro"}"#;
-        assert_eq!(differences(old, new), Vec::<String>::new());
-        // A day without a time is data, not a clock reading.
-        assert_eq!(
-            differences(r#""2020-01-02""#, r#""2020-01-03""#),
-            [r#"answer: "2020-01-02" -> "2020-01-03""#]
-        );
-    }
-
     fn run(transactions: &[(usize, &[&str])]) -> Run {
         let answer = || Answer {
             status: Some(200),
@@ -253,7 +247,13 @@ mod tests {
             answers: vec![answer(), answer()],
             transactions: transactions.iter().map(transaction).collect(),
             openapi: None,
+            started: 0.0,
+            seconds: 0.0,
         }
+    }
+
+    fn first_request(old: &Run, new: &Run, background: &HashSet<String>) -> Vec<String> {
+        texts(runs(old, new, &HashSet::new(), background).remove(0))
     }
 
     #[test]
@@ -261,7 +261,7 @@ mod tests {
         let old = run(&[(1, &["BEGIN", "SELECT 1", "COMMIT"]), (2, &["SELECT 1"])]);
         let new = run(&[(1, &["SELECT 2"]), (1, &["SELECT 3"])]);
         assert_eq!(
-            texts(runs(0, &old, &new, &HashSet::new())),
+            first_request(&old, &new, &HashSet::new()),
             ["-1x BEGIN", "-1x COMMIT", "+1x SELECT ?"]
         );
     }
@@ -277,7 +277,7 @@ mod tests {
         ]);
         let new = run(&[(1, job), (1, &["SELECT * FROM vets"])]);
         assert_eq!(
-            texts(runs(0, &old, &new, &background(&[&old, &new]))),
+            first_request(&old, &new, &background(&[&old, &new])),
             ["+1x SELECT * FROM vets"]
         );
     }

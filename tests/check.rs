@@ -249,6 +249,19 @@ fn compares_with_the_last_commit() {
 }
 
 #[test]
+fn reports_an_id_from_the_data_that_changed() {
+    let routes = r#"{
+        "GET /health": { "status": 200 },
+        "GET /me": { "status": 200, "body": { "id": "11111111-1f7e-4c8e-9d43-0c9a5b8f2a11" } }
+    }"#;
+    let project = Project::new("wrong-id", "[[request]]\nsend = \"GET /me\"\n", routes);
+    project.write("routes.json", &routes.replace("11111111", "22222222"));
+    let output = project.check();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.starts_with("GET /me\n  id: \"11111111-"), "{text}");
+}
+
+#[test]
 fn finds_the_commit_behind_each_change() {
     let requests = "watch = [\"routes.json\"]\n[[request]]\nsend = \"GET /items\"\n[[request]]\nsend = \"GET /notes\"\n";
     let routes = |items: u16, notes: u16| {
