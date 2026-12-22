@@ -1,6 +1,6 @@
 use std::path::Path;
 use std::thread::sleep;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 
@@ -23,6 +23,10 @@ pub struct Run {
     pub answers: Vec<Answer>,
     pub transactions: Vec<Transaction>,
     pub openapi: Option<String>,
+    /// When the first request was sent, in seconds since 1970.
+    pub started: f64,
+    /// How long the requests took.
+    pub seconds: f64,
 }
 
 impl Run {
@@ -59,6 +63,7 @@ impl Run {
             .as_ref()
             .map(|path| session.get(path))
             .transpose()?;
+        let started = SystemTime::now().duration_since(UNIX_EPOCH)?;
         let mut answers = Vec::new();
         for request in &settings.requests {
             for _ in 0..request.repeat {
@@ -71,6 +76,7 @@ impl Run {
                 }
             }
         }
+        let seconds = (SystemTime::now().duration_since(UNIX_EPOCH)? - started).as_secs_f64();
         drop(app);
 
         let transactions = match proxy {
@@ -83,6 +89,8 @@ impl Run {
             answers,
             transactions,
             openapi,
+            started: started.as_secs_f64(),
+            seconds,
         })
     }
 }
