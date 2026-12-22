@@ -4,8 +4,10 @@
 //! { "GET /health": { "status": 200, "body": {} } }
 //!
 //! `sql` is a list of statements to run, and the rows a SELECT returns become the body.
-//! `background` is a statement to run all the time. The port goes into `port.txt`. `needs` is text the request has to contain, or it gets a 401. `cookie` sets a cookie. Status 0
-//! closes the connection without an answer.
+//! `background` is a statement to run all the time. The port goes into `port.txt`, and
+//! replaces `{port}` in the routes, for values that are different on every start. `needs` is text
+//! the request has to contain, or it gets a 401. `cookie` sets a cookie. Status 0 closes the
+//! connection without an answer.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -15,9 +17,9 @@ use postgres::{Client, NoTls, SimpleQueryMessage};
 use serde_json::{Value, json};
 
 fn main() {
-    let routes: Value =
-        serde_json::from_str(&std::fs::read_to_string("routes.json").unwrap()).unwrap();
     let port = std::env::var("PORT").unwrap();
+    let routes = std::fs::read_to_string("routes.json").unwrap();
+    let routes: Value = serde_json::from_str(&routes.replace("{port}", &port)).unwrap();
     std::fs::write("port.txt", &port).unwrap();
     let mut database = std::env::var("DATABASE_URL")
         .ok()

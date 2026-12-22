@@ -50,7 +50,7 @@ pub struct App {
 }
 
 /// Headers sent with every request that has this user in `as`.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct User {
     pub headers: BTreeMap<String, String>,

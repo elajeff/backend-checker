@@ -45,7 +45,7 @@ impl Run {
             database.map(|(proxy, copy)| (proxy.port, copy.name.as_str())),
         )?;
 
-        let mut session = Session::new(&app.url, &settings.users);
+        let mut session = Session::new(&app.url, settings.users.clone());
         if let Some(proxy) = &proxy {
             proxy.set_request(READY_CHECK);
             session.get(&settings.app.ready)?;

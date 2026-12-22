@@ -251,6 +251,83 @@ send = "GET /notes?limit=2"
     assert!(settings.ends_with(recorded), "{settings}\n{output}");
 }
 
+#[test]
+fn records_logins_and_ids_that_change() {
+    let routes = r#"{
+        "GET /health": { "status": 200 },
+        "POST /start": { "status": 200 },
+        "POST /login": { "status": 200, "body": { "user": { "token": "abc-{port}" } } },
+        "POST /notes": { "status": 201, "needs": "Bearer abc-{port}", "body": { "id": "n-{port}" } },
+        "PUT /notes/n-{port}": { "status": 200, "needs": "\"copy\":\"n-{port}\"" },
+        "POST /session": { "status": 200, "cookie": "session=s-{port}; HttpOnly" },
+        "GET /me": { "status": 200, "needs": "session=s-{port}" }
+    }"#;
+    let existing = "[[request]]\nsend = \"POST /start\"\n";
+    let project = Project::new("records-logins", existing, routes);
+    let (settings, output) = record(&project, |url| {
+        let app_port = fs::read_to_string(project.0.join("port.txt")).unwrap();
+        let token = format!("Bearer abc-{app_port}");
+        let send = |method: &str, path: &str, header: (&str, &str), body: &str| {
+            let request = ureq::http::Request::builder()
+                .method(method)
+                .uri(format!("{url}{path}"))
+                .header("content-type", "application/json")
+                .header(header.0, header.1)
+                .body(body.to_string());
+            let answer = ureq::run(request.unwrap());
+            assert!(answer.is_ok(), "{method} {path}");
+        };
+        send("POST", "/login", ("accept", "*/*"), r#"{"name":"ria"}"#);
+        let header = ("authorization", token.as_str());
+        send("POST", "/notes", header, r#"{"title":"a"}"#);
+        let note = format!("/notes/n-{app_port}");
+        send(
+            "PUT",
+            &note,
+            header,
+            &format!(r#"{{"copy":"n-{app_port}"}}"#),
+        );
+        send("POST", "/session", ("accept", "*/*"), "{}");
+        let cookie = format!("other=1; session=s-{app_port}");
+        send("GET", "/me", ("cookie", &cookie), "");
+    });
+    let recorded = r#"
+[users.user1]
+headers = { authorization = "Bearer {user_token}" }
+
+[users.user2]
+headers = {}
+
+[[request]]
+send = "POST /login"
+body = { name = "ria" }
+save = { user_token = "user.token" }
+
+[[request]]
+send = "POST /notes"
+as = "user1"
+body = { title = "a" }
+save = { notes_id = "id" }
+
+[[request]]
+send = "PUT /notes/{notes_id}"
+as = "user1"
+body = { copy = "{notes_id}" }
+
+[[request]]
+send = "POST /session"
+as = "user2"
+body = {}
+
+[[request]]
+send = "GET /me"
+as = "user2"
+
+"#;
+    assert!(settings.ends_with(recorded), "{settings}\n{output}");
+    assert!(!output.contains("another status"), "{output}");
+}
+
 /// Creates a database with an empty `notes` table and points the project at it.
 fn add_database(project: &Project, name: &str) -> Client {
     let server = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL is not set");
