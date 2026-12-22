@@ -7,6 +7,7 @@ mod edits;
 mod endpoints;
 mod find;
 mod follow;
+mod jvm;
 mod parameters;
 mod proxy;
 mod record;

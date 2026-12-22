@@ -750,6 +750,83 @@ def drop(id):
     );
 }
 
+/// Every edit has a part that `GET /notes/1` doesn't run.
+#[test]
+#[ignore = "needs Java 17"]
+fn lists_edited_java_lines_that_no_request_ran() {
+    let requests = "[[request]]\nsend = \"GET /notes/1\"\n";
+    let project = Project::new("java", requests, "{}");
+    let settings = fs::read_to_string(project.0.join("backend-checker.toml")).unwrap();
+    let start = settings
+        .lines()
+        .find(|line| line.starts_with("start"))
+        .unwrap();
+    let settings = settings
+        .replace(
+            start,
+            "build = 'javac -d classes src/app/*.java'\nstart = 'java -cp classes app.Main'",
+        )
+        .replace("ready_seconds = 3", "ready_seconds = 30");
+    project.write("backend-checker.toml", &settings);
+    fs::create_dir_all(project.0.join("src/app")).unwrap();
+    project.write(".gitignore", "classes");
+    project.write(
+        "src/app/Main.java",
+        "\
+package app;
+
+import com.sun.net.httpserver.HttpServer;
+import java.net.InetSocketAddress;
+
+class Main {
+    public static void main(String[] args) throws Exception {
+        int port = Integer.parseInt(System.getenv(\"PORT\"));
+        HttpServer server = HttpServer.create(new InetSocketAddress(\"127.0.0.1\", port), 0);
+        server.createContext(\"/\", exchange -> {
+            String path = exchange.getRequestURI().getPath();
+            boolean found = path.equals(\"/health\") || Notes.find(path.substring(7)) != null;
+            exchange.sendResponseHeaders(found ? 200 : 404, -1);
+            exchange.close();
+        });
+        server.start();
+    }
+}
+",
+    );
+    let notes = "\
+package app;
+
+class Notes {
+    static String find(String id) {
+        if (id.equals(\"3\"))
+            System.out.println(\"three\");
+        if (id.equals(\"4\"))
+            System.out.println(
+                \"four\");
+        return id;
+    }
+}
+";
+    project.write("src/app/Notes.java", notes);
+    project.git("add .");
+    project.git("-c user.name=test -c user.email=test@example.com commit --quiet -m java");
+    project.write(
+        "src/app/Notes.java",
+        &notes
+            .replace(
+                "        if (id.equals(\"3\"))\n            System.out.println(\"three\");\n",
+                "        // Only in January\n        if (id.equals(\"2\")) {\n            id = \"two\";\n            System.out.println(id);\n        }\n",
+            )
+            .replace("four", "vier"),
+    );
+    let output = project.check();
+    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    assert_eq!(
+        text,
+        "0 of 1 requests changed\n\nNo request ran these edited lines:\n  src/app/Notes.java:7-8: id = \"two\";\n  src/app/Notes.java:12: \"vier\");\n"
+    );
+}
+
 fn add_database(project: &Project, name: &str) -> Client {
     let server = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL is not set");
     let mut postgres = Client::connect(&format!("{server}/postgres"), NoTls).unwrap();
