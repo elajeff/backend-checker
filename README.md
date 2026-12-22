@@ -1,8 +1,141 @@
+This is my first attempt at creating something useful in Rust so on the off chance someone finds this & wishes to use it, expect a lot of changes & please excuse any mistakes.
+
 # backend checker
 
 Shows what your backend does differently after an edit. It runs the last commit and your current files side by side, sends both the same requests, and compares the answers and the database queries.
 
-Just started, nothing to use yet.
+I write a lot of code with AI tools. A diff shows which lines an edit changed, and the tests show whether the things I thought of still work. Neither tells me that a page now loads every row twice, or that an endpoint stopped checking who's asking.
+
+Built with Rust. It works with any backend that speaks HTTP, whatever language it's written in. The database part needs PostgreSQL.
+
+## What it looks like
+
+Someone simplifies `deleteComment` in the [RealWorld example API](https://github.com/gothinkster/node-express-realworld-example-app) and drops the check on who wrote the comment:
+
+```
+DELETE /api/articles/{ola_slug}/comments/{ola_comment} as ria
+DELETE /api/articles/{ria_slug}/comments/{ria_comment} as ola
+  status 404 -> 200
+  8 statements changed
+
+GET /api/articles/{ola_slug}/comments as ola
+  comments: 1 -> 0 items
+  3 statements changed
+
+DELETE /api/articles/{ria_slug}/comments/{ria_comment} as ria
+  status 200 -> 404
+  8 statements changed
+```
+
+Ria and Ola can now delete each other's comments. None of that project's own tests notice.
+
+## What it does
+
+- Checks out the last commit next to your files, then builds and starts both. `--against <commit>` compares with another one.
+- Gives each version its own copy of your database. The original is only read.
+- Sends the requests from your settings file, as different users if you want.
+- Compares the status, every JSON field and the SQL each request ran. A small proxy in front of PostgreSQL notes the statements, so the app needs no plugin.
+- Runs the old version twice. Whatever differs between those two runs, such as a random value or a scheduled job, isn't reported.
+- Lists the endpoints none of your requests go to, if the app has an OpenAPI description.
+
+## Running it
+
+You need [Rust](https://rustup.rs) and Git.
+
+```sh
+cargo install --git https://github.com/elajeff/backend-checker
+```
+
+Add a `backend-checker.toml` to your project:
+
+```toml
+[app]
+share = ["node_modules"]
+build = "npm run build"
+start = "node dist/app.js"
+ready = "/health"
+env = { PORT = "{port}", DATABASE_URL = "postgresql://app:app@127.0.0.1:{db_port}/{db_name}" }
+
+[database]
+url = "postgresql://app:app@127.0.0.1:5432/app_check"
+
+[users]
+ria = { headers = { Authorization = "Bearer {token}" } }
+
+[[request]]
+send = "POST /login"
+body = { email = "ria@example.com", password = "example" }
+save = { token = "token" }
+
+[[request]]
+send = "GET /notes?limit=1"
+as = "ria"
+```
+
+`{port}`, `{db_port}` and `{db_name}` are filled in for each version. `token` is saved from the first answer and used in the header. Every setting is in [docs/settings.md](docs/settings.md).
+
+Then run it in the same folder:
+
+```sh
+backend-checker
+```
+
+It exits with 0 if nothing changed, 1 if something did and 2 on an error. `--sql` prints every changed statement in full.
+
+PostgreSQL can only copy a database that nothing else is connected to. If your dev server is usually running, make a second database for the checks, such as `app_check` above.
+
+## How well it works
+
+I made 17 mistakes of the kind an AI edit can contain in three open-source backends, before reading their tests: a missing owner check, rows loaded one by one, a field that gets wiped, and so on. Then I ran backend checker and each project's own tests on every one.
+
+| Project | Requests | backend checker | Own tests |
+| --- | --- | --- | --- |
+| [FastAPI template](https://github.com/fastapi/full-stack-fastapi-template) (Python) | 65 | 6 of 6 | 1 of 6 |
+| [RealWorld API](https://github.com/gothinkster/node-express-realworld-example-app) (TypeScript) | 81 | 6 of 6 | 0 of 6 |
+| [Petclinic REST](https://github.com/spring-petclinic/spring-petclinic-rest) (Java) | 52 | 5 of 5 | 1 of 5 |
+
+- Unchanged code: 0 changes reported in all three. Three harmless edits: also 0.
+- One edit that only rewrote a query, without making anything worse, was listed for 11 requests.
+- A run took 15 to 20 seconds.
+- An early prototype missed two of the mistakes, because I had no request that updated only a title or searched for part of a name. With those two requests in the list they show up. That's the main weakness: it's only as good as the requests.
+- Four login tests in the RealWorld API fail as shipped because of the order of their imports. I fixed the order in my copy.
+
+I wrote the mistakes myself, so take this as a first check and not a benchmark.
+
+## Tests
+
+```sh
+cargo test                       # without a database
+cargo test -- --include-ignored  # also the database tests
+```
+
+The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test@127.0.0.1:5432`. They create and drop databases there, so use a throwaway server. GitHub Actions runs the tests on Linux and Windows, and the database tests on Linux.
+
+## Project layout
+
+| Path | Contents |
+| --- | --- |
+| `src/main.rs` | Options, and running the versions side by side |
+| `src/settings.rs` | The settings file |
+| `src/old.rs`, `src/app.rs`, `src/database.rs` | Checking out the old version, starting an app, copying the database |
+| `src/requests.rs`, `src/run.rs` | Sending the requests to one version |
+| `src/proxy.rs`, `src/sql.rs` | Noting the SQL statements and taking the values out |
+| `src/compare.rs`, `src/endpoints.rs`, `src/report.rs` | Finding the differences and printing them |
+| `examples/test_app.rs`, `tests/` | A small backend for the tests, and the tests |
+
+## Limitations
+
+- It only sees what your requests touch. If an edit breaks an endpoint you don't send anything to, the output doesn't change.
+- Three copies of the app run at once, two of the old version and one of the new.
+- Without a `[database]` section the app uses its usual database, and the requests change it.
+- Calls to other services aren't held back. Point email and payment settings at something harmless in `env`.
+- A scheduled job that runs rarely can land in only one version and show up as a change.
+
+## What's next
+
+- Recording requests while you use the app, so you don't have to write them
+- Running after every AI edit, with an off switch, starting with Claude Code
+- Naming the part of the edit that caused each change
 
 ## License
 
