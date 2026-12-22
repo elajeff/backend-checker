@@ -4,6 +4,8 @@ mod database;
 mod endpoints;
 mod old;
 mod proxy;
+mod record;
+mod recording;
 mod report;
 mod requests;
 mod run;
@@ -23,7 +25,10 @@ use settings::Settings;
 
 const USAGE: &str = "\
 Usage: backend-checker [options]
+       backend-checker record <port> [--config <file>]
 
+  record <port>       listen on the port your app normally uses and add the requests
+                      it gets to the settings file
   --against <commit>  what to compare your files with (default: HEAD)
   --config <file>     settings file (default: backend-checker.toml)
   --sql               print every changed statement in full
@@ -48,9 +53,17 @@ fn run() -> Result<bool> {
     let mut config = PathBuf::from("backend-checker.toml");
     let mut full_sql = false;
     let mut against = String::from("HEAD");
+    let mut record_port = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "record" => {
+                let port = args.next().context("record needs a port")?;
+                record_port = Some(
+                    port.parse()
+                        .with_context(|| format!("{port} isn't a port"))?,
+                );
+            }
             "--against" => against = args.next().context("--against needs a commit")?,
             "--config" => config = args.next().context("--config needs a file")?.into(),
             "--sql" => full_sql = true,
@@ -65,15 +78,16 @@ fn run() -> Result<bool> {
             other => bail!("unknown option {other}\n\n{USAGE}"),
         }
     }
+    if let Some(port) = record_port {
+        record::record(&config, port)?;
+        return Ok(false);
+    }
     check(&config, &against, full_sql)
 }
 
 fn check(config: &Path, against: &str, full_sql: bool) -> Result<bool> {
     let settings = Settings::load(config)?;
-    let new_folder = std::path::absolute(config)?
-        .parent()
-        .context("the settings file has no folder")?
-        .join(&settings.app.folder);
+    let new_folder = settings.folder(config)?;
     let old_folder = old::check_out(&new_folder, against, &settings.app.share)?;
 
     let build = |folder| RunningApp::build(&settings.app, folder);
