@@ -36,7 +36,7 @@ Ria and Ola can now delete each other's comments. None of that project's own tes
 - Sends the requests from your settings file, as different users if you want. It can record them while you use the app.
 - Compares the status, every JSON field and the SQL each request ran. A small proxy in front of PostgreSQL notes the statements, so the app needs no plugin.
 - Runs the old version twice. Whatever differs between those two runs, such as a random value or a scheduled job, isn't reported.
-- Runs by itself after Claude Code edits something, if you turn that on.
+- Runs by itself after an AI tool edits something, if you turn that on.
 - Lists the endpoints none of your requests go to, if the app has an OpenAPI description.
 
 ## Running it
@@ -101,7 +101,7 @@ It exits with 0 if nothing changed, 1 if something did and 2 on an error. `--sql
 backend-checker auto on
 ```
 
-From then on it checks in the background whenever Claude Code has changed files and finished its answer. If the backend does something else than before the edit, Claude tells you in the chat. I had it replace a loop with a lookup, and the loop also checked the owner:
+From then on it checks whenever the AI has changed files and finished its answer. If the backend does something else than before the edit, the AI tells you in the chat. I had Claude replace a loop with a lookup, and the loop also checked the owner:
 
 > The backend check found one change: `GET /notes/2` as `ria` used to return 404 and now returns 200 with ola's note.
 
@@ -112,9 +112,19 @@ If nothing changed, you don't hear from it. It only runs in projects with a `bac
 | `backend-checker auto off` | Turns it off everywhere |
 | `backend-checker auto off --here` | Turns it off in this project |
 | `backend-checker auto on --here` | Turns it on in this project only |
-| `backend-checker auto` | Says if it's on here |
+| `backend-checker auto` | Says if it's on here, and for which tools |
 
-With it off, run `backend-checker` yourself or ask Claude to.
+With it off, run `backend-checker` yourself or ask the AI to.
+
+| Tool | During the check | Tried |
+| --- | --- | --- |
+| Claude Code | You can go on | Yes |
+| Codex | It waits. Allow the hook once with `/hooks` | Yes |
+| Gemini CLI | It waits | Not yet |
+| Cursor | It waits | Not yet |
+| Copilot | It waits | Not yet |
+
+`auto on` adds it to the ones you've used on this machine. The last three are built from their documentation. If you use one of them, tell me how it went.
 
 PostgreSQL can only copy a database that nothing else is connected to. If your dev server is usually running, make a second database for the checks, such as `app_check` above.
 
@@ -166,13 +176,13 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 - Recording leaves out uploads, WebSockets and streams. A CSRF token that goes from a cookie into a header isn't updated, so those requests get a 403.
 - Three copies of the app run at once, two of the old version and one of the new.
 - Without a `[database]` section the app uses its usual database, and the requests change it.
-- Automatic checks work with Claude Code only for now. Pulling or switching branches looks like one big edit to them.
+- Pulling or switching branches looks like one big edit to the automatic checks.
 - Calls to other services aren't held back. Point email and payment settings at something harmless in `env`.
 - A scheduled job that runs rarely can land in only one version and show up as a change.
 
 ## What's next
 
-- Automatic checks for Codex, Gemini CLI, Cursor and Copilot
+- Trying the automatic checks in Gemini CLI, Cursor and Copilot
 - Naming the part of the edit that caused each change
 
 ## License
