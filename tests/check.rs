@@ -46,11 +46,16 @@ impl Project {
 }
 
 /// Keeps the tests away from the settings of whoever runs them.
-fn own_settings(project: &Project) -> [(&str, PathBuf); 2] {
-    let folder = project.0.join(".git");
+fn own_settings(project: &Project) -> [(&str, PathBuf); 6] {
+    let home = project.0.join(".git/home");
+    fs::create_dir_all(home.join(".claude")).unwrap();
     [
-        ("GIT_CONFIG_GLOBAL", folder.join("global-config")),
-        ("CLAUDE_CONFIG_DIR", folder),
+        ("GIT_CONFIG_GLOBAL", home.join("global-config")),
+        ("CLAUDE_CONFIG_DIR", home.join(".claude")),
+        ("CODEX_HOME", home.join(".codex")),
+        ("COPILOT_HOME", home.join(".copilot")),
+        ("USERPROFILE", home.clone()),
+        ("HOME", home),
     ]
 }
 
@@ -500,10 +505,16 @@ fn automatic_checks_can_be_turned_off() {
   "env": {}
 }
 "#;
-    project.write(".git/settings.json", other);
-    let settings = || fs::read_to_string(project.0.join(".git/settings.json")).unwrap();
+    let home = project.0.join(".git/home");
+    for folder in [".claude", ".codex", ".gemini", ".cursor", ".copilot"] {
+        fs::create_dir_all(home.join(folder)).unwrap();
+    }
+    fs::write(home.join(".claude/settings.json"), other).unwrap();
+    let cursor = "{\n  \"version\": 1,\n  \"hooks\": {\n    \"stop\": [\n      {\n        \"command\": \"./audit.sh\"\n      }\n    ]\n  }\n}\n";
+    fs::write(home.join(".cursor/hooks.json"), cursor).unwrap();
+    let read = |file: &str| fs::read_to_string(home.join(file)).unwrap();
     let (on, off) = (
-        "Automatic checks are on here.\n",
+        "Automatic checks are on here, for Claude Code, Codex, Gemini CLI, Cursor, Copilot.\n",
         "Automatic checks are off here.\n",
     );
 
@@ -511,14 +522,22 @@ fn automatic_checks_can_be_turned_off() {
     assert_eq!(auto_check(&project).0, Some(0));
     assert_eq!(auto(&project, "on"), on);
     assert_eq!(auto(&project, "on"), on);
-    assert_eq!(settings().matches("auto-check").count(), 1);
-    assert!(settings().contains("say done"));
+    assert_eq!(
+        read(".claude/settings.json").matches("auto-check").count(),
+        1
+    );
+    assert!(read(".claude/settings.json").contains("say done"));
+    assert_eq!(read(".cursor/hooks.json").matches("auto-check").count(), 1);
+    assert!(read(".cursor/hooks.json").contains("audit.sh"));
     assert_eq!(auto(&project, "off --here"), off);
     assert_eq!(auto_check(&project).0, Some(0));
     assert_eq!(auto(&project, "on --here"), on);
     assert_eq!(auto_check(&project).0, Some(2));
     assert_eq!(auto(&project, "off"), off);
-    assert_eq!(settings(), other);
+    assert_eq!(read(".claude/settings.json"), other);
+    assert_eq!(read(".cursor/hooks.json"), cursor);
+    assert!(!home.join(".codex/hooks.json").exists());
+    assert!(!home.join(".copilot/hooks/backend-checker.json").exists());
 }
 
 /// Creates a database with an empty `notes` table and points the project at it.

@@ -32,7 +32,7 @@ Usage: backend-checker [options]
 
   record <port>       listen on the port your app normally uses and add the requests
                       it gets to the settings file
-  auto on             check by itself after Claude Code edits something
+  auto on             check by itself after an AI tool edits something
   auto off            stop doing that
   --here              turn it on or off in this project only
   --against <commit>  what to compare your files with (default: HEAD)
