@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::io::{self, Read};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 
@@ -125,7 +125,8 @@ fn listen(settings: &Settings, folder: &Path, server: &Server, port: u16) -> Res
         .build()
         .into();
     // Pages send requests at the same time. The list is in the order they came in.
-    let exchanges = Arc::new(Mutex::new(Vec::new()));
+    let exchanges = Mutex::new(Vec::new());
+    // Waits for requests that aren't finished when Enter is pressed.
     thread::scope(|scope| {
         scope.spawn(|| {
             for request in server.incoming_requests() {
@@ -134,8 +135,8 @@ fn listen(settings: &Settings, folder: &Path, server: &Server, port: u16) -> Res
                     exchanges.push(None);
                     exchanges.len() - 1
                 };
-                let (exchanges, agent, url) = (exchanges.clone(), agent.clone(), app.url.clone());
-                thread::spawn(move || match pass_on(request, &agent, &url) {
+                let (exchanges, agent, url) = (&exchanges, &agent, &app.url);
+                scope.spawn(move || match pass_on(request, agent, url) {
                     Ok(exchange) => exchanges.lock().unwrap()[index] = Some(exchange),
                     Err(error) => eprintln!("not recorded: {error:#}"),
                 });
@@ -145,7 +146,7 @@ fn listen(settings: &Settings, folder: &Path, server: &Server, port: u16) -> Res
         server.unblock();
         stopped
     })?;
-    let exchanges = std::mem::take(&mut *exchanges.lock().unwrap());
+    let exchanges = exchanges.into_inner().unwrap();
     Ok(exchanges.into_iter().flatten().collect())
 }
 
