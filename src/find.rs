@@ -6,6 +6,7 @@ use anyhow::{Result, bail};
 
 use crate::app::RunningApp;
 use crate::checkout::{self, git};
+use crate::edits::{Edits, Lines};
 use crate::report;
 use crate::run::Run;
 use crate::settings::Settings;
@@ -41,7 +42,8 @@ pub fn find(config: &Path, since: &str, full_sql: bool) -> Result<bool> {
     let old_folder = checkout::check_out(&project, since, share, "old")?;
     let new_folder = checkout::check_out(&project, &last.id, share, "new")?;
     eprintln!("Running {since} and {}", last.title);
-    let [old, again, new] = crate::run_versions(&settings, &old_folder, &new_folder)?;
+    let [old, again, new] =
+        crate::run_versions(&settings, &old_folder, &new_folder, &Edits::default())?;
     for text in crate::not_saved(&settings, &old) {
         eprintln!("{text}");
     }
@@ -133,8 +135,9 @@ impl Search<'_> {
             eprintln!("Running {}", commit.title);
             let app = &self.settings.app;
             let folder = checkout::check_out(&self.project, &commit.id, &app.share, "old")?;
-            let run = RunningApp::build(app, &folder)
-                .and_then(|()| Run::start(self.settings, &folder, "old", Duration::ZERO));
+            let run = RunningApp::build(app, &folder).and_then(|()| {
+                Run::start(self.settings, &folder, "old", Duration::ZERO, &Lines::new())
+            });
             match run {
                 Ok(run) => return Ok(Some((index, run))),
                 Err(error) => {

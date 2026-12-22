@@ -6,6 +6,8 @@ use anyhow::{Context, Result};
 
 use crate::app::RunningApp;
 use crate::database::DatabaseCopy;
+use crate::edits::{Followed, Lines};
+use crate::follow::Follower;
 use crate::proxy::{Proxy, Transaction};
 use crate::requests::{Answer, Session};
 use crate::settings::Settings;
@@ -23,6 +25,7 @@ pub struct Run {
     pub answers: Vec<Answer>,
     pub transactions: Vec<Transaction>,
     pub openapi: Option<String>,
+    pub followed: Followed,
     /// When the first request was sent, in seconds since 1970.
     pub started: f64,
     /// How long the requests took.
@@ -31,8 +34,15 @@ pub struct Run {
 
 impl Run {
     /// Starts the version in `folder` and sends it every request. `idle` is how long to watch it
-    /// first, to learn which statements it sends without being asked.
-    pub fn start(settings: &Settings, folder: &Path, name: &str, idle: Duration) -> Result<Self> {
+    /// first, to learn which statements it sends without being asked. `edited` are the lines to
+    /// follow.
+    pub fn start(
+        settings: &Settings,
+        folder: &Path,
+        name: &str,
+        idle: Duration,
+        edited: &Lines,
+    ) -> Result<Self> {
         let copy = settings
             .database
             .as_ref()
@@ -43,10 +53,12 @@ impl Run {
             .map(|copy| Proxy::start(copy.port))
             .transpose()?;
         let database = proxy.as_ref().zip(copy.as_ref());
+        let follower = Follower::start(&settings.app, folder, name, edited)?;
         let app = RunningApp::start(
             &settings.app,
             folder,
             database.map(|(proxy, copy)| (proxy.port, copy.name.as_str())),
+            &follower.env,
         )?;
 
         let mut session = Session::new(&app.url, settings.users.clone());
@@ -78,6 +90,7 @@ impl Run {
         }
         let seconds = (SystemTime::now().duration_since(UNIX_EPOCH)? - started).as_secs_f64();
         drop(app);
+        let followed = follower.finish();
 
         let transactions = match proxy {
             Some(proxy) => proxy
@@ -89,6 +102,7 @@ impl Run {
             answers,
             transactions,
             openapi,
+            followed,
             started: started.as_secs_f64(),
             seconds,
         })

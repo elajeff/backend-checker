@@ -3,8 +3,10 @@ mod auto;
 mod checkout;
 mod compare;
 mod database;
+mod edits;
 mod endpoints;
 mod find;
+mod follow;
 mod parameters;
 mod proxy;
 mod record;
@@ -27,6 +29,7 @@ use anyhow::{Context, Result, anyhow, bail};
 
 use app::RunningApp;
 use compare::{Difference, Kind};
+use edits::{Edits, Lines};
 use run::Run;
 use settings::{Request, Settings};
 
@@ -128,8 +131,16 @@ fn check(config: &Path, against: &str, full_sql: bool) -> Result<u8> {
     let new_folder = settings.folder(config)?;
     let _lock = checkout::lock(&new_folder)?;
     let old_folder = checkout::check_out(&new_folder, against, &settings.app.share, "old")?;
-    let result = compare_versions(&settings, &old_folder, &new_folder, full_sql)?;
+    let files = checkout::snapshot(&new_folder)?;
+    let edits = Edits::between(&new_folder, against, &files, &settings.app.watch)?;
+    let result = compare_versions(&settings, &old_folder, &new_folder, &edits, full_sql)?;
     print!("{}", result.report);
+    if !result.not_run.is_empty() {
+        println!("\nNo request ran these edited lines:");
+        for line in &result.not_run {
+            println!("  {line}");
+        }
+    }
     if let Some(openapi) = &result.openapi {
         let (names, total) = endpoints::unchecked(openapi, &settings.requests)?;
         if !names.is_empty() {
@@ -155,6 +166,8 @@ struct Comparison {
     report: String,
     /// Answers of the old version without a value that later requests need.
     not_saved: Vec<String>,
+    /// Edited lines that nothing ran, so the comparison says nothing about them.
+    not_run: Vec<String>,
     openapi: Option<String>,
 }
 
@@ -162,33 +175,42 @@ fn compare_versions(
     settings: &Settings,
     old_folder: &Path,
     new_folder: &Path,
+    edits: &Edits,
     full_sql: bool,
 ) -> Result<Comparison> {
-    let [old, again, new] = run_versions(settings, old_folder, new_folder)?;
+    let [old, again, new] = run_versions(settings, old_folder, new_folder, edits)?;
     let changed = changed_requests(settings, &old, &new, [&old, &again]);
     Ok(Comparison {
         changed: !changed.is_empty(),
         report: report::text(changed, old.answers.len(), full_sql),
         not_saved: not_saved(settings, &old),
+        not_run: edits::not_run(edits, &old.followed, &new.followed),
         openapi: new.openapi,
     })
 }
 
 /// Runs the old version twice, since what differs between those two runs isn't a change, and the
 /// new one once.
-fn run_versions(settings: &Settings, old_folder: &Path, new_folder: &Path) -> Result<[Run; 3]> {
+fn run_versions(
+    settings: &Settings,
+    old_folder: &Path,
+    new_folder: &Path,
+    edits: &Edits,
+) -> Result<[Run; 3]> {
     let build = |folder| RunningApp::build(&settings.app, folder);
     let idle = Duration::from_secs(settings.idle_seconds);
+    let nothing = Lines::new();
+    let run = |folder, name, idle, lines| Run::start(settings, folder, name, idle, lines);
     let (old, again, new) = thread::scope(|scope| {
         let new = scope.spawn(|| {
             build(new_folder)?;
-            Run::start(settings, new_folder, "new", Duration::ZERO)
+            run(new_folder, "new", Duration::ZERO, &edits.new)
         });
         if let Err(error) = build(old_folder) {
             return (Err(error), Err(anyhow!("not started")), new.join().unwrap());
         }
-        let again = scope.spawn(|| Run::start(settings, old_folder, "again", Duration::ZERO));
-        let old = Run::start(settings, old_folder, "old", idle);
+        let again = scope.spawn(|| run(old_folder, "again", Duration::ZERO, &nothing));
+        let old = run(old_folder, "old", idle, &edits.removed);
         (old, again.join().unwrap(), new.join().unwrap())
     });
     let old = old.context("old version")?;

@@ -671,6 +671,74 @@ fn automatic_checks_can_be_turned_off() {
 }
 
 /// Creates a database with an empty `notes` table and points the project at it.
+fn python() -> &'static str {
+    if cfg!(windows) { "python" } else { "python3" }
+}
+
+/// Every edit has a part that `GET /notes/1` doesn't run.
+#[test]
+#[ignore = "needs Python 3.12"]
+fn lists_edited_python_lines_that_no_request_ran() {
+    let requests = "[[request]]\nsend = \"GET /notes/1\"\n";
+    let project = Project::new("python", requests, "{}");
+    let settings = fs::read_to_string(project.0.join("backend-checker.toml")).unwrap();
+    let start = settings
+        .lines()
+        .find(|line| line.starts_with("start"))
+        .unwrap();
+    let command = format!("start = '{} app.py'", python());
+    project.write("backend-checker.toml", &settings.replace(start, &command));
+    project.write(
+        "app.py",
+        "\
+import os
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+import notes
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200 if self.path == '/health' or notes.find(self.path[7:]) else 404)
+        self.end_headers()
+
+
+HTTPServer(('127.0.0.1', int(os.environ['PORT'])), Handler).serve_forever()
+",
+    );
+    let notes = "\
+def find(id):
+    if id == '3':
+        print('three')
+    return id
+";
+    project.write("notes.py", notes);
+    project.git("add .");
+    project.git("-c user.name=test -c user.email=test@example.com commit --quiet -m python");
+    project.write(
+        "notes.py",
+        &notes.replace(
+            "    if id == '3':\n        print('three')\n",
+            "    # Only in January\n    if id == '2':\n        id = 'two'\n        print(id)\n",
+        ),
+    );
+    let output = project.check();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(
+        text,
+        "0 of 1 requests changed\n\nNo request ran these edited lines:\n  notes.py:4-5: id = 'two'\n"
+    );
+
+    // Only the removed line can tell that this edit wasn't tried.
+    project.write("notes.py", "def find(id):\n    return id\n");
+    let output = project.check();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        text.ends_with("  notes.py:3 (removed): print('three')\n"),
+        "{text}"
+    );
+}
+
 fn add_database(project: &Project, name: &str) -> Client {
     let server = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL is not set");
     let mut postgres = Client::connect(&format!("{server}/postgres"), NoTls).unwrap();

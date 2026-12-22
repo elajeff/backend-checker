@@ -6,6 +6,7 @@ use anyhow::{Context, Result};
 use serde_json::{Value, json};
 
 use crate::checkout::{self, git};
+use crate::edits::Edits;
 use crate::settings::Settings;
 use crate::switch;
 
@@ -107,7 +108,8 @@ fn check(folder: &Path) -> Result<Option<String>> {
         }
         let before = checkout::check_out(&project, &old, &settings.app.share, "old")?;
         let after = checkout::check_out(&project, &new, &settings.app.share, "new")?;
-        let result = crate::compare_versions(&settings, &before, &after, false)?;
+        let edits = Edits::between(&project, &old, &new, &settings.app.watch)?;
+        let result = crate::compare_versions(&settings, &before, &after, &edits, false)?;
         if result.changed {
             reports.push(result.report);
         }

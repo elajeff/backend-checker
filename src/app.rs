@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::fs::{self, File};
 use std::net::TcpListener;
 use std::ops::Range;
@@ -35,7 +37,13 @@ impl RunningApp {
         Ok(())
     }
 
-    pub fn start(app: &App, folder: &Path, database: Option<(u16, &str)>) -> Result<Self> {
+    /// `env` goes on top of the environment in the settings.
+    pub fn start(
+        app: &App,
+        folder: &Path,
+        database: Option<(u16, &str)>,
+        env: &BTreeMap<String, OsString>,
+    ) -> Result<Self> {
         let port = free_port()?;
         let fill = |text: &str| {
             let text = text.replace("{port}", &port.to_string());
@@ -52,6 +60,7 @@ impl RunningApp {
         let child = shell(&command)
             .current_dir(folder)
             .envs(app.env.iter().map(|(name, value)| (name, fill(value))))
+            .envs(env)
             .stdin(Stdio::null())
             .stdout(output.try_clone()?)
             .stderr(output)

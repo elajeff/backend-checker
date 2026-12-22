@@ -38,6 +38,7 @@ Ria and Ola can now delete each other's comments. None of that project's own tes
 - Runs the old version twice. Whatever differs between those two runs, such as a random value or a scheduled job, isn't reported.
 - Tells a new id from a wrong one. Ids that were in your data have to stay the same, and new ones have to turn up in the same places. Times made during a run are compared with its start.
 - Runs by itself after an AI tool edits something, if you turn that on.
+- Lists the edited lines that none of your requests ran, for backends in Python 3.12 or newer.
 - Lists the endpoints none of your requests go to, if the app has an OpenAPI description.
 
 ## Running it
@@ -95,6 +96,10 @@ backend-checker
 ```
 
 It exits with 0 if nothing changed, 1 if something did and 2 on an error or if an answer lacks a value it has to save. `--sql` prints every changed statement in full.
+
+### Lines your requests don't reach
+
+"0 changed" doesn't mean much if no request gets to the edit. In Python projects those lines are listed below the report, with the file and line number. Add a request that gets there and run it again. [docs/settings.md](docs/settings.md#edited-lines-that-didnt-run) has the details.
 
 ### Which commit did it
 
@@ -179,7 +184,7 @@ I also ran it 50 times on unchanged code, 12 or 13 times per backend. It reporte
 
 ```sh
 cargo test                       # without a database
-cargo test -- --include-ignored  # also the database tests
+cargo test -- --include-ignored  # also the ones that need a database or Python
 ```
 
 The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test@127.0.0.1:5432`. They create and drop databases there, so use a throwaway server. GitHub Actions runs the tests on Linux and Windows, and the database tests on Linux.
@@ -197,6 +202,7 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 | `src/requests.rs`, `src/run.rs` | Sending the requests to one version |
 | `src/proxy.rs`, `src/parameters.rs`, `src/sql.rs` | Noting the SQL statements and the values in them |
 | `src/compare.rs`, `src/values.rs` | Finding the differences, and telling new ids and times from wrong ones |
+| `src/edits.rs`, `src/follow.rs`, `src/follow.py` | Finding the edited lines, and which of them ran |
 | `src/endpoints.rs`, `src/report.rs` | Endpoints without a request, and printing the report |
 | `examples/test_app.rs`, `tests/` | A small backend for the tests, and the tests |
 
