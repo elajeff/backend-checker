@@ -17,7 +17,16 @@ static CHANGES_EVERY_RUN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!("{uuid}|{time}|{token}")).unwrap()
 });
 
+#[derive(Clone, Debug, PartialEq)]
+pub enum Kind {
+    Answer,
+    /// How many more or fewer times the statement was sent.
+    Statements(i32),
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Difference {
+    pub kind: Kind,
     /// The status, field or statement that differs, without positions in lists.
     pub place: String,
     pub text: String,
@@ -29,6 +38,7 @@ impl Difference {
             .split('.')
             .filter(|part| part.parse::<usize>().is_err());
         Self {
+            kind: Kind::Answer,
             place: names.collect::<Vec<_>>().join("."),
             text,
         }
@@ -110,6 +120,7 @@ fn statements(old: &[Vec<String>], new: &[Vec<String>]) -> Vec<Difference> {
     let changed = counts.into_iter().filter(|(_, count)| *count != 0);
     changed
         .map(|(shape, count)| Difference {
+            kind: Kind::Statements(count),
             place: shape.clone(),
             text: format!("{count:+}x {shape}"),
         })
