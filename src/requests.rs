@@ -1,0 +1,217 @@
+use std::collections::{BTreeMap, HashMap};
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail};
+use serde_json::Value;
+use ureq::http::{self, HeaderMap};
+
+use crate::settings::{Request, User};
+
+pub struct Answer {
+    /// `None` when the connection broke or timed out.
+    pub status: Option<u16>,
+    pub body: String,
+    /// Names from `save` that weren't in the answer.
+    pub not_saved: Vec<String>,
+}
+
+/// Sends the requests of one run and remembers cookies and saved values between them.
+pub struct Session<'a> {
+    url: &'a str,
+    users: &'a BTreeMap<String, User>,
+    agent: ureq::Agent,
+    saved: HashMap<String, String>,
+    cookies: HashMap<String, BTreeMap<String, String>>,
+}
+
+impl<'a> Session<'a> {
+    pub fn new(url: &'a str, users: &'a BTreeMap<String, User>) -> Self {
+        let agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .max_redirects(0)
+            .timeout_global(Some(Duration::from_secs(30)))
+            .allow_non_standard_methods(true)
+            .build()
+            .into();
+        Self {
+            url,
+            users,
+            agent,
+            saved: HashMap::new(),
+            cookies: HashMap::new(),
+        }
+    }
+
+    pub fn send(&mut self, request: &Request) -> Result<Answer> {
+        let (method, path) = request
+            .send
+            .split_once(' ')
+            .with_context(|| format!("`{}` needs a method and a path", request.send))?;
+        let user = request.user.clone().unwrap_or_default();
+        let mut builder = http::Request::builder().method(method).uri(format!(
+            "{}{}",
+            self.url,
+            self.fill(path)?
+        ));
+
+        if let Some(user) = self.users.get(&user) {
+            for (name, value) in &user.headers {
+                builder = builder.header(name, self.fill(value)?);
+            }
+        }
+        for (name, value) in &request.headers {
+            builder = builder.header(name, self.fill(value)?);
+        }
+        if let Some(cookies) = self
+            .cookies
+            .get(&user)
+            .filter(|cookies| !cookies.is_empty())
+        {
+            let pairs: Vec<_> = cookies
+                .iter()
+                .map(|(name, value)| format!("{name}={value}"))
+                .collect();
+            builder = builder.header("cookie", pairs.join("; "));
+        }
+
+        let response = if let Some(body) = &request.body {
+            // A string is sent as it is, for JSON that TOML can't write, such as null.
+            let text = body.as_str().map_or_else(|| body.to_string(), String::from);
+            let body = self.fill(&text)?;
+            self.agent.run(
+                builder
+                    .header("content-type", "application/json")
+                    .body(body)?,
+            )
+        } else if let Some(form) = &request.form {
+            let fields: Vec<_> = form
+                .iter()
+                .map(|(name, value)| Ok((name, self.fill(value)?)))
+                .collect::<Result<_>>()?;
+            let body = form_encode(&fields);
+            self.agent.run(
+                builder
+                    .header("content-type", "application/x-www-form-urlencoded")
+                    .body(body)?,
+            )
+        } else {
+            self.agent.run(builder.body(())?)
+        };
+
+        let mut answer = match response {
+            Ok(mut response) => {
+                self.keep_cookies(&user, response.headers());
+                Answer {
+                    status: Some(response.status().as_u16()),
+                    body: String::from_utf8_lossy(&response.body_mut().read_to_vec()?).into(),
+                    not_saved: Vec::new(),
+                }
+            }
+            Err(ureq::Error::Io(error)) => broken(error.to_string()),
+            Err(ureq::Error::Timeout(_)) => broken("no answer within 30 seconds".into()),
+            Err(error) => {
+                return Err(error).with_context(|| format!("can't send {}", request.send));
+            }
+        };
+        self.save(request, &mut answer);
+        Ok(answer)
+    }
+
+    fn save(&mut self, request: &Request, answer: &mut Answer) {
+        let body: Value = serde_json::from_str(&answer.body).unwrap_or_default();
+        for (name, path) in &request.save {
+            let found = body.pointer(&format!("/{}", path.replace('.', "/")));
+            let value = match found {
+                Some(Value::String(text)) => text.clone(),
+                Some(value) if !value.is_null() => value.to_string(),
+                _ => {
+                    answer.not_saved.push(name.clone());
+                    // Later requests still go out, so a changed version can be compared to the end.
+                    format!("missing-{name}")
+                }
+            };
+            self.saved.insert(name.clone(), value);
+        }
+    }
+
+    fn keep_cookies(&mut self, user: &str, headers: &HeaderMap) {
+        let jar = self.cookies.entry(user.to_string()).or_default();
+        for header in headers.get_all("set-cookie") {
+            let text = String::from_utf8_lossy(header.as_bytes());
+            let pair = text.split(';').next().unwrap_or_default();
+            if let Some((name, value)) = pair.split_once('=') {
+                jar.insert(name.trim().to_string(), value.trim().to_string());
+            }
+        }
+    }
+
+    /// Replaces `{name}` with the value saved under that name.
+    fn fill(&self, text: &str) -> Result<String> {
+        let mut filled = String::new();
+        let mut rest = text;
+        while let Some(start) = rest.find('{') {
+            filled.push_str(&rest[..start]);
+            rest = &rest[start..];
+            let name: String = rest[1..]
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            if name.is_empty() || !rest[1 + name.len()..].starts_with('}') {
+                filled.push('{');
+                rest = &rest[1..];
+                continue;
+            }
+            match self.saved.get(&name) {
+                Some(value) => filled.push_str(value),
+                None => bail!("{{{name}}} is used in `{text}` before a request saves it"),
+            }
+            rest = &rest[name.len() + 2..];
+        }
+        filled.push_str(rest);
+        Ok(filled)
+    }
+}
+
+fn broken(reason: String) -> Answer {
+    Answer {
+        status: None,
+        body: reason,
+        not_saved: Vec::new(),
+    }
+}
+
+fn form_encode(fields: &[(&String, String)]) -> String {
+    let encode = |text: &str| -> String {
+        text.bytes()
+            .map(|byte| match byte {
+                b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'.' | b'_' => {
+                    char::from(byte).to_string()
+                }
+                _ => format!("%{byte:02X}"),
+            })
+            .collect()
+    };
+    let pairs: Vec<_> = fields
+        .iter()
+        .map(|(name, value)| format!("{}={}", encode(name), encode(value)))
+        .collect();
+    pairs.join("&")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fills_saved_values_and_leaves_json_alone() {
+        let users = BTreeMap::new();
+        let mut session = Session::new("", &users);
+        session.saved.insert("item".into(), "7".into());
+        assert_eq!(session.fill("/items/{item}/x").unwrap(), "/items/7/x");
+        assert_eq!(
+            session.fill(r#"{"id":{"a":"{item}"}}"#).unwrap(),
+            r#"{"id":{"a":"7"}}"#
+        );
+        assert!(session.fill("/items/{other}").is_err());
+    }
+}

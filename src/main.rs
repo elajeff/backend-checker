@@ -1,4 +1,5 @@
 mod app;
+mod requests;
 mod settings;
 
 use std::path::{Path, PathBuf};
@@ -8,6 +9,7 @@ use std::time::Instant;
 use anyhow::{Context, Result, bail};
 
 use app::RunningApp;
+use requests::Session;
 use settings::Settings;
 
 const USAGE: &str = "\
@@ -62,5 +64,24 @@ fn check(config: &Path) -> Result<()> {
         app.url,
         started.elapsed().as_secs_f32()
     );
+
+    let mut session = Session::new(&app.url, &settings.users);
+    for request in &settings.requests {
+        for _ in 0..request.repeat {
+            let answer = session.send(request)?;
+            let status = answer
+                .status
+                .map_or("no answer".into(), |status| status.to_string());
+            println!("{status} {}", request.label());
+            if !answer.not_saved.is_empty() {
+                bail!(
+                    "no {} in the answer to `{}`: {}",
+                    answer.not_saved.join(", "),
+                    request.send,
+                    answer.body
+                );
+            }
+        }
+    }
     Ok(())
 }
