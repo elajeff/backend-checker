@@ -94,10 +94,14 @@ fn answers(old: &Answer, new: &Answer) -> Vec<Difference> {
     if old.status.is_none() || new.status.is_none() {
         return found;
     }
-    match (
-        serde_json::from_str(&old.body),
-        serde_json::from_str(&new.body),
-    ) {
+    // In a fixed order, since equal changes are only grouped if they're listed the same way.
+    let parsed = |body: &str| {
+        serde_json::from_str(body).map(|mut body: Value| {
+            body.sort_all_objects();
+            body
+        })
+    };
+    match (parsed(&old.body), parsed(&new.body)) {
         (Ok(old), Ok(new)) => values("", &old, &new, &mut found),
         _ => values(
             "",

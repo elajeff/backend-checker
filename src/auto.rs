@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use crate::checkout::{self, git};
 use crate::settings::Settings;
+use crate::switch;
 
 /// The files as they were at the last automatic check. `refs/worktree` isn't shared between
 /// worktrees and isn't pushed.
@@ -20,6 +21,9 @@ const LONGEST_REPORT: usize = 6000;
 pub fn run() -> Result<Option<String>> {
     let input: Value = serde_json::from_reader(io::stdin()).context("can't read the hook input")?;
     let folder = PathBuf::from(input["cwd"].as_str().context("no cwd in the hook input")?);
+    if !switch::is_on(&folder) {
+        return Ok(None);
+    }
     let Ok(head) = git(&folder, &["rev-parse", "HEAD"]) else {
         return Ok(None);
     };
