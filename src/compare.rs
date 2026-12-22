@@ -248,6 +248,7 @@ mod tests {
         Run {
             answers: vec![answer(), answer()],
             transactions: transactions.iter().map(transaction).collect(),
+            openapi: None,
         }
     }
 

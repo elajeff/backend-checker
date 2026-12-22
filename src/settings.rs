@@ -41,6 +41,8 @@ pub struct App {
     pub start: String,
     /// Path that answers with a 2xx status once the app is up.
     pub ready: String,
+    /// Path of the app's OpenAPI description in JSON, to list endpoints without a request.
+    pub openapi: Option<String>,
     #[serde(default = "default_ready_seconds")]
     pub ready_seconds: u64,
     #[serde(default)]
