@@ -103,6 +103,9 @@ impl<'a> Session<'a> {
                     .header("content-type", "application/x-www-form-urlencoded")
                     .body(body)?,
             )
+        } else if ["POST", "PUT", "PATCH"].contains(&method) {
+            // Without this ureq sends them chunked, which some servers don't read.
+            self.agent.run(builder.body("")?)
         } else {
             self.agent.run(builder.body(())?)
         };
@@ -110,10 +113,13 @@ impl<'a> Session<'a> {
         let mut answer = match response {
             Ok(mut response) => {
                 self.keep_cookies(&user, response.headers());
-                Answer {
-                    status: Some(response.status().as_u16()),
-                    body: String::from_utf8_lossy(&response.body_mut().read_to_vec()?).into(),
-                    not_saved: Vec::new(),
+                match response.body_mut().read_to_vec() {
+                    Ok(body) => Answer {
+                        status: Some(response.status().as_u16()),
+                        body: String::from_utf8_lossy(&body).into(),
+                        not_saved: Vec::new(),
+                    },
+                    Err(error) => broken(error.to_string()),
                 }
             }
             Err(ureq::Error::Io(error)) => broken(error.to_string()),
@@ -123,6 +129,9 @@ impl<'a> Session<'a> {
             }
         };
         self.save(request, &mut answer);
+        // Error messages and links can contain the port, which differs between the versions.
+        let port = self.url.rsplit(':').next().unwrap_or_default();
+        answer.body = answer.body.replace(&format!(":{port}"), ":{port}");
         Ok(answer)
     }
 

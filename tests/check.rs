@@ -61,6 +61,19 @@ fn shows_the_output_of_an_app_that_stops_early() {
 
 #[test]
 fn signs_in_and_reuses_what_the_answers_gave() {
+    // Every status is different in the new version, so each one shows up in the output. A request
+    // that went out wrong gets a 401 from both.
+    let routes = r#"{
+            "GET /health": { "status": 200 },
+            "POST /login": {
+                "status": 200, "needs": "name=ria%20%26%20co", "cookie": "session=s1; HttpOnly",
+                "body": { "user": { "token": "abc" }, "items": [{ "id": 7 }] }
+            },
+            "DELETE /items/7": { "status": 204, "needs": "{\"reason\":\"old\"}" },
+            "GET /me": { "status": 200, "needs": "session=s1" },
+            "GET /items": { "status": 200, "needs": "Token abc" },
+            "GET /crash": { "status": 0 }
+        }"#;
     let project = Project::new(
         "signs-in",
         r#"
@@ -93,30 +106,37 @@ fn signs_in_and_reuses_what_the_answers_gave() {
         [[request]]
         send = "GET /crash"
         "#,
-        r#"{
-            "GET /health": { "status": 200 },
-            "POST /login": {
-                "status": 200, "needs": "name=ria%20%26%20co", "cookie": "session=s1; HttpOnly",
-                "body": { "user": { "token": "abc" }, "items": [{ "id": 7 }] }
-            },
-            "DELETE /items/7": { "status": 204, "needs": "{\"reason\":\"old\"}" },
-            "GET /me": { "status": 200, "needs": "session=s1" },
-            "GET /items": { "status": 200, "needs": "Token abc" },
-            "GET /crash": { "status": 0 }
-        }"#,
+        routes,
+    );
+    project.write(
+        "routes.json",
+        &routes
+            .replace("status\": 200", "status\": 203")
+            .replace("status\": 204", "status\": 202")
+            .replace("status\": 0", "status\": 500"),
     );
     let output = project.check();
     let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
-    let lines: Vec<_> = text.lines().collect();
+    let lines: Vec<_> = text
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with("  answer:"))
+        .collect();
     assert_eq!(
         lines,
         [
-            "200 -> 200 POST /login as ria-signing-in",
-            "204 -> 204 DELETE /items/{first} as ria",
-            "204 -> 204 DELETE /items/{first} as ria",
-            "200 -> 200 GET /me as ria-signing-in",
-            "200 -> 200 GET /items as ria",
-            "no answer -> no answer GET /crash",
+            "POST /login as ria-signing-in",
+            "  status 200 -> 203",
+            "DELETE /items/{first} as ria",
+            "  status 204 -> 202",
+            "DELETE /items/{first} as ria",
+            "  status 204 -> 202",
+            "GET /me as ria-signing-in",
+            "  status 200 -> 203",
+            "GET /items as ria",
+            "  status 200 -> 203",
+            "GET /crash",
+            "  status no answer -> 500",
+            "6 of 6 requests changed",
         ]
     );
 }
@@ -135,7 +155,11 @@ fn compares_with_the_last_commit() {
     );
     let output = project.check();
     let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
-    assert_eq!(text, "200 -> 500 GET /items\n");
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        text,
+        "GET /items\n  status 200 -> 500\n\n1 of 1 requests changed\n"
+    );
 
     for folder in ["", ".git/backend-checker/old"] {
         let port = fs::read_to_string(project.0.join(folder).join("port.txt")).unwrap();
