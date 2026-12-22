@@ -1,7 +1,14 @@
-use std::path::PathBuf;
+mod app;
+mod settings;
+
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
+
+use app::RunningApp;
+use settings::Settings;
 
 const USAGE: &str = "\
 Usage: backend-checker [options]
@@ -37,8 +44,23 @@ fn run() -> Result<()> {
             other => bail!("unknown option {other}\n\n{USAGE}"),
         }
     }
-    if !config.exists() {
-        bail!("no settings file at {}", config.display());
-    }
+    check(&config)
+}
+
+fn check(config: &Path) -> Result<()> {
+    let settings = Settings::load(config)?;
+    let folder = std::path::absolute(config)?
+        .parent()
+        .context("the settings file has no folder")?
+        .join(&settings.app.folder);
+
+    RunningApp::build(&settings.app, &folder)?;
+    let started = Instant::now();
+    let app = RunningApp::start(&settings.app, &folder)?;
+    println!(
+        "{} is ready after {:.1}s",
+        app.url,
+        started.elapsed().as_secs_f32()
+    );
     Ok(())
 }
