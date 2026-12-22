@@ -94,6 +94,7 @@ fn check(folder: &Path) -> Result<Option<String>> {
     }
 
     let mut reports = Vec::new();
+    let mut not_saved = Vec::new();
     for config in configs {
         let settings = Settings::load(&config)?;
         let project = settings.folder(&config)?;
@@ -110,14 +111,28 @@ fn check(folder: &Path) -> Result<Option<String>> {
         if result.changed {
             reports.push(result.report);
         }
+        not_saved.extend(result.not_saved);
     }
+    let not_saved = (!not_saved.is_empty()).then(|| {
+        format!(
+            "backend-checker couldn't check all of the last edit. {}",
+            not_saved.join("\n")
+        )
+    });
     if reports.is_empty() {
-        return Ok(None);
+        return Ok(not_saved);
     }
     let report = reports.join("\n");
     let file = checkout::data_folder(folder)?.join("report.txt");
     fs::write(&file, &report)?;
-    Ok(Some(message(&report, &file)))
+    let messages = [Some(message(&report, &file)), not_saved];
+    Ok(Some(
+        messages
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join("\n"),
+    ))
 }
 
 fn message(report: &str, file: &Path) -> String {

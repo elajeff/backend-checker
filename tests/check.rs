@@ -249,6 +249,32 @@ fn compares_with_the_last_commit() {
 }
 
 #[test]
+fn goes_on_when_a_value_is_missing() {
+    let requests = "[[request]]\nsend = \"POST /notes\"\nsave = { note = \"id\" }\n[[request]]\nsend = \"GET /notes/{note}\"\n[[request]]\nsend = \"GET /items\"\n";
+    let routes = r#"{
+        "GET /health": { "status": 200 },
+        "POST /notes": { "status": 500, "body": "broken" },
+        "GET /items": { "status": 200 }
+    }"#;
+    let project = Project::new("missing-value", requests, routes);
+    let missing = "No note in the answer to `POST /notes`, so the requests that use it couldn't be checked:\n  500 \"broken\"\n";
+    let output = project.check();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(text, format!("0 of 3 requests changed\n\n{missing}"));
+    assert_eq!(output.status.code(), Some(2));
+
+    project.write(
+        "routes.json",
+        &routes.replace(r#"items": { "status": 200"#, r#"items": { "status": 404"#),
+    );
+    let output = project.check();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.starts_with("GET /items\n  status 200 -> 404\n"));
+    assert!(text.ends_with(missing), "{text}");
+    assert_eq!(output.status.code(), Some(1));
+}
+
+#[test]
 fn reports_an_id_from_the_data_that_changed() {
     let routes = r#"{
         "GET /health": { "status": 200 },

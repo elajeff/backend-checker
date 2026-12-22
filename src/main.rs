@@ -49,7 +49,8 @@ Usage: backend-checker [options]
   --version           print the version
   --help              print this text
 
-Exits with 0 if nothing changed, 1 if something did and 2 on an error.";
+Exits with 0 if nothing changed, 1 if something did and 2 on an error or if an
+answer lacks a value it has to save.";
 
 fn main() -> ExitCode {
     match run() {
@@ -118,11 +119,11 @@ fn run() -> Result<u8> {
     if let Some(since) = find_since {
         return Ok(find::find(&config, &since, full_sql)?.into());
     }
-    Ok(check(&config, &against, full_sql)?.into())
+    check(&config, &against, full_sql)
 }
 
-/// Returns whether anything changed.
-fn check(config: &Path, against: &str, full_sql: bool) -> Result<bool> {
+/// Returns the exit code.
+fn check(config: &Path, against: &str, full_sql: bool) -> Result<u8> {
     let settings = Settings::load(config)?;
     let new_folder = settings.folder(config)?;
     let _lock = checkout::lock(&new_folder)?;
@@ -138,12 +139,22 @@ fn check(config: &Path, against: &str, full_sql: bool) -> Result<bool> {
             }
         }
     }
-    Ok(result.changed)
+    for text in &result.not_saved {
+        println!("\n{text}");
+    }
+    Ok(match (result.changed, result.not_saved.is_empty()) {
+        (true, _) => 1,
+        (false, true) => 0,
+        // Some requests couldn't do their job, so "nothing changed" would say too much.
+        (false, false) => 2,
+    })
 }
 
 struct Comparison {
     changed: bool,
     report: String,
+    /// Answers of the old version without a value that later requests need.
+    not_saved: Vec<String>,
     openapi: Option<String>,
 }
 
@@ -158,6 +169,7 @@ fn compare_versions(
     Ok(Comparison {
         changed: !changed.is_empty(),
         report: report::text(changed, old.answers.len(), full_sql),
+        not_saved: not_saved(settings, &old),
         openapi: new.openapi,
     })
 }
@@ -182,17 +194,25 @@ fn run_versions(settings: &Settings, old_folder: &Path, new_folder: &Path) -> Re
     let old = old.context("old version")?;
     let again = again.context("old version, second run")?;
     let new = new.context("new version")?;
-    for (request, answer) in sent(settings).zip(&old.answers) {
-        if !answer.not_saved.is_empty() {
-            bail!(
-                "no {} in the answer to `{}`: {}",
+    Ok([old, again, new])
+}
+
+fn not_saved(settings: &Settings, old: &Run) -> Vec<String> {
+    let mut texts: Vec<_> = sent(settings)
+        .zip(&old.answers)
+        .filter(|(_, answer)| !answer.not_saved.is_empty())
+        .map(|(request, answer)| {
+            format!(
+                "No {} in the answer to `{}`, so the requests that use it couldn't be checked:\n  {} {}",
                 answer.not_saved.join(", "),
                 request.send,
-                answer.body
-            );
-        }
-    }
-    Ok([old, again, new])
+                answer.status(),
+                compare::cut(&answer.body)
+            )
+        })
+        .collect();
+    texts.dedup();
+    texts
 }
 
 /// What `new` did differently, without what also differs between the two runs in `unchanged`.

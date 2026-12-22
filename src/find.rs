@@ -42,6 +42,9 @@ pub fn find(config: &Path, since: &str, full_sql: bool) -> Result<bool> {
     let new_folder = checkout::check_out(&project, &last.id, share, "new")?;
     eprintln!("Running {since} and {}", last.title);
     let [old, again, new] = crate::run_versions(&settings, &old_folder, &new_folder)?;
+    for text in crate::not_saved(&settings, &old) {
+        eprintln!("{text}");
+    }
     let mut search = Search {
         settings: &settings,
         project,
