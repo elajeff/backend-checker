@@ -11,6 +11,7 @@ use tiny_http::{Header, Response, Server};
 use ureq::http;
 
 use crate::app::RunningApp;
+use crate::checkout;
 use crate::database::DatabaseCopy;
 use crate::recording::{self, Exchange};
 use crate::requests::Session;
@@ -29,6 +30,7 @@ const CONNECTION_HEADERS: [&str; 5] = [
 pub fn record(config: &Path, port: u16) -> Result<()> {
     let settings = Settings::load(config)?;
     let folder = settings.folder(config)?;
+    let _lock = checkout::lock(&folder)?;
     let server = Server::http(("127.0.0.1", port))
         .map_err(|error| anyhow!("can't listen on port {port}: {error}"))?;
     RunningApp::build(&settings.app, &folder)?;

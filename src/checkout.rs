@@ -1,23 +1,26 @@
-use std::fs;
+use std::fs::{self, File};
 use std::path::{Path, PathBuf, absolute};
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 
-/// Checks out `commit` and returns the folder that matches `project` in it.
+/// Checks out `commit` as the `old` or `new` version and returns the folder that matches `project` in it.
 ///
 /// The copy stays in `.git/backend-checker` between runs, so build output there can be reused.
 /// It's a shared clone and not a worktree, which would show up in `git worktree list`.
-pub fn check_out(project: &Path, commit: &str, share: &[PathBuf]) -> Result<PathBuf> {
+pub fn check_out(
+    project: &Path,
+    commit: &str,
+    share: &[PathBuf],
+    version: &str,
+) -> Result<PathBuf> {
     let commit = git(
         project,
         &["rev-parse", "--verify", &format!("{commit}^{{commit}}")],
     )?;
     let root = git(project, &["rev-parse", "--show-toplevel"])?;
     let subfolder = git(project, &["rev-parse", "--show-prefix"])?;
-    let git_folder = git(project, &["rev-parse", "--absolute-git-dir"])?;
-
-    let copy = Path::new(&git_folder).join("backend-checker").join("old");
+    let copy = data_folder(project)?.join(version);
     let copy_text = copy.to_str().context("the project path isn't valid text")?;
     if !copy.exists() {
         git(
@@ -42,6 +45,46 @@ pub fn check_out(project: &Path, commit: &str, share: &[PathBuf]) -> Result<Path
         share_path(&project.join(path), &folder.join(path))?;
     }
     Ok(folder)
+}
+
+/// Commits the current files, without the ignored ones and without touching the branch or the
+/// index, and returns the commit.
+pub fn snapshot(project: &Path) -> Result<String> {
+    let root = git(project, &["rev-parse", "--show-toplevel"])?;
+    let root = Path::new(&root);
+    let data = data_folder(project)?;
+    let index = data.join("index");
+    let index = index
+        .to_str()
+        .context("the project path isn't valid text")?;
+    let git = |args: &[&str]| run_git(root, args, &[("GIT_INDEX_FILE", index)]);
+    // Files can be in Git and in .gitignore, and `add` alone would leave them out.
+    git(&["read-tree", "HEAD"])?;
+    git(&["add", "--all"])?;
+    let tree = git(&["write-tree"])?;
+    // Git refuses to commit without a name.
+    let user = ["-c", "user.name=backend-checker", "-c", "user.email="];
+    let commit = ["commit-tree", &tree, "-p", "HEAD", "-m", "backend-checker"];
+    git(&[&user[..], &commit[..]].concat())
+}
+
+/// Where this project's checkouts are kept.
+pub fn data_folder(project: &Path) -> Result<PathBuf> {
+    let git_folder = git(project, &["rev-parse", "--absolute-git-dir"])?;
+    let folder = Path::new(&git_folder).join("backend-checker");
+    fs::create_dir_all(&folder)?;
+    Ok(folder)
+}
+
+/// Two runs at the same time would use the same folders and database copies. The lock is gone
+/// when the file is dropped.
+pub fn lock(project: &Path) -> Result<File> {
+    let file = File::create(data_folder(project)?.join("lock"))?;
+    if file.try_lock().is_err() {
+        eprintln!("Waiting for another backend-checker in this project.");
+        file.lock()?;
+    }
+    Ok(file)
 }
 
 /// Files that aren't in Git, such as `node_modules` or `.env`, are missing from the copy.
@@ -73,13 +116,18 @@ fn link_folder(from: &Path, to: &Path) -> Result<()> {
     Ok(std::os::unix::fs::symlink(from, to)?)
 }
 
-fn git(folder: &Path, args: &[&str]) -> Result<String> {
+pub fn git(folder: &Path, args: &[&str]) -> Result<String> {
+    run_git(folder, args, &[])
+}
+
+fn run_git(folder: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<String> {
     let output = Command::new("git")
         .args(args)
         .current_dir(folder)
         // Set inside Git hooks, where they'd point the copy's checkout at the project's own index.
         .env_remove("GIT_DIR")
         .env_remove("GIT_INDEX_FILE")
+        .envs(env.iter().copied())
         .output()
         .context("can't run git")?;
     if !output.status.success() {

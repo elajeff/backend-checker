@@ -1,8 +1,9 @@
 mod app;
+mod auto;
+mod checkout;
 mod compare;
 mod database;
 mod endpoints;
-mod old;
 mod proxy;
 mod record;
 mod recording;
@@ -39,8 +40,7 @@ Exits with 0 if nothing changed, 1 if something did and 2 on an error.";
 
 fn main() -> ExitCode {
     match run() {
-        Ok(false) => ExitCode::SUCCESS,
-        Ok(true) => ExitCode::from(1),
+        Ok(code) => ExitCode::from(code),
         Err(error) => {
             eprintln!("error: {error:#}");
             ExitCode::from(2)
@@ -48,8 +48,8 @@ fn main() -> ExitCode {
     }
 }
 
-/// Returns whether anything changed.
-fn run() -> Result<bool> {
+/// Returns the exit code.
+fn run() -> Result<u8> {
     let mut config = PathBuf::from("backend-checker.toml");
     let mut full_sql = false;
     let mut against = String::from("HEAD");
@@ -64,45 +64,84 @@ fn run() -> Result<bool> {
                         .with_context(|| format!("{port} isn't a port"))?,
                 );
             }
+            // For hooks, so it isn't in the usage. Exit code 2 is how Claude Code gets the text.
+            "auto-check" => {
+                return Ok(
+                    match auto::run().context("the automatic check didn't work")? {
+                        Some(text) => {
+                            eprintln!("{text}");
+                            2
+                        }
+                        None => 0,
+                    },
+                );
+            }
             "--against" => against = args.next().context("--against needs a commit")?,
             "--config" => config = args.next().context("--config needs a file")?.into(),
             "--sql" => full_sql = true,
             "--version" => {
                 println!("backend-checker {}", env!("CARGO_PKG_VERSION"));
-                return Ok(false);
+                return Ok(0);
             }
             "--help" => {
                 println!("{USAGE}");
-                return Ok(false);
+                return Ok(0);
             }
             other => bail!("unknown option {other}\n\n{USAGE}"),
         }
     }
     if let Some(port) = record_port {
         record::record(&config, port)?;
-        return Ok(false);
+        return Ok(0);
     }
-    check(&config, &against, full_sql)
+    Ok(check(&config, &against, full_sql)?.into())
 }
 
+/// Returns whether anything changed.
 fn check(config: &Path, against: &str, full_sql: bool) -> Result<bool> {
     let settings = Settings::load(config)?;
     let new_folder = settings.folder(config)?;
-    let old_folder = old::check_out(&new_folder, against, &settings.app.share)?;
+    let _lock = checkout::lock(&new_folder)?;
+    let old_folder = checkout::check_out(&new_folder, against, &settings.app.share, "old")?;
+    let result = compare_versions(&settings, &old_folder, &new_folder, full_sql)?;
+    print!("{}", result.report);
+    if let Some(openapi) = &result.openapi {
+        let (names, total) = endpoints::unchecked(openapi, &settings.requests)?;
+        if !names.is_empty() {
+            println!("\nNo request for {} of {total} endpoints:", names.len());
+            for name in names {
+                println!("  {name}");
+            }
+        }
+    }
+    Ok(result.changed)
+}
 
+struct Comparison {
+    changed: bool,
+    report: String,
+    openapi: Option<String>,
+}
+
+fn compare_versions(
+    settings: &Settings,
+    old_folder: &Path,
+    new_folder: &Path,
+    full_sql: bool,
+) -> Result<Comparison> {
     let build = |folder| RunningApp::build(&settings.app, folder);
     let idle = Duration::from_secs(settings.idle_seconds);
     // The old version runs twice, and what differs between those two runs isn't a change.
     let (old, again, new) = thread::scope(|scope| {
         let new = scope.spawn(|| {
-            build(&new_folder)?;
-            Run::start(&settings, &new_folder, "new", Duration::ZERO)
+            build(new_folder)?;
+            Run::start(settings, new_folder, "new", Duration::ZERO)
         });
-        if let Err(error) = build(&old_folder) {
+        if let Err(error) = build(old_folder) {
             return (Err(error), Err(anyhow!("not started")), new.join().unwrap());
         }
-        let again = scope.spawn(|| Run::start(&settings, &old_folder, "again", Duration::ZERO));
-        let old = Run::start(&settings, &old_folder, "old", idle);
+        let again = scope.spawn(|| Run::start(settings, old_folder, "again", Duration::ZERO));
+        let old = Run::start(settings, old_folder, "old", idle);
         (old, again.join().unwrap(), new.join().unwrap())
     });
     let old = old.context("old version")?;
@@ -132,16 +171,9 @@ fn check(config: &Path, against: &str, full_sql: bool) -> Result<bool> {
             changed.push((request.label(), changes));
         }
     }
-    let any = !changed.is_empty();
-    print!("{}", report::text(changed, old.answers.len(), full_sql));
-    if let Some(openapi) = &new.openapi {
-        let (names, total) = endpoints::unchecked(openapi, &settings.requests)?;
-        if !names.is_empty() {
-            println!("\nNo request for {} of {total} endpoints:", names.len());
-            for name in names {
-                println!("  {name}");
-            }
-        }
-    }
-    Ok(any)
+    Ok(Comparison {
+        changed: !changed.is_empty(),
+        report: report::text(changed, old.answers.len(), full_sql),
+        openapi: new.openapi,
+    })
 }
