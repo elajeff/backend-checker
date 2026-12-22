@@ -2,6 +2,9 @@
 //! that file stands in for editing a backend's code:
 //!
 //! { "GET /health": { "status": 200, "body": {} } }
+//!
+//! `needs` is text the request has to contain, or it gets a 401. `cookie` sets a cookie. Status 0
+//! closes the connection without an answer.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -44,11 +47,20 @@ fn answer(stream: TcpStream, routes: &Value) {
     reader.read_exact(&mut sent).unwrap();
 
     let route = &routes[first.rsplit_once(' ').unwrap().0];
-    let status = route["status"].as_u64().unwrap_or(404);
+    let request = head.concat() + &String::from_utf8(sent).unwrap();
+    let allowed = request.contains(route["needs"].as_str().unwrap_or_default());
+    let status = match allowed {
+        true => route["status"].as_u64().unwrap_or(404),
+        false => 401,
+    };
+    if status == 0 {
+        return;
+    }
+    let cookie = route["cookie"].as_str().unwrap_or("none=");
     let body = route["body"].to_string();
     write!(
         reader.into_inner(),
-        "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {status} X\r\nset-cookie: {cookie}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
         body.len()
     )
     .unwrap();
