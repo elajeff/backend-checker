@@ -3,7 +3,7 @@
 //!
 //! { "GET /health": { "status": 200, "body": {} } }
 //!
-//! `needs` is text the request has to contain, or it gets a 401. `cookie` sets a cookie. Status 0
+//! The port goes into `port.txt`. `needs` is text the request has to contain, or it gets a 401. `cookie` sets a cookie. Status 0
 //! closes the connection without an answer.
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -15,6 +15,7 @@ fn main() {
     let routes: Value =
         serde_json::from_str(&std::fs::read_to_string("routes.json").unwrap()).unwrap();
     let port = std::env::var("PORT").unwrap();
+    std::fs::write("port.txt", &port).unwrap();
     let listener = TcpListener::bind(format!("127.0.0.1:{port}")).unwrap();
     for stream in listener.incoming() {
         answer(stream.unwrap(), &routes);

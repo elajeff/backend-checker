@@ -3,7 +3,7 @@ use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-/// A folder with a settings file and the test app's routes.
+/// A Git repository with a settings file and the test app's routes, all committed.
 struct Project(PathBuf);
 
 impl Project {
@@ -17,7 +17,21 @@ impl Project {
         );
         fs::write(folder.join("backend-checker.toml"), settings).unwrap();
         fs::write(folder.join("routes.json"), routes).unwrap();
-        Self(folder)
+        let project = Self(folder);
+        project.git("init --quiet");
+        project.git("add .");
+        project.git("-c user.name=test -c user.email=test@example.com commit --quiet -m first");
+        project
+    }
+
+    fn git(&self, args: &str) {
+        let mut git = Command::new("git");
+        git.args(args.split(' ')).current_dir(&self.0);
+        assert!(git.status().unwrap().success(), "git {args}");
+    }
+
+    fn write(&self, file: &str, text: &str) {
+        fs::write(self.0.join(file), text).unwrap();
     }
 
     fn check(&self) -> Output {
@@ -33,21 +47,6 @@ fn test_app() -> PathBuf {
     let command = Path::new(env!("CARGO_BIN_EXE_backend-checker"));
     let name = format!("test_app{}", std::env::consts::EXE_SUFFIX);
     command.with_file_name("examples").join(name)
-}
-
-#[test]
-fn starts_the_app_and_stops_it_again() {
-    let project = Project::new("starts", "", r#"{ "GET /health": { "status": 200 } }"#);
-    let output = project.check();
-    let text = String::from_utf8(output.stdout).unwrap();
-    assert!(output.status.success(), "{text}");
-    let address = text
-        .strip_prefix("http://")
-        .unwrap()
-        .split(' ')
-        .next()
-        .unwrap();
-    assert!(TcpStream::connect(address).is_err(), "still running");
 }
 
 #[test]
@@ -108,16 +107,64 @@ fn signs_in_and_reuses_what_the_answers_gave() {
     );
     let output = project.check();
     let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
-    let lines: Vec<_> = text.lines().skip(1).collect();
+    let lines: Vec<_> = text.lines().collect();
     assert_eq!(
         lines,
         [
-            "200 POST /login as ria-signing-in",
-            "204 DELETE /items/{first} as ria",
-            "204 DELETE /items/{first} as ria",
-            "200 GET /me as ria-signing-in",
-            "200 GET /items as ria",
-            "no answer GET /crash",
+            "200 -> 200 POST /login as ria-signing-in",
+            "204 -> 204 DELETE /items/{first} as ria",
+            "204 -> 204 DELETE /items/{first} as ria",
+            "200 -> 200 GET /me as ria-signing-in",
+            "200 -> 200 GET /items as ria",
+            "no answer -> no answer GET /crash",
         ]
+    );
+}
+
+#[test]
+fn compares_with_the_last_commit() {
+    let request = "[[request]]\nsend = \"GET /items\"\n";
+    let project = Project::new(
+        "last-commit",
+        request,
+        r#"{ "GET /health": { "status": 200 }, "GET /items": { "status": 200 } }"#,
+    );
+    project.write(
+        "routes.json",
+        r#"{ "GET /health": { "status": 200 }, "GET /items": { "status": 500 } }"#,
+    );
+    let output = project.check();
+    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    assert_eq!(text, "200 -> 500 GET /items\n");
+
+    for folder in ["", ".git/backend-checker/old"] {
+        let port = fs::read_to_string(project.0.join(folder).join("port.txt")).unwrap();
+        let connection = TcpStream::connect(format!("127.0.0.1:{port}"));
+        assert!(connection.is_err(), "the app is still running");
+    }
+}
+
+#[test]
+fn shares_files_that_are_not_in_git() {
+    let project = Project::new("shares", "", "{}");
+    project.git("rm --quiet --cached routes.json");
+    project.git("-c user.name=test -c user.email=test@example.com commit --quiet -m second");
+    project.write("routes.json", r#"{ "GET /health": { "status": 200 } }"#);
+    fs::create_dir(project.0.join("packages")).unwrap();
+    project.write("packages/one.txt", "1");
+    let settings = fs::read_to_string(project.0.join("backend-checker.toml")).unwrap();
+    let share = "[app]\nshare = [\"routes.json\", \"packages\"]";
+    project.write("backend-checker.toml", &settings.replace("[app]", share));
+
+    // The second run finds the copy and the link from the first one.
+    for _ in 0..2 {
+        let output = project.check();
+        let text = String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success(), "{text}");
+    }
+    let old = project.0.join(".git/backend-checker/old");
+    assert_eq!(
+        fs::read_to_string(old.join("packages/one.txt")).unwrap(),
+        "1"
     );
 }

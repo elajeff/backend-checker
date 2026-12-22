@@ -1,23 +1,25 @@
 mod app;
+mod old;
 mod requests;
 mod settings;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::Instant;
+use std::{iter, thread};
 
 use anyhow::{Context, Result, bail};
 
 use app::RunningApp;
-use requests::Session;
+use requests::{Answer, Session};
 use settings::Settings;
 
 const USAGE: &str = "\
 Usage: backend-checker [options]
 
-  --config <file>   settings file (default: backend-checker.toml)
-  --version         print the version
-  --help            print this text";
+  --against <commit>  what to compare your files with (default: HEAD)
+  --config <file>     settings file (default: backend-checker.toml)
+  --version           print the version
+  --help              print this text";
 
 fn main() -> ExitCode {
     match run() {
@@ -31,9 +33,11 @@ fn main() -> ExitCode {
 
 fn run() -> Result<()> {
     let mut config = PathBuf::from("backend-checker.toml");
+    let mut against = String::from("HEAD");
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--against" => against = args.next().context("--against needs a commit")?,
             "--config" => config = args.next().context("--config needs a file")?.into(),
             "--version" => {
                 println!("backend-checker {}", env!("CARGO_PKG_VERSION"));
@@ -46,42 +50,52 @@ fn run() -> Result<()> {
             other => bail!("unknown option {other}\n\n{USAGE}"),
         }
     }
-    check(&config)
+    check(&config, &against)
 }
 
-fn check(config: &Path) -> Result<()> {
+fn check(config: &Path, against: &str) -> Result<()> {
     let settings = Settings::load(config)?;
-    let folder = std::path::absolute(config)?
+    let new_folder = std::path::absolute(config)?
         .parent()
         .context("the settings file has no folder")?
         .join(&settings.app.folder);
+    let old_folder = old::check_out(&new_folder, against, &settings.app.share)?;
 
-    RunningApp::build(&settings.app, &folder)?;
-    let started = Instant::now();
-    let app = RunningApp::start(&settings.app, &folder)?;
-    println!(
-        "{} is ready after {:.1}s",
-        app.url,
-        started.elapsed().as_secs_f32()
-    );
+    let (old, new) = thread::scope(|scope| {
+        let old = scope.spawn(|| answers(&settings, &old_folder));
+        let new = answers(&settings, &new_folder);
+        (old.join().unwrap(), new)
+    });
+    let old = old.context("old version")?;
+    let new = new.context("new version")?;
 
-    let mut session = Session::new(&app.url, &settings.users);
-    for request in &settings.requests {
-        for _ in 0..request.repeat {
-            let answer = session.send(request)?;
-            let status = answer
-                .status
-                .map_or("no answer".into(), |status| status.to_string());
-            println!("{status} {}", request.label());
-            if !answer.not_saved.is_empty() {
-                bail!(
-                    "no {} in the answer to `{}`: {}",
-                    answer.not_saved.join(", "),
-                    request.send,
-                    answer.body
-                );
-            }
+    let sent = settings
+        .requests
+        .iter()
+        .flat_map(|request| iter::repeat_n(request, request.repeat as usize));
+    for ((request, old), new) in sent.zip(&old).zip(&new) {
+        if !old.not_saved.is_empty() {
+            bail!(
+                "no {} in the answer to `{}`: {}",
+                old.not_saved.join(", "),
+                request.send,
+                old.body
+            );
         }
+        println!("{} -> {} {}", old.status(), new.status(), request.label());
     }
     Ok(())
+}
+
+fn answers(settings: &Settings, folder: &Path) -> Result<Vec<Answer>> {
+    RunningApp::build(&settings.app, folder)?;
+    let app = RunningApp::start(&settings.app, folder)?;
+    let mut session = Session::new(&app.url, &settings.users);
+    let mut answers = Vec::new();
+    for request in &settings.requests {
+        for _ in 0..request.repeat {
+            answers.push(session.send(request)?);
+        }
+    }
+    Ok(answers)
 }
