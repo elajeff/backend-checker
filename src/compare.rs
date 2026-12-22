@@ -12,6 +12,8 @@ use crate::values::{self, Values};
 pub enum Kind {
     Answer,
     Header,
+    /// A list has the same items in another order.
+    Order,
     /// How many more or fewer times the statement was sent.
     Statements(i32),
     /// The same statement, but with another value in it.
@@ -275,37 +277,7 @@ fn compare_json(
                 found.push(Difference::new(&inside(key), text));
             }
         }
-        // With a different length the items don't line up, so comparing them one by one would
-        // report every item after the first missing one.
-        (Value::Array(old), Value::Array(new)) if old.len() != new.len() => {
-            let (mut gone, mut added) = unmatched(old, new, values);
-            // An item that's in both but has changed is compared like in any other list.
-            gone.retain(|(index, old)| {
-                let id = old.get("id");
-                let same_id = |(_, new): &(usize, &Value)| match (id, new.get("id")) {
-                    (Some(old), Some(new)) => values.same(&old.to_string(), &new.to_string()),
-                    _ => false,
-                };
-                let Some(position) = added.iter().position(same_id) else {
-                    return true;
-                };
-                let (_, new) = added.remove(position);
-                compare_json(&inside(&index.to_string()), old, new, values, found);
-                false
-            });
-            let mut text = format!("{name}: {} -> {} items", old.len(), new.len());
-            for (what, items) in [("gone", gone), ("new", added)] {
-                if !items.is_empty() {
-                    text += &format!(", {what}: {}", first_items(&items));
-                }
-            }
-            found.push(Difference::new(name, text));
-        }
-        (Value::Array(old), Value::Array(new)) => {
-            for (index, (old, new)) in old.iter().zip(new).enumerate() {
-                compare_json(&inside(&index.to_string()), old, new, values, found);
-            }
-        }
+        (Value::Array(old), Value::Array(new)) => compare_lists(path, old, new, values, found),
         _ if !values.same(&old.to_string(), &new.to_string()) => {
             let text = format!("{name}: {} -> {}", short(old), short(new));
             found.push(Difference::new(name, text));
@@ -315,6 +287,92 @@ fn compare_json(
 }
 
 type Items<'a> = Vec<(usize, &'a Value)>;
+
+fn compare_lists(
+    path: &str,
+    old: &[Value],
+    new: &[Value],
+    values: &mut Values,
+    found: &mut Vec<Difference>,
+) {
+    let inside = |index: usize| match path {
+        "" => index.to_string(),
+        _ => format!("{path}.{index}"),
+    };
+    let name = if path.is_empty() { "answer" } else { path };
+    let same_length = old.len() == new.len();
+    let mut moved = false;
+    let (mut gone, mut added) = match same_length {
+        true => not_in_both(old, new, values, &mut moved),
+        // The items don't line up, so comparing them one by one would report every item after the
+        // first missing one.
+        false => unmatched(old, new, values),
+    };
+    // An item that's in both but has changed is compared field by field.
+    gone.retain(|(index, old)| {
+        let id = old.get("id");
+        let same_id = |(_, new): &(usize, &Value)| match (id, new.get("id")) {
+            (Some(old), Some(new)) => values.same(&old.to_string(), &new.to_string()),
+            _ => false,
+        };
+        let Some(position) = added.iter().position(same_id) else {
+            return true;
+        };
+        let (new_index, new) = added.remove(position);
+        moved |= same_length && new_index != *index;
+        compare_json(&inside(*index), old, new, values, found);
+        false
+    });
+    if same_length && !moved {
+        for ((index, old), (_, new)) in gone.iter().zip(added) {
+            compare_json(&inside(*index), old, new, values, found);
+        }
+        return;
+    }
+    if moved && gone.is_empty() {
+        found.push(Difference {
+            kind: Kind::Order,
+            ..Difference::new(
+                &format!("order of {name}"),
+                format!("{name}: the items are in another order"),
+            )
+        });
+        return;
+    }
+    let mut text = format!("{name}: {} -> {} items", old.len(), new.len());
+    for (what, items) in [("gone", gone), ("new", added)] {
+        if !items.is_empty() {
+            text += &format!(", {what}: {}", first_items(&items));
+        }
+    }
+    found.push(Difference::new(name, text));
+}
+
+/// The items of both lists that aren't anywhere in the other one.
+fn not_in_both<'a>(
+    old: &'a [Value],
+    new: &'a [Value],
+    values: &mut Values,
+    moved: &mut bool,
+) -> (Items<'a>, Items<'a>) {
+    let pairs = old.iter().zip(new).enumerate();
+    let (mut gone, mut added): (Items, Items) = pairs
+        .filter(|(_, (old, new))| !values.same(&old.to_string(), &new.to_string()))
+        .map(|(index, (old, new))| ((index, old), (index, new)))
+        .unzip();
+    let mut texts: Vec<_> = added.iter().map(|(_, item)| item.to_string()).collect();
+    gone.retain(|(_, item)| {
+        let item = item.to_string();
+        let position = texts.iter().position(|other| values.same(&item, other));
+        if let Some(position) = position {
+            texts.remove(position);
+            added.remove(position);
+            *moved = true;
+        }
+        position.is_none()
+    });
+    (gone, added)
+}
 
 /// The items of both lists that aren't in the other one, going through them in order.
 fn unmatched<'a>(
@@ -437,8 +495,37 @@ mod tests {
             ]
         );
         assert_eq!(
+            differences("[1,2,3]", "[2,3,4]"),
+            ["answer: 3 -> 3 items, gone: 1, new: 4"]
+        );
+        assert_eq!(
             differences("<p>old</p>", "<p>new</p>"),
             [r#"answer: "<p>old</p>" -> "<p>new</p>""#]
+        );
+    }
+
+    #[test]
+    fn tells_a_new_order_from_changed_items() {
+        let pets = r#"{"pets":[{"id":1,"visits":["a","b"]},{"id":2,"visits":[]}]}"#;
+        assert_eq!(
+            differences(
+                pets,
+                r#"{"pets":[{"id":2,"visits":[]},{"id":1,"visits":["b","a"]}]}"#
+            ),
+            [
+                "pets.0.visits: the items are in another order",
+                "pets: the items are in another order"
+            ]
+        );
+        assert_eq!(
+            differences(
+                pets,
+                r#"{"pets":[{"id":2,"visits":["c"]},{"id":1,"visits":["a","b"]}]}"#
+            ),
+            [
+                "pets.1.visits: 0 -> 1 items, new: \"c\"",
+                "pets: the items are in another order"
+            ]
         );
     }
 
