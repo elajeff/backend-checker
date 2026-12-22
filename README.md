@@ -36,6 +36,7 @@ Ria and Ola can now delete each other's comments. None of that project's own tes
 - Sends the requests from your settings file, as different users if you want. It can record them while you use the app.
 - Compares the status, every JSON field and the SQL each request ran. A small proxy in front of PostgreSQL notes the statements, so the app needs no plugin.
 - Runs the old version twice. Whatever differs between those two runs, such as a random value or a scheduled job, isn't reported.
+- Runs by itself after Claude Code edits something, if you turn that on.
 - Lists the endpoints none of your requests go to, if the app has an OpenAPI description.
 
 ## Running it
@@ -94,6 +95,27 @@ backend-checker
 
 It exits with 0 if nothing changed, 1 if something did and 2 on an error. `--sql` prints every changed statement in full.
 
+### After every AI edit
+
+```sh
+backend-checker auto on
+```
+
+From then on it checks in the background whenever Claude Code has changed files and finished its answer. If the backend does something else than before the edit, Claude tells you in the chat. I had it replace a loop with a lookup, and the loop also checked the owner:
+
+> The backend check found one change: `GET /notes/2` as `ria` used to return 404 and now returns 200 with ola's note.
+
+If nothing changed, you don't hear from it. It only runs in projects with a `backend-checker.toml`.
+
+| Command | What it does |
+| --- | --- |
+| `backend-checker auto off` | Turns it off everywhere |
+| `backend-checker auto off --here` | Turns it off in this project |
+| `backend-checker auto on --here` | Turns it on in this project only |
+| `backend-checker auto` | Says if it's on here |
+
+With it off, run `backend-checker` yourself or ask Claude to.
+
 PostgreSQL can only copy a database that nothing else is connected to. If your dev server is usually running, make a second database for the checks, such as `app_check` above.
 
 ## How well it works
@@ -130,7 +152,8 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 | --- | --- |
 | `src/main.rs` | Options, and running the versions side by side |
 | `src/settings.rs` | The settings file |
-| `src/old.rs`, `src/app.rs`, `src/database.rs` | Checking out the old version, starting an app, copying the database |
+| `src/auto.rs`, `src/switch.rs` | Checking after an AI edit, and turning that on and off |
+| `src/checkout.rs`, `src/app.rs`, `src/database.rs` | Checking out a version, starting an app, copying the database |
 | `src/record.rs`, `src/recording.rs` | Recording requests, and writing them as settings |
 | `src/requests.rs`, `src/run.rs` | Sending the requests to one version |
 | `src/proxy.rs`, `src/sql.rs` | Noting the SQL statements and taking the values out |
@@ -143,12 +166,13 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 - Recording leaves out uploads, WebSockets and streams. A CSRF token that goes from a cookie into a header isn't updated, so those requests get a 403.
 - Three copies of the app run at once, two of the old version and one of the new.
 - Without a `[database]` section the app uses its usual database, and the requests change it.
+- Automatic checks work with Claude Code only for now. Pulling or switching branches looks like one big edit to them.
 - Calls to other services aren't held back. Point email and payment settings at something harmless in `env`.
 - A scheduled job that runs rarely can land in only one version and show up as a change.
 
 ## What's next
 
-- Running after every AI edit, with an off switch, starting with Claude Code
+- Automatic checks for Codex, Gemini CLI, Cursor and Copilot
 - Naming the part of the edit that caused each change
 
 ## License
