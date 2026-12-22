@@ -72,22 +72,25 @@ fn auto(project: &Project, args: &str) -> String {
 
 /// Runs the check a hook starts, as Claude Code would after an answer.
 fn auto_check(project: &Project) -> (Option<i32>, String) {
+    let input = serde_json::json!({ "hook_event_name": "Stop", "cwd": project.0 });
+    let output = run_hook(project, &["auto-check"], &input);
+    let text = String::from_utf8(output.stderr).unwrap();
+    (output.status.code(), text)
+}
+
+fn run_hook(project: &Project, args: &[&str], input: &serde_json::Value) -> Output {
     let mut check = Command::new(env!("CARGO_BIN_EXE_backend-checker"))
-        .arg("auto-check")
+        .args(args)
         .envs(own_settings(project))
         .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let input = serde_json::json!({ "hook_event_name": "Stop", "cwd": project.0 }).to_string();
     let mut stdin = check.stdin.take().unwrap();
-    stdin.write_all(input.as_bytes()).unwrap();
+    stdin.write_all(input.to_string().as_bytes()).unwrap();
     drop(stdin);
-    let output = check.wait_with_output().unwrap();
-    (
-        output.status.code(),
-        String::from_utf8(output.stderr).unwrap(),
-    )
+    check.wait_with_output().unwrap()
 }
 
 /// Runs `record`, sends the requests and returns the settings file and the output.
@@ -424,6 +427,55 @@ fn automatic_checks_report_every_edit_once() {
     project.write("backend-checker.toml", "not toml");
     assert_eq!(auto_check(&project).0, Some(2));
     assert_eq!(auto_check(&project), (Some(0), String::new()));
+}
+
+#[test]
+fn automatic_checks_answer_each_tool_in_its_format() {
+    let routes = |status| {
+        format!(
+            r#"{{ "GET /health": {{ "status": 200 }}, "GET /items": {{ "status": {status} }} }}"#
+        )
+    };
+    let request = "[[request]]\nsend = \"GET /items\"\n";
+    let project = Project::new("formats", request, &routes(200));
+    auto(&project, "on");
+    let answer = |args: &[&str], input: serde_json::Value| -> serde_json::Value {
+        let output = run_hook(&project, args, &input);
+        assert_eq!(output.status.code(), Some(0));
+        serde_json::from_slice(&output.stdout).unwrap_or_default()
+    };
+
+    project.write("routes.json", &routes(500));
+    let text = answer(
+        &["auto-check", "--json"],
+        serde_json::json!({ "cwd": project.0 }),
+    );
+    assert_eq!(text["decision"], "block");
+    assert!(
+        text["reason"]
+            .as_str()
+            .unwrap()
+            .contains("status 200 -> 500")
+    );
+
+    // Cursor may use the hook that's meant for Claude Code.
+    let mut root = project.0.to_str().unwrap().replace('\\', "/");
+    if cfg!(windows) {
+        root.insert(0, '/');
+    }
+    let cursor = |status| serde_json::json!({ "cursor_version": "3.0", "workspace_roots": [root], "status": status });
+    project.write("routes.json", &routes(404));
+    assert_eq!(
+        answer(&["auto-check"], cursor("aborted")),
+        serde_json::Value::Null
+    );
+    let text = answer(&["auto-check"], cursor("completed"));
+    assert!(
+        text["followup_message"]
+            .as_str()
+            .unwrap()
+            .contains("status 500 -> 404")
+    );
 }
 
 #[test]
