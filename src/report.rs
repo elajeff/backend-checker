@@ -1,5 +1,8 @@
 use crate::compare::{Difference, Kind};
 
+/// A request and what it did differently.
+pub type Changed = (String, Vec<Difference>);
+
 /// Changes that several requests have in common, printed once.
 struct Entry {
     changes: Vec<Difference>,
@@ -10,7 +13,7 @@ struct Entry {
 ///
 /// Without `full_sql`, long column lists are cut, and next to a changed answer the statements are
 /// only counted.
-pub fn text(changed: Vec<(String, Vec<Difference>)>, sent: usize, full_sql: bool) -> String {
+pub fn text(changed: Vec<Changed>, sent: usize, full_sql: bool) -> String {
     let total = changed.len();
     let mut entries = Vec::<Entry>::new();
     for (request, changes) in changed {
