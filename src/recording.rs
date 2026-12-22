@@ -1,10 +1,13 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write;
 
 use serde_json::Value;
 
-use crate::requests::uses_saved_value;
-use crate::settings::Request;
+use crate::requests::{Session, uses_saved_value};
+use crate::settings::{Request, Settings, User};
+
+/// Shorter values, such as a duration, can be the same as part of a request by accident.
+const SHORTEST_SAVED: usize = 6;
 
 /// A request that went through the recorder, and the app's answer.
 #[derive(PartialEq, Eq, Hash)]
@@ -17,6 +20,7 @@ pub struct Exchange {
     pub status: u16,
     pub answer_type: String,
     pub answer: String,
+    pub set_cookies: Vec<String>,
 }
 
 impl Exchange {
@@ -26,6 +30,14 @@ impl Exchange {
             || ["text/css", "javascript", "image/", "font/"]
                 .iter()
                 .any(|kind| self.answer_type.contains(kind))
+    }
+
+    fn cookies(&self) -> impl Iterator<Item = &str> {
+        let header = self.header("cookie").unwrap_or_default();
+        header
+            .split(';')
+            .map(str::trim)
+            .filter(|pair| !pair.is_empty())
     }
 
     fn header(&self, name: &str) -> Option<&str> {
@@ -111,11 +123,202 @@ fn form_decode(text: &str) -> String {
     String::from_utf8_lossy(&bytes).into()
 }
 
-pub fn to_toml(requests: &[Request]) -> String {
+/// Gives every session cookie and every `Authorization` header a user, and returns the new users.
+pub fn find_users(
+    requests: &mut [Request],
+    exchanges: &[&Exchange],
+    settings: &Settings,
+) -> BTreeMap<String, User> {
+    let sent: HashSet<&str> = exchanges.iter().flat_map(|e| e.cookies()).collect();
+    let mut users = BTreeMap::new();
+    let mut new_user = |headers| {
+        let name = (1..)
+            .map(|number| format!("user{number}"))
+            .find(|name| !settings.users.contains_key(name) && !users.contains_key(name))
+            .unwrap();
+        users.insert(name.clone(), User { headers });
+        name
+    };
+    let mut by_cookie: HashMap<&str, String> = HashMap::new();
+    let mut by_header: HashMap<String, String> = HashMap::new();
+    for (request, exchange) in requests.iter_mut().zip(exchanges) {
+        // Browsers also send the cookies of other apps on localhost, which nobody set here.
+        let mut user = exchange.cookies().find_map(|c| by_cookie.get(c)).cloned();
+        for cookie in &exchange.set_cookies {
+            let cookie = cookie.split(';').next().unwrap_or_default().trim();
+            if sent.contains(cookie) {
+                let user = user.get_or_insert_with(|| new_user(BTreeMap::new()));
+                by_cookie.insert(cookie, user.clone());
+            }
+        }
+        // With cookies the header stays on the request, since the login comes before the token.
+        if user.is_none()
+            && let Some(header) = request.headers.remove("authorization")
+        {
+            let name = by_header.entry(header.clone()).or_insert_with(|| {
+                new_user(BTreeMap::from([("authorization".to_string(), header)]))
+            });
+            user = Some(name.clone());
+        }
+        request.user = user;
+    }
+    users
+}
+
+/// Sends the requests again. A value that's different this time and is used by a later request
+/// has to be saved from the answer. Returns the requests that got another status.
+pub fn save_changing(
+    requests: &mut [Request],
+    exchanges: &[&Exchange],
+    session: &mut Session,
+) -> anyhow::Result<Vec<String>> {
+    let mut different = Vec::new();
+    let mut names: HashSet<String> = session.saved.keys().cloned().collect();
+    for index in 0..requests.len() {
+        let answer = session.send(&requests[index])?;
+        let recorded = exchanges[index];
+        if answer.status != Some(recorded.status) {
+            different.push(format!(
+                "{}: {} -> {}",
+                requests[index].label(),
+                recorded.status,
+                answer.status()
+            ));
+        }
+        let mut changing = Vec::new();
+        if let (Ok(old), Ok(new)) = (
+            serde_json::from_str(&recorded.answer),
+            serde_json::from_str(&answer.body),
+        ) {
+            find_changing("", &old, &new, &mut changing);
+        }
+        for (path, old, new) in changing {
+            let name = unused_name(&requests[index].send, &path, &names);
+            let placeholder = format!("{{{name}}}");
+            let mut used = false;
+            let mut replace = |text: &mut String| {
+                let replaced = replace_whole(text, &old, &placeholder);
+                used |= replaced != *text;
+                *text = replaced;
+            };
+            for request in &mut requests[index + 1..] {
+                replace(&mut request.send);
+                request.headers.values_mut().for_each(&mut replace);
+                request
+                    .form
+                    .iter_mut()
+                    .for_each(|form| form.values_mut().for_each(&mut replace));
+                if let Some(body) = &mut request.body {
+                    let mut text = body.as_str().map_or_else(|| body.to_string(), String::from);
+                    replace(&mut text);
+                    *body = json_body(&text);
+                }
+            }
+            for user in session.users.values_mut() {
+                user.headers.values_mut().for_each(&mut replace);
+            }
+            if used {
+                requests[index].save.insert(name.clone(), path);
+                session.saved.insert(name.clone(), new);
+                names.insert(name);
+            }
+        }
+    }
+    Ok(different)
+}
+
+/// Collects the path, old value and new value of what differs between two answers.
+fn find_changing(path: &str, old: &Value, new: &Value, found: &mut Vec<(String, String, String)>) {
+    let inside = |name: &str| match path {
+        "" => name.to_string(),
+        _ => format!("{path}.{name}"),
+    };
+    match (old, new) {
+        (Value::Object(old), Value::Object(new)) => {
+            for (name, old) in old {
+                if let Some(new) = new.get(name) {
+                    find_changing(&inside(name), old, new, found);
+                }
+            }
+        }
+        (Value::Array(old), Value::Array(new)) => {
+            for (index, (old, new)) in old.iter().zip(new).enumerate() {
+                find_changing(&inside(&index.to_string()), old, new, found);
+            }
+        }
+        (Value::String(_) | Value::Number(_), Value::String(_) | Value::Number(_)) => {
+            let text = |value: &Value| {
+                value
+                    .as_str()
+                    .map_or_else(|| value.to_string(), String::from)
+            };
+            let (old, new) = (text(old), text(new));
+            if old != new && old.len() >= SHORTEST_SAVED && !path.is_empty() {
+                found.push((path.into(), old, new));
+            }
+        }
+        _ => {}
+    }
+}
+
+/// `user.token` becomes `user_token`, and a plain `id` from `POST /notes` becomes `notes_id`. A
+/// number is added if the name is taken.
+fn unused_name(send: &str, path: &str, names: &HashSet<String>) -> String {
+    let mut parts: Vec<_> = path
+        .split('.')
+        .filter(|part| part.parse::<usize>().is_err())
+        .collect();
+    if parts == ["id"] {
+        let folders = send
+            .split('?')
+            .next()
+            .unwrap_or_default()
+            .split('/')
+            .skip(1);
+        let last = folders
+            .filter(|part| !part.is_empty() && !part.contains('{'))
+            .last();
+        parts.splice(..0, last);
+    }
+    let name = parts
+        .join("_")
+        .replace(|c: char| !c.is_ascii_alphanumeric(), "_");
+    let numbered = (2..).map(|number| format!("{name}{number}"));
+    std::iter::once(name.clone())
+        .chain(numbered)
+        .find(|name| !names.contains(name))
+        .unwrap()
+}
+
+/// Replaces `old` where it isn't part of a longer word or number.
+fn replace_whole(text: &str, old: &str, new: &str) -> String {
+    let mut replaced = String::new();
+    let mut end = 0;
+    for (start, _) in text.match_indices(old) {
+        let before = text[..start].chars().next_back();
+        let after = text[start + old.len()..].chars().next();
+        if before.into_iter().chain(after).any(char::is_alphanumeric) {
+            continue;
+        }
+        replaced += &text[end..start];
+        replaced += new;
+        end = start + old.len();
+    }
+    replaced + &text[end..]
+}
+
+pub fn to_toml(users: &BTreeMap<String, User>, requests: &[Request]) -> String {
     let mut text = String::new();
+    for (name, user) in users {
+        let headers = toml::Value::from(user.headers.clone());
+        writeln!(text, "[users.{name}]\nheaders = {headers}\n").unwrap();
+    }
     for request in requests {
         let mut line = |name: &str, value: toml::Value| writeln!(text, "{name} = {value}").unwrap();
         line("[[request]]\nsend", request.send.clone().into());
+        if let Some(user) = &request.user {
+            line("as", user.clone().into());
+        }
         if !request.headers.is_empty() {
             line("headers", request.headers.clone().into());
         }
@@ -128,6 +331,9 @@ pub fn to_toml(requests: &[Request]) -> String {
         }
         if let Some(form) = &request.form {
             line("form", form.clone().into());
+        }
+        if !request.save.is_empty() {
+            line("save", request.save.clone().into());
         }
         text.push('\n');
     }
@@ -147,6 +353,7 @@ mod tests {
             status: 200,
             answer_type: String::new(),
             answer: String::new(),
+            set_cookies: Vec::new(),
         }
     }
 
@@ -163,7 +370,7 @@ mod tests {
         ];
         for body in bodies {
             let recorded = request(&exchange("application/json", body)).unwrap();
-            let text = to_toml(&[recorded]);
+            let text = to_toml(&BTreeMap::new(), &[recorded]);
             let loaded: Requests = toml::from_str(&text).unwrap();
             let loaded = loaded.request[0].body.as_ref().unwrap();
             let sent = loaded

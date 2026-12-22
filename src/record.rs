@@ -13,6 +13,7 @@ use ureq::http;
 use crate::app::RunningApp;
 use crate::database::DatabaseCopy;
 use crate::recording::{self, Exchange};
+use crate::requests::Session;
 use crate::settings::Settings;
 
 /// Headers about one connection. The two sides of the recorder have their own.
@@ -33,7 +34,7 @@ pub fn record(config: &Path, port: u16) -> Result<()> {
     RunningApp::build(&settings.app, &folder)?;
     let exchanges = listen(&settings, &folder, &server, port)?;
 
-    let mut requests = Vec::new();
+    let mut recorded = Vec::new();
     let mut seen = HashSet::new();
     for exchange in exchanges.iter().filter(|exchange| !exchange.is_asset()) {
         if exchange.method != "GET" {
@@ -43,16 +44,29 @@ pub fn record(config: &Path, port: u16) -> Result<()> {
             continue;
         }
         match recording::request(exchange) {
-            Ok(request) => requests.push(request),
+            Ok(request) => recorded.push((request, exchange)),
             Err(reason) => println!("left out {} {}: {reason}", exchange.method, exchange.path),
         }
     }
-    if requests.is_empty() {
+    if recorded.is_empty() {
         println!("Nothing to add.");
         return Ok(());
     }
+    let (mut requests, exchanges): (Vec<_>, Vec<_>) = recorded.into_iter().unzip();
+    let users = recording::find_users(&mut requests, &exchanges, &settings);
 
-    let added = recording::to_toml(&requests);
+    println!("Sending them again to a new copy, to find tokens and ids that change.");
+    let (copy, app) = start(&settings, &folder)?;
+    let mut session = send_existing(&settings, &app)?;
+    session.users.extend(users.clone());
+    let different = recording::save_changing(&mut requests, &exchanges, &mut session)?;
+    let users = users.into_keys().map(|name| {
+        let user = session.users[&name].clone();
+        (name, user)
+    });
+    let added = recording::to_toml(&users.collect(), &requests);
+    drop(app);
+    drop(copy);
     let text = format!("{}\n{added}", fs::read_to_string(config)?);
     if let Err(error) = toml::from_str::<Settings>(&text) {
         return Err(anyhow!(
@@ -62,12 +76,18 @@ pub fn record(config: &Path, port: u16) -> Result<()> {
     }
     fs::write(config, text)?;
     println!("Added {} requests to {}.", requests.len(), config.display());
+    if !different.is_empty() {
+        println!("These got another status the second time:");
+        for line in different {
+            println!("  {line}");
+        }
+    }
     println!("They contain everything you typed, passwords too. Check before you commit it.");
     Ok(())
 }
 
-fn listen(settings: &Settings, folder: &Path, server: &Server, port: u16) -> Result<Vec<Exchange>> {
-    // Dropped after the app, which is connected to it.
+/// The copy has to be dropped after the app, which is connected to it.
+fn start(settings: &Settings, folder: &Path) -> Result<(Option<DatabaseCopy>, RunningApp)> {
     let copy = settings
         .database
         .as_ref()
@@ -75,6 +95,23 @@ fn listen(settings: &Settings, folder: &Path, server: &Server, port: u16) -> Res
         .transpose()?;
     let database = copy.as_ref().map(|copy| (copy.port, copy.name.as_str()));
     let app = RunningApp::start(&settings.app, folder, database)?;
+    Ok((copy, app))
+}
+
+/// The recording goes after the requests that are already there, so it needs what they create.
+fn send_existing<'a>(settings: &Settings, app: &'a RunningApp) -> Result<Session<'a>> {
+    let mut session = Session::new(&app.url, settings.users.clone());
+    for request in &settings.requests {
+        for _ in 0..request.repeat {
+            session.send(request)?;
+        }
+    }
+    Ok(session)
+}
+
+fn listen(settings: &Settings, folder: &Path, server: &Server, port: u16) -> Result<Vec<Exchange>> {
+    let (_copy, app) = start(settings, folder)?;
+    send_existing(settings, &app)?;
 
     println!("Recording on http://localhost:{port}. Press Enter to stop.");
     println!("If you're signed in, sign out first, so the recording has the login.");
@@ -156,6 +193,12 @@ fn pass_on(mut request: tiny_http::Request, agent: &ureq::Agent, url: &str) -> R
             .map(|value| String::from_utf8_lossy(value.as_bytes()).into())
             .unwrap_or_default(),
         answer: String::from_utf8_lossy(&answer).into(),
+        set_cookies: parts
+            .headers
+            .get_all("set-cookie")
+            .iter()
+            .map(|cookie| String::from_utf8_lossy(cookie.as_bytes()).into())
+            .collect(),
     })
 }
 
