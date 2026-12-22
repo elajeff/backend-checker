@@ -401,28 +401,28 @@ as = "user2"
     assert!(!output.contains("another status"), "{output}");
 }
 
+/// The health check and a list that answers with `status`.
+fn item_routes(status: u16) -> String {
+    format!(r#"{{ "GET /health": {{ "status": 200 }}, "GET /items": {{ "status": {status} }} }}"#)
+}
+
 #[test]
 fn automatic_checks_report_every_edit_once() {
-    let routes = |status| {
-        format!(
-            r#"{{ "GET /health": {{ "status": 200 }}, "GET /items": {{ "status": {status} }} }}"#
-        )
-    };
     let request = "[[request]]\nsend = \"GET /items\"\n";
-    let project = Project::new("automatic", request, &routes(200));
+    let project = Project::new("automatic", request, &item_routes(200));
     // The file is in Git, so it counts even if it's ignored.
     project.write(".git/info/exclude", "routes.json");
     auto(&project, "on");
     assert_eq!(auto_check(&project), (Some(0), String::new()));
 
-    project.write("routes.json", &routes(500));
+    project.write("routes.json", &item_routes(500));
     let (code, text) = auto_check(&project);
     assert_eq!(code, Some(2));
     assert!(text.contains("GET /items\n  status 200 -> 500"), "{text}");
     assert_eq!(auto_check(&project), (Some(0), String::new()));
 
     // Edits that are committed right away count too, and only the new one is reported.
-    project.write("routes.json", &routes(404));
+    project.write("routes.json", &item_routes(404));
     project.git("add .");
     project.git("-c user.name=test -c user.email=test@example.com commit --quiet -m second");
     let (code, text) = auto_check(&project);
@@ -435,14 +435,22 @@ fn automatic_checks_report_every_edit_once() {
 }
 
 #[test]
+fn automatic_checks_skip_edits_outside_the_watched_paths() {
+    let request = "watch = [\"src\"]\n[[request]]\nsend = \"GET /items\"\n";
+    let project = Project::new("watched", request, &item_routes(200));
+    auto(&project, "on");
+    project.write("routes.json", &item_routes(403));
+    assert_eq!(auto_check(&project), (Some(0), String::new()));
+    fs::create_dir(project.0.join("src")).unwrap();
+    project.write("src/notes", "edited");
+    project.write("routes.json", &item_routes(200));
+    assert_eq!(auto_check(&project).0, Some(2));
+}
+
+#[test]
 fn automatic_checks_answer_each_tool_in_its_format() {
-    let routes = |status| {
-        format!(
-            r#"{{ "GET /health": {{ "status": 200 }}, "GET /items": {{ "status": {status} }} }}"#
-        )
-    };
     let request = "[[request]]\nsend = \"GET /items\"\n";
-    let project = Project::new("formats", request, &routes(200));
+    let project = Project::new("formats", request, &item_routes(200));
     auto(&project, "on");
     let answer = |args: &[&str], input: serde_json::Value| -> serde_json::Value {
         let output = run_hook(&project, args, &input);
@@ -450,7 +458,7 @@ fn automatic_checks_answer_each_tool_in_its_format() {
         serde_json::from_slice(&output.stdout).unwrap_or_default()
     };
 
-    project.write("routes.json", &routes(500));
+    project.write("routes.json", &item_routes(500));
     let text = answer(
         &["auto-check", "--json"],
         serde_json::json!({ "cwd": project.0 }),
@@ -469,7 +477,7 @@ fn automatic_checks_answer_each_tool_in_its_format() {
         root.insert(0, '/');
     }
     let cursor = |status| serde_json::json!({ "cursor_version": "3.0", "workspace_roots": [root], "status": status });
-    project.write("routes.json", &routes(404));
+    project.write("routes.json", &item_routes(404));
     assert_eq!(
         answer(&["auto-check"], cursor("aborted")),
         serde_json::Value::Null

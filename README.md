@@ -105,7 +105,12 @@ From then on it checks whenever the AI has changed files and finished its answer
 
 > The backend check found one change: `GET /notes/2` as `ria` used to return 404 and now returns 200 with ola's note.
 
-If nothing changed, you don't hear from it. It only runs in projects with a `backend-checker.toml`.
+If nothing changed, you don't hear from it. It only runs in projects with a `backend-checker.toml`. If much of the repository isn't the backend, list the backend's paths in `watch` and edits elsewhere are skipped:
+
+```toml
+[app]
+watch = ["src/main", "pom.xml"]
+```
 
 | Command | What it does |
 | --- | --- |
