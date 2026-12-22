@@ -1,6 +1,7 @@
 mod app;
 mod compare;
 mod database;
+mod endpoints;
 mod old;
 mod proxy;
 mod report;
@@ -116,5 +117,14 @@ fn check(config: &Path, against: &str) -> Result<bool> {
     }
     let any = !changed.is_empty();
     print!("{}", report::text(changed, old.answers.len()));
+    if let Some(openapi) = &new.openapi {
+        let (names, total) = endpoints::unchecked(openapi, &settings.requests)?;
+        if !names.is_empty() {
+            println!("\nNo request for {} of {total} endpoints:", names.len());
+            for name in names {
+                println!("  {name}");
+            }
+        }
+    }
     Ok(any)
 }

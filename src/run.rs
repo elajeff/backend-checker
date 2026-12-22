@@ -22,6 +22,7 @@ pub const IDLE: usize = usize::MAX - 1;
 pub struct Run {
     pub answers: Vec<Answer>,
     pub transactions: Vec<Transaction>,
+    pub openapi: Option<String>,
 }
 
 impl Run {
@@ -52,6 +53,12 @@ impl Run {
             proxy.set_request(IDLE);
             sleep(idle);
         }
+        let openapi = settings
+            .app
+            .openapi
+            .as_ref()
+            .map(|path| session.get(path))
+            .transpose()?;
         let mut answers = Vec::new();
         for request in &settings.requests {
             for _ in 0..request.repeat {
@@ -75,6 +82,7 @@ impl Run {
         Ok(Self {
             answers,
             transactions,
+            openapi,
         })
     }
 }
