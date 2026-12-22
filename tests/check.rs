@@ -38,7 +38,12 @@ impl Project {
     }
 
     fn check(&self) -> Output {
+        self.run(&[])
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_backend-checker"))
+            .args(args)
             .current_dir(&self.0)
             .output()
             .unwrap()
@@ -241,6 +246,73 @@ fn compares_with_the_last_commit() {
         let connection = TcpStream::connect(format!("127.0.0.1:{port}"));
         assert!(connection.is_err(), "the app is still running");
     }
+}
+
+#[test]
+fn finds_the_commit_behind_each_change() {
+    let requests = "watch = [\"routes.json\"]\n[[request]]\nsend = \"GET /items\"\n[[request]]\nsend = \"GET /notes\"\n";
+    let routes = |items: u16, notes: u16| {
+        format!(
+            r#"{{ "GET /health": {{ "status": 200 }}, "GET /items": {{ "status": {items} }}, "GET /notes": {{ "status": {notes} }} }}"#
+        )
+    };
+    let project = Project::new("find", requests, &routes(200, 200));
+    let commits = [
+        ("items", routes(403, 200)),
+        ("spaces", routes(403, 200) + " "),
+        ("broken", "not json".into()),
+        ("notes", routes(403, 404)),
+        ("spaces-again", routes(403, 404) + " "),
+    ];
+    project.git("tag start");
+    for (name, routes) in commits {
+        project.write("routes.json", &routes);
+        project.git(&format!(
+            "-c user.name=test -c user.email=test@example.com commit --quiet -a -m {name}"
+        ));
+    }
+    project.write("routes.json", &routes(500, 404));
+
+    let output = project.run(&["find", "start"]);
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    // Without the short ids.
+    let lines: Vec<_> = text
+        .lines()
+        .map(|line| match line.split_once(' ') {
+            Some((id, title)) if id.len() >= 7 && id.chars().all(|c| c.is_ascii_hexdigit()) => {
+                title
+            }
+            _ => line,
+        })
+        .collect();
+    assert_eq!(
+        lines.join("\n"),
+        "\
+items
+
+GET /items
+  status 200 -> 403
+
+1 of 2 requests changed
+
+One of these, since only the last one runs:
+broken
+notes
+
+GET /notes
+  status 200 -> 404
+
+1 of 2 requests changed
+
+edits that aren't committed
+
+GET /items
+  status 403 -> 500
+
+1 of 2 requests changed
+"
+    );
 }
 
 #[test]

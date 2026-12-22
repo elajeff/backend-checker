@@ -4,6 +4,7 @@ mod checkout;
 mod compare;
 mod database;
 mod endpoints;
+mod find;
 mod proxy;
 mod record;
 mod recording;
@@ -23,15 +24,18 @@ use anyhow::{Context, Result, anyhow, bail};
 
 use app::RunningApp;
 use run::Run;
-use settings::Settings;
+use settings::{Request, Settings};
 
 const USAGE: &str = "\
 Usage: backend-checker [options]
        backend-checker record <port> [--config <file>]
+       backend-checker find <commit> [options]
        backend-checker auto [on|off] [--here]
 
   record <port>       listen on the port your app normally uses and add the requests
                       it gets to the settings file
+  find <commit>       go through the commits after this one and name the ones that
+                      changed something
   auto on             check by itself after an AI tool edits something
   auto off            stop doing that
   --here              turn it on or off in this project only
@@ -59,6 +63,7 @@ fn run() -> Result<u8> {
     let mut full_sql = false;
     let mut against = String::from("HEAD");
     let mut record_port = None;
+    let mut find_since = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -69,6 +74,7 @@ fn run() -> Result<u8> {
                         .with_context(|| format!("{port} isn't a port"))?,
                 );
             }
+            "find" => find_since = Some(args.next().context("find needs a commit")?),
             "auto" => {
                 let (word, place) = (args.next(), args.next());
                 let only_here = match place.as_deref() {
@@ -105,6 +111,9 @@ fn run() -> Result<u8> {
         record::record(&config, port)?;
         return Ok(0);
     }
+    if let Some(since) = find_since {
+        return Ok(find::find(&config, &since, full_sql)?.into());
+    }
     Ok(check(&config, &against, full_sql)?.into())
 }
 
@@ -140,9 +149,20 @@ fn compare_versions(
     new_folder: &Path,
     full_sql: bool,
 ) -> Result<Comparison> {
+    let [old, again, new] = run_versions(settings, old_folder, new_folder)?;
+    let changed = changed_requests(settings, &old, &new, [&old, &again]);
+    Ok(Comparison {
+        changed: !changed.is_empty(),
+        report: report::text(changed, old.answers.len(), full_sql),
+        openapi: new.openapi,
+    })
+}
+
+/// Runs the old version twice, since what differs between those two runs isn't a change, and the
+/// new one once.
+fn run_versions(settings: &Settings, old_folder: &Path, new_folder: &Path) -> Result<[Run; 3]> {
     let build = |folder| RunningApp::build(&settings.app, folder);
     let idle = Duration::from_secs(settings.idle_seconds);
-    // The old version runs twice, and what differs between those two runs isn't a change.
     let (old, again, new) = thread::scope(|scope| {
         let new = scope.spawn(|| {
             build(new_folder)?;
@@ -158,33 +178,41 @@ fn compare_versions(
     let old = old.context("old version")?;
     let again = again.context("old version, second run")?;
     let new = new.context("new version")?;
-    let background = compare::background(&[&old, &again, &new]);
-
-    let sent = settings
-        .requests
-        .iter()
-        .flat_map(|request| iter::repeat_n(request, request.repeat as usize));
-    let mut changed = Vec::new();
-    for (index, request) in sent.enumerate() {
-        let old_answer = &old.answers[index];
-        if !old_answer.not_saved.is_empty() {
+    for (request, answer) in sent(settings).zip(&old.answers) {
+        if !answer.not_saved.is_empty() {
             bail!(
                 "no {} in the answer to `{}`: {}",
-                old_answer.not_saved.join(", "),
+                answer.not_saved.join(", "),
                 request.send,
-                old_answer.body
+                answer.body
             );
         }
-        let noise = compare::runs(index, &old, &again, &background);
-        let mut changes = compare::runs(index, &old, &new, &background);
+    }
+    Ok([old, again, new])
+}
+
+/// What `new` did differently, without what also differs between the two runs in `unchanged`.
+fn changed_requests(
+    settings: &Settings,
+    old: &Run,
+    new: &Run,
+    unchanged: [&Run; 2],
+) -> Vec<report::Changed> {
+    let [first, second] = unchanged;
+    let background = compare::background(&[first, second, old, new]);
+    let mut changed = Vec::new();
+    for (index, request) in sent(settings).enumerate() {
+        let noise = compare::runs(index, first, second, &background);
+        let mut changes = compare::runs(index, old, new, &background);
         changes.retain(|change| noise.iter().all(|other| other.place != change.place));
         if !changes.is_empty() {
             changed.push((request.label(), changes));
         }
     }
-    Ok(Comparison {
-        changed: !changed.is_empty(),
-        report: report::text(changed, old.answers.len(), full_sql),
-        openapi: new.openapi,
-    })
+    changed
+}
+
+fn sent(settings: &Settings) -> impl Iterator<Item = &Request> {
+    let requests = settings.requests.iter();
+    requests.flat_map(|request| iter::repeat_n(request, request.repeat as usize))
 }
