@@ -227,13 +227,15 @@ fn changed_requests(
     let fixed = values::shared_ids(first, second);
     let noise = compare::runs(first, second, &fixed, &background);
     let found = compare::runs(old, new, &fixed, &background);
-    // A value that changes by itself, such as a password hash or the time an answer took, does so in
-    // every request, and it can still be the same twice in one of them.
-    let is_value = |change: &&Difference| matches!(change.kind, Kind::Value { .. } | Kind::Header);
+    // What changes by itself, such as a password hash, the time an answer took or the order of a
+    // set, does so in every request, and it can still be the same twice in one of them.
+    let is_random = |change: &&Difference| {
+        matches!(change.kind, Kind::Value { .. } | Kind::Header | Kind::Order)
+    };
     let random: HashSet<_> = noise
         .iter()
         .flatten()
-        .filter(is_value)
+        .filter(is_random)
         .map(|change| change.place.clone())
         .collect();
     let mut changed = Vec::new();

@@ -58,7 +58,7 @@ fn lines(changes: &[Difference], full_sql: bool) -> Vec<String> {
     }
     let (answers, statements): (Vec<_>, Vec<_>) = changes
         .iter()
-        .partition(|change| matches!(change.kind, Kind::Answer | Kind::Header));
+        .partition(|change| matches!(change.kind, Kind::Answer | Kind::Header | Kind::Order));
     if !answers.is_empty() {
         let mut lines: Vec<_> = answers.iter().map(|change| change.text.clone()).collect();
         match statements.len() {
@@ -112,7 +112,7 @@ fn rank(changes: &[Difference]) -> usize {
     let mut more = 0;
     for change in changes {
         match change.kind {
-            Kind::Answer | Kind::Header => return 0,
+            Kind::Answer | Kind::Header | Kind::Order => return 0,
             Kind::Statements(count) => more += count,
             Kind::Value { .. } => more += 1,
         }

@@ -211,7 +211,7 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 - Without a `[database]` section the app uses its usual database, and the requests change it.
 - Pulling or switching branches looks like one big edit to the automatic checks.
 - Calls to other services aren't held back. Point email and payment settings at something harmless in `env`.
-- If the app returns a list in random order, such as from a Java `Set`, the new order can show up as a change.
+- A list that the app returns in random order, such as a Java `Set`, isn't reported if any request got it in two orders from the old version. If that list is in only one or two answers, it can still show up as a change.
 - A scheduled job that runs rarely can land in only one version and show up as a change.
 
 ## What's next
