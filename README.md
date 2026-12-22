@@ -94,7 +94,7 @@ Then, after an edit:
 backend-checker
 ```
 
-It exits with 0 if nothing changed, 1 if something did and 2 on an error. `--sql` prints every changed statement in full.
+It exits with 0 if nothing changed, 1 if something did and 2 on an error or if an answer lacks a value it has to save. `--sql` prints every changed statement in full.
 
 ### Which commit did it
 
