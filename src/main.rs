@@ -1,5 +1,6 @@
 mod app;
 mod compare;
+mod database;
 mod old;
 mod requests;
 mod settings;
@@ -11,6 +12,7 @@ use std::{iter, thread};
 use anyhow::{Context, Result, bail};
 
 use app::RunningApp;
+use database::DatabaseCopy;
 use requests::{Answer, Session};
 use settings::Settings;
 
@@ -67,8 +69,8 @@ fn check(config: &Path, against: &str) -> Result<bool> {
     let old_folder = old::check_out(&new_folder, against, &settings.app.share)?;
 
     let (old, new) = thread::scope(|scope| {
-        let old = scope.spawn(|| answers(&settings, &old_folder));
-        let new = answers(&settings, &new_folder);
+        let old = scope.spawn(|| answers(&settings, &old_folder, "old"));
+        let new = answers(&settings, &new_folder, "new");
         (old.join().unwrap(), new)
     });
     let old = old.context("old version")?;
@@ -102,9 +104,14 @@ fn check(config: &Path, against: &str) -> Result<bool> {
     Ok(changed > 0)
 }
 
-fn answers(settings: &Settings, folder: &Path) -> Result<Vec<Answer>> {
+fn answers(settings: &Settings, folder: &Path, version: &str) -> Result<Vec<Answer>> {
     RunningApp::build(&settings.app, folder)?;
-    let app = RunningApp::start(&settings.app, folder)?;
+    let database = settings
+        .database
+        .as_ref()
+        .map(|database| DatabaseCopy::create(&database.url, version))
+        .transpose()?;
+    let app = RunningApp::start(&settings.app, folder, database.as_ref())?;
     let mut session = Session::new(&app.url, &settings.users);
     let mut answers = Vec::new();
     for request in &settings.requests {
