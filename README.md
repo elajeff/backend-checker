@@ -95,6 +95,14 @@ backend-checker
 
 It exits with 0 if nothing changed, 1 if something did and 2 on an error. `--sql` prints every changed statement in full.
 
+### Which commit did it
+
+```sh
+backend-checker find v1.2
+```
+
+This goes through the commits after `v1.2` and prints the ones that changed something, each with its changes. Edits you haven't committed count as the last one. It doesn't run every commit: if two versions behave the same, it skips the ones in between.
+
 ### After every AI edit
 
 ```sh
@@ -167,6 +175,7 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 | --- | --- |
 | `src/main.rs` | Options, and running the versions side by side |
 | `src/settings.rs` | The settings file |
+| `src/find.rs` | Going through the commits to find a change |
 | `src/auto.rs`, `src/switch.rs` | Checking after an AI edit, and turning that on and off |
 | `src/checkout.rs`, `src/app.rs`, `src/database.rs` | Checking out a version, starting an app, copying the database |
 | `src/record.rs`, `src/recording.rs` | Recording requests, and writing them as settings |
