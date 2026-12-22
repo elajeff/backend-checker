@@ -7,9 +7,21 @@ use ureq::http::{self, HeaderMap};
 
 use crate::settings::{Request, User};
 
+/// Headers that follow from the body or the connection.
+const NOT_COMPARED: [&str; 6] = [
+    "connection",
+    "content-length",
+    "date",
+    "etag",
+    "keep-alive",
+    "transfer-encoding",
+];
+
 pub struct Answer {
     /// `None` when the connection broke or timed out.
     pub status: Option<u16>,
+    /// Name and value, without the ones in `NOT_COMPARED`.
+    pub headers: Vec<(String, String)>,
     pub body: String,
     /// Names from `save` that weren't in the answer.
     pub not_saved: Vec<String>,
@@ -118,9 +130,11 @@ impl<'a> Session<'a> {
         let mut answer = match response {
             Ok(mut response) => {
                 self.keep_cookies(&user, response.headers());
+                let headers = compared(response.headers());
                 match response.body_mut().read_to_vec() {
                     Ok(body) => Answer {
                         status: Some(response.status().as_u16()),
+                        headers,
                         body: String::from_utf8_lossy(&body).into(),
                         not_saved: Vec::new(),
                     },
@@ -136,7 +150,12 @@ impl<'a> Session<'a> {
         self.save(request, &mut answer);
         // Error messages and links can contain the port, which differs between the versions.
         let port = self.url.rsplit(':').next().unwrap_or_default();
-        answer.body = answer.body.replace(&format!(":{port}"), ":{port}");
+        let hide_port = |text: &mut String| *text = text.replace(&format!(":{port}"), ":{port}");
+        hide_port(&mut answer.body);
+        answer
+            .headers
+            .iter_mut()
+            .for_each(|(_, value)| hide_port(value));
         Ok(answer)
     }
 
@@ -203,9 +222,21 @@ pub fn uses_saved_value(text: &str) -> bool {
         .any(|(start, _)| saved_name(&text[start..]).is_some())
 }
 
+fn compared(headers: &HeaderMap) -> Vec<(String, String)> {
+    let kept = headers
+        .iter()
+        .filter(|(name, _)| !NOT_COMPARED.contains(&name.as_str()));
+    kept.map(|(name, value)| {
+        let value = String::from_utf8_lossy(value.as_bytes()).into_owned();
+        (name.to_string(), value)
+    })
+    .collect()
+}
+
 fn broken(reason: String) -> Answer {
     Answer {
         status: None,
+        headers: Vec::new(),
         body: reason,
         not_saved: Vec::new(),
     }
