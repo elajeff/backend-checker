@@ -19,7 +19,7 @@ DELETE /api/articles/{ria_slug}/comments/{ria_comment} as ola
   8 statements changed
 
 GET /api/articles/{ola_slug}/comments as ola
-  comments: 1 -> 0 items
+  comments: 1 -> 0 items, gone: {"id":2,"body":"hi","createdAt":"2026-12-22T21:37:20.280Z","updatedAt":"2026-12-...
   3 statements changed
 
 DELETE /api/articles/{ria_slug}/comments/{ria_comment} as ria
@@ -34,8 +34,9 @@ Ria and Ola can now delete each other's comments. None of that project's own tes
 - Checks out the last commit next to your files, then builds and starts both. `--against <commit>` compares with another one.
 - Gives each version its own copy of your database. The original is only read.
 - Sends the requests from your settings file, as different users if you want. It can record them while you use the app.
-- Compares the status, every JSON field and the SQL each request ran. A small proxy in front of PostgreSQL notes the statements, so the app needs no plugin.
+- Compares the status, the headers, every JSON field and the SQL each request ran, with the values in it. A small proxy in front of PostgreSQL notes the statements, so the app needs no plugin.
 - Runs the old version twice. Whatever differs between those two runs, such as a random value or a scheduled job, isn't reported.
+- Tells a new id from a wrong one. Ids that were in your data have to stay the same, and new ones have to turn up in the same places. Times made during a run are compared with its start.
 - Runs by itself after an AI tool edits something, if you turn that on.
 - Lists the endpoints none of your requests go to, if the app has an OpenAPI description.
 
@@ -158,7 +159,21 @@ I made 17 mistakes of the kind an AI edit can contain in three open-source backe
 - An early prototype missed two of the mistakes, because I had no request that updated only a title or searched for part of a name. With those two requests in the list they show up. That's the main weakness: it's only as good as the requests.
 - Four login tests in the RealWorld API fail as shipped because of the order of their imports. I fixed the order in my copy.
 
-I wrote the mistakes myself, so take this as a first check and not a benchmark.
+I wrote those mistakes myself, so I also had a script make 300 small breaks: a flipped condition, a removed line, another number, a missing annotation. They were picked at random, at most a quarter of one kind, in the same three backends and in [request-tracker](https://github.com/elajeff/request-tracker), my own Java backend. I didn't add any requests for them.
+
+| | FastAPI template | RealWorld API | Petclinic REST | request-tracker |
+| --- | --- | --- | --- | --- |
+| Breaks | 70 | 70 | 70 | 90 |
+| Reported | 31 | 57 | 37 | 58 |
+| App didn't start, shown as an error | 1 | 1 | 0 | 0 |
+| No request runs that line | 20 | 9 | 16 | 11 |
+| The line runs, but showing the break takes another request | 12 | 2 | 2 | 18 |
+| Changes nothing in this setup | 5 | 1 | 15 | 3 |
+| Only changes an email | 1 | 0 | 0 | 0 |
+
+I went through all 115 that weren't reported. None had a different answer or query that backend checker overlooked. Most of them need a request I didn't have: a name of 256 characters, a page that's exactly full, or an update that sends only one field.
+
+I also ran it 50 times on unchanged code, 12 or 13 times per backend. It reported nothing in all 50.
 
 ## Tests
 
@@ -180,13 +195,17 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 | `src/checkout.rs`, `src/app.rs`, `src/database.rs` | Checking out a version, starting an app, copying the database |
 | `src/record.rs`, `src/recording.rs` | Recording requests, and writing them as settings |
 | `src/requests.rs`, `src/run.rs` | Sending the requests to one version |
-| `src/proxy.rs`, `src/sql.rs` | Noting the SQL statements and taking the values out |
-| `src/compare.rs`, `src/endpoints.rs`, `src/report.rs` | Finding the differences and printing them |
+| `src/proxy.rs`, `src/parameters.rs`, `src/sql.rs` | Noting the SQL statements and the values in them |
+| `src/compare.rs`, `src/values.rs` | Finding the differences, and telling new ids and times from wrong ones |
+| `src/endpoints.rs`, `src/report.rs` | Endpoints without a request, and printing the report |
 | `examples/test_app.rs`, `tests/` | A small backend for the tests, and the tests |
 
 ## Limitations
 
-- It only sees what your requests touch. If an edit breaks an endpoint you don't send anything to, the output doesn't change.
+- It only sees what your requests touch. If an edit breaks an endpoint you don't send anything to, the output doesn't change. The same goes for input you never send, such as a text that's too long.
+- A request that already fails in the old version can't show what an edit does to the code after that point.
+- Emails, files and calls to other services aren't compared.
+- A request that never gets an answer takes 30 seconds, so an edit that causes many of those makes the check slow.
 - Recording leaves out uploads, WebSockets and streams. A CSRF token that goes from a cookie into a header isn't updated, so those requests get a 403.
 - Three copies of the app run at once, two of the old version and one of the new.
 - Without a `[database]` section the app uses its usual database, and the requests change it.
