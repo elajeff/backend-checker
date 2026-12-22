@@ -7,7 +7,8 @@ use anyhow::{Context, Result, bail};
 /// Checks out `commit` as the `old` or `new` version and returns the folder that matches `project` in it.
 ///
 /// The copy stays in `.git/backend-checker` between runs, so build output there can be reused.
-/// It's a shared clone and not a worktree, which would show up in `git worktree list`.
+/// It's a repository that reads the project's objects and not a worktree, which would show up in
+/// `git worktree list`.
 pub fn check_out(
     project: &Path,
     commit: &str,
@@ -18,23 +19,23 @@ pub fn check_out(
         project,
         &["rev-parse", "--verify", &format!("{commit}^{{commit}}")],
     )?;
-    let root = git(project, &["rev-parse", "--show-toplevel"])?;
     let subfolder = git(project, &["rev-parse", "--show-prefix"])?;
     let copy = data_folder(project)?.join(version);
-    let copy_text = copy.to_str().context("the project path isn't valid text")?;
     if !copy.exists() {
-        git(
-            project,
-            &[
-                "clone",
-                "--quiet",
-                "--shared",
-                "--no-checkout",
-                &root,
-                copy_text,
-            ],
-        )?;
+        fs::create_dir(&copy)?;
+        git(&copy, &["init", "--quiet"])?;
     }
+    // `clone --shared` sets this too, but copies the objects instead if the project is a shallow
+    // clone, and then later commits are missing.
+    let args = [
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-path",
+        "objects",
+    ];
+    let objects = git(project, &args)?;
+    let alternates = copy.join(".git/objects/info/alternates");
+    fs::write(alternates, objects + "\n")?;
     git(
         &copy,
         &["checkout", "--quiet", "--force", "--detach", &commit],
