@@ -15,6 +15,15 @@ pub struct Answer {
     pub not_saved: Vec<String>,
 }
 
+impl Answer {
+    pub fn status(&self) -> String {
+        match self.status {
+            Some(status) => status.to_string(),
+            None => "no answer".into(),
+        }
+    }
+}
+
 /// Sends the requests of one run and remembers cookies and saved values between them.
 pub struct Session<'a> {
     url: &'a str,

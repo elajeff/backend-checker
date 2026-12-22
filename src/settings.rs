@@ -22,6 +22,9 @@ pub struct App {
     /// Folder the commands run in, relative to the settings file.
     #[serde(default)]
     pub folder: PathBuf,
+    /// Paths outside Git that the last commit needs too, such as `node_modules` or `.env`.
+    #[serde(default)]
+    pub share: Vec<PathBuf>,
     pub build: Option<String>,
     pub start: String,
     /// Path that answers with a 2xx status once the app is up.

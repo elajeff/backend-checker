@@ -121,7 +121,7 @@ fn stop_tree(pid: u32) {
 }
 
 #[cfg(windows)]
-fn shell(command: &str) -> Command {
+pub fn shell(command: &str) -> Command {
     use std::os::windows::process::CommandExt;
     let mut shell = Command::new("cmd");
     // cmd has its own quoting rules, so the command goes through unescaped.
@@ -130,7 +130,7 @@ fn shell(command: &str) -> Command {
 }
 
 #[cfg(unix)]
-fn shell(command: &str) -> Command {
+pub fn shell(command: &str) -> Command {
     use std::os::unix::process::CommandExt;
     let mut shell = Command::new("sh");
     shell.args(["-c", command]).process_group(0);
