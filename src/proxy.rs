@@ -9,8 +9,7 @@ use anyhow::Result;
 /// Statements between two points where the connection was outside a transaction.
 #[derive(Debug, PartialEq)]
 pub struct Transaction {
-    /// The request that was being answered when the first statement was sent. 0 is before the
-    /// first request.
+    /// The request that was being answered when the first statement was sent.
     pub request: usize,
     pub statements: Vec<String>,
 }

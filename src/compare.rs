@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -6,6 +6,7 @@ use serde_json::Value;
 
 use crate::proxy::Transaction;
 use crate::requests::Answer;
+use crate::run::{IDLE, READY_CHECK, Run, STARTUP};
 use crate::sql;
 
 /// Values that are new on every run: UUIDs, timestamps and signed tokens.
@@ -16,51 +17,106 @@ static CHANGES_EVERY_RUN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!("{uuid}|{time}|{token}")).unwrap()
 });
 
-/// One line for each difference between two answers to the same request.
-pub fn answers(old: &Answer, new: &Answer) -> Vec<String> {
-    let mut lines = Vec::new();
+pub struct Difference {
+    /// The status, field or statement that differs, without positions in lists.
+    pub place: String,
+    pub text: String,
+}
+
+impl Difference {
+    fn new(place: &str, text: String) -> Self {
+        let names = place
+            .split('.')
+            .filter(|part| part.parse::<usize>().is_err());
+        Self {
+            place: names.collect::<Vec<_>>().join("."),
+            text,
+        }
+    }
+}
+
+/// What the request with this index did differently in two runs.
+pub fn runs(index: usize, old: &Run, new: &Run, background: &HashSet<String>) -> Vec<Difference> {
+    let mut found = answers(&old.answers[index], &new.answers[index]);
+    let own = |run: &Run| -> Vec<Vec<String>> {
+        run.transactions
+            .iter()
+            .filter(|transaction| transaction.request == index + 1)
+            .map(shapes)
+            .filter(|shapes| first(shapes).is_none_or(|shape| !background.contains(shape)))
+            .collect()
+    };
+    found.extend(statements(&own(old), &own(new)));
+    found
+}
+
+/// First statements of the transactions that run while nothing is asked, or at startup.
+pub fn background(runs: &[&Run]) -> HashSet<String> {
+    let first_during = |request| -> HashSet<String> {
+        runs.iter()
+            .flat_map(|run| &run.transactions)
+            .filter(|transaction| transaction.request == request)
+            .filter_map(|transaction| first(&shapes(transaction)).cloned())
+            .collect()
+    };
+    // The app was asked whether it's ready during startup, and a request can run the same query.
+    let startup = &first_during(STARTUP) - &first_during(READY_CHECK);
+    &startup | &first_during(IDLE)
+}
+
+fn shapes(transaction: &Transaction) -> Vec<String> {
+    let statements = transaction.statements.iter();
+    statements.filter_map(|sql| sql::shape(sql)).collect()
+}
+
+fn first(shapes: &[String]) -> Option<&String> {
+    shapes
+        .iter()
+        .find(|shape| !shape.starts_with("BEGIN") && !shape.starts_with("START TRANSACTION"))
+}
+
+fn answers(old: &Answer, new: &Answer) -> Vec<Difference> {
+    let mut found = Vec::new();
     if old.status != new.status {
-        lines.push(format!("status {} -> {}", old.status(), new.status()));
+        let text = format!("status {} -> {}", old.status(), new.status());
+        found.push(Difference::new("status", text));
     }
     if old.status.is_none() || new.status.is_none() {
-        return lines;
+        return found;
     }
     match (
         serde_json::from_str(&old.body),
         serde_json::from_str(&new.body),
     ) {
-        (Ok(old), Ok(new)) => values("", &old, &new, &mut lines),
+        (Ok(old), Ok(new)) => values("", &old, &new, &mut found),
         _ => values(
             "",
             &Value::String(old.body.clone()),
             &Value::String(new.body.clone()),
-            &mut lines,
+            &mut found,
         ),
     }
-    lines
+    found
 }
 
-/// One line for each statement that one request sent more or less often than before.
-pub fn statements(request: usize, old: &[Transaction], new: &[Transaction]) -> Vec<String> {
-    let mut counts = BTreeMap::<String, i32>::new();
+/// Statements that were sent more or less often.
+fn statements(old: &[Vec<String>], new: &[Vec<String>]) -> Vec<Difference> {
+    let mut counts = BTreeMap::<&String, i32>::new();
     for (transactions, step) in [(old, -1), (new, 1)] {
-        for transaction in transactions.iter().filter(|t| t.request == request) {
-            for shape in transaction
-                .statements
-                .iter()
-                .filter_map(|sql| sql::shape(sql))
-            {
-                *counts.entry(shape).or_default() += step;
-            }
+        for shape in transactions.iter().flatten() {
+            *counts.entry(shape).or_default() += step;
         }
     }
     let changed = counts.into_iter().filter(|(_, count)| *count != 0);
     changed
-        .map(|(shape, count)| format!("{count:+}x {shape}"))
+        .map(|(shape, count)| Difference {
+            place: shape.clone(),
+            text: format!("{count:+}x {shape}"),
+        })
         .collect()
 }
 
-fn values(path: &str, old: &Value, new: &Value, lines: &mut Vec<String>) {
+fn values(path: &str, old: &Value, new: &Value, found: &mut Vec<Difference>) {
     let inside = |key: &str| match path {
         "" => key.to_string(),
         _ => format!("{path}.{key}"),
@@ -70,26 +126,32 @@ fn values(path: &str, old: &Value, new: &Value, lines: &mut Vec<String>) {
         (Value::Object(old), Value::Object(new)) => {
             for (key, value) in old {
                 match new.get(key) {
-                    Some(other) => values(&inside(key), value, other, lines),
-                    None => lines.push(format!("{} is gone, was {}", inside(key), short(value))),
+                    Some(other) => values(&inside(key), value, other, found),
+                    None => found.push(Difference::new(
+                        &inside(key),
+                        format!("{} is gone, was {}", inside(key), short(value)),
+                    )),
                 }
             }
             for (key, value) in new.iter().filter(|(key, _)| !old.contains_key(*key)) {
-                lines.push(format!("{} is new: {}", inside(key), short(value)));
+                let text = format!("{} is new: {}", inside(key), short(value));
+                found.push(Difference::new(&inside(key), text));
             }
         }
         // With a different length the items don't line up, so comparing them one by one would
         // report every item after the first missing one.
         (Value::Array(old), Value::Array(new)) if old.len() != new.len() => {
-            lines.push(format!("{name}: {} items -> {}", old.len(), new.len()));
+            let text = format!("{name}: {} items -> {}", old.len(), new.len());
+            found.push(Difference::new(name, text));
         }
         (Value::Array(old), Value::Array(new)) => {
             for (index, (old, new)) in old.iter().zip(new).enumerate() {
-                values(&inside(&index.to_string()), old, new, lines);
+                values(&inside(&index.to_string()), old, new, found);
             }
         }
         _ if masked(old) != masked(new) => {
-            lines.push(format!("{name}: {} -> {}", short(old), short(new)));
+            let text = format!("{name}: {} -> {}", short(old), short(new));
+            found.push(Difference::new(name, text));
         }
         _ => {}
     }
@@ -113,13 +175,20 @@ fn short(value: &Value) -> String {
 mod tests {
     use super::*;
 
+    fn texts(found: Vec<Difference>) -> Vec<String> {
+        found
+            .into_iter()
+            .map(|difference| difference.text)
+            .collect()
+    }
+
     fn differences(old: &str, new: &str) -> Vec<String> {
         let answer = |body: &str| Answer {
             status: Some(200),
             body: body.into(),
             not_saved: Vec::new(),
         };
-        answers(&answer(old), &answer(new))
+        texts(answers(&answer(old), &answer(new)))
     }
 
     #[test]
@@ -155,20 +224,45 @@ mod tests {
         );
     }
 
-    #[test]
-    fn counts_statements_of_the_same_request() {
-        let transaction = |request, statements: &[&str]| Transaction {
-            request,
+    fn run(transactions: &[(usize, &[&str])]) -> Run {
+        let answer = || Answer {
+            status: Some(200),
+            body: String::new(),
+            not_saved: Vec::new(),
+        };
+        let transaction = |(request, statements): &(usize, &[&str])| Transaction {
+            request: *request,
             statements: statements.iter().map(|sql| sql.to_string()).collect(),
         };
-        let old = [
-            transaction(1, &["BEGIN", "SELECT 1", "COMMIT"]),
-            transaction(2, &["SELECT 1"]),
-        ];
-        let new = [transaction(1, &["SELECT 2"]), transaction(1, &["SELECT 3"])];
+        Run {
+            answers: vec![answer(), answer()],
+            transactions: transactions.iter().map(transaction).collect(),
+        }
+    }
+
+    #[test]
+    fn counts_statements_of_the_same_request() {
+        let old = run(&[(1, &["BEGIN", "SELECT 1", "COMMIT"]), (2, &["SELECT 1"])]);
+        let new = run(&[(1, &["SELECT 2"]), (1, &["SELECT 3"])]);
         assert_eq!(
-            statements(1, &old, &new),
+            texts(runs(0, &old, &new, &HashSet::new())),
             ["-1x BEGIN", "-1x COMMIT", "+1x SELECT ?"]
+        );
+    }
+
+    #[test]
+    fn leaves_out_background_work_but_not_the_ready_check() {
+        let job: &[&str] = &["BEGIN", "SELECT * FROM jobs", "DELETE FROM jobs", "COMMIT"];
+        let old = run(&[
+            (IDLE, job),
+            (READY_CHECK, job),
+            (STARTUP, &["SELECT * FROM vets"]),
+            (READY_CHECK, &["SELECT * FROM vets"]),
+        ]);
+        let new = run(&[(1, job), (1, &["SELECT * FROM vets"])]);
+        assert_eq!(
+            texts(runs(0, &old, &new, &background(&[&old, &new]))),
+            ["+1x SELECT * FROM vets"]
         );
     }
 }

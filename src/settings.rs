@@ -10,6 +10,9 @@ use serde::Deserialize;
 pub struct Settings {
     pub app: App,
     pub database: Option<Database>,
+    /// How long to watch the app before the first request, to learn what it does on its own.
+    #[serde(default = "default_idle_seconds")]
+    pub idle_seconds: u64,
     #[serde(default)]
     pub users: BTreeMap<String, User>,
     #[serde(default, rename = "request")]
@@ -80,6 +83,10 @@ impl Request {
 
 fn once() -> u32 {
     1
+}
+
+fn default_idle_seconds() -> u64 {
+    5
 }
 
 fn default_ready_seconds() -> u64 {

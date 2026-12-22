@@ -4,11 +4,12 @@
 //! { "GET /health": { "status": 200, "body": {} } }
 //!
 //! `sql` is a list of statements to run, and the rows a SELECT returns become the body.
-//! The port goes into `port.txt`. `needs` is text the request has to contain, or it gets a 401. `cookie` sets a cookie. Status 0
+//! `background` is a statement to run all the time. The port goes into `port.txt`. `needs` is text the request has to contain, or it gets a 401. `cookie` sets a cookie. Status 0
 //! closes the connection without an answer.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::time::Duration;
 
 use postgres::{Client, NoTls, SimpleQueryMessage};
 use serde_json::{Value, json};
@@ -21,6 +22,16 @@ fn main() {
     let mut database = std::env::var("DATABASE_URL")
         .ok()
         .map(|url| Client::connect(&url, NoTls).unwrap());
+    if let Some(statement) = routes["background"].as_str() {
+        let statement = statement.to_string();
+        let mut database = Client::connect(&std::env::var("DATABASE_URL").unwrap(), NoTls).unwrap();
+        std::thread::spawn(move || {
+            loop {
+                database.execute(&statement, &[]).unwrap();
+                std::thread::sleep(Duration::from_millis(130));
+            }
+        });
+    }
     let listener = TcpListener::bind(format!("127.0.0.1:{port}")).unwrap();
     for stream in listener.incoming() {
         answer(stream.unwrap(), &routes, database.as_mut());

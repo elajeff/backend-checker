@@ -51,6 +51,11 @@ impl<'a> Session<'a> {
         }
     }
 
+    pub fn get(&self, path: &str) -> Result<()> {
+        self.agent.get(format!("{}{path}", self.url)).call()?;
+        Ok(())
+    }
+
     pub fn send(&mut self, request: &Request) -> Result<Answer> {
         let (method, path) = request
             .send

@@ -14,7 +14,7 @@ impl Project {
         let _ = fs::remove_dir_all(&folder);
         fs::create_dir_all(&folder).unwrap();
         let settings = format!(
-            "[app]\nstart = '\"{}\"'\nready = \"/health\"\nready_seconds = 3\nenv = {{ PORT = \"{{port}}\" }}\n{requests}",
+            "idle_seconds = 1\n[app]\nstart = '\"{}\"'\nready = \"/health\"\nready_seconds = 3\nenv = {{ PORT = \"{{port}}\" }}\n{requests}",
             test_app().display()
         );
         fs::write(folder.join("backend-checker.toml"), settings).unwrap();
@@ -277,4 +277,22 @@ fn shows_queries_that_changed_behind_the_same_answer() {
         text,
         "POST /notes\n  -1x BEGIN\n  -1x COMMIT\n\n1 of 1 requests changed\n"
     );
+}
+
+#[test]
+#[ignore = "needs TEST_DATABASE_URL"]
+fn finds_no_changes_in_unchanged_code() {
+    let routes = r#"{
+        "background": "DELETE FROM notes WHERE title = 'old'",
+        "GET /health": { "status": 200 },
+        "GET /notes": { "status": 200, "sql": ["SELECT 'same', random()"] }
+    }"#;
+    let requests = "[[request]]\nsend = \"GET /notes\"\nrepeat = 20\n";
+    let project = Project::new("noise", requests, routes);
+    add_database(&project, "bc_noise");
+
+    let output = project.check();
+    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    assert_eq!(text, "0 of 20 requests changed\n");
+    assert_eq!(output.status.code(), Some(0));
 }
