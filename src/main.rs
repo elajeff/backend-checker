@@ -5,6 +5,7 @@ mod compare;
 mod database;
 mod endpoints;
 mod find;
+mod parameters;
 mod proxy;
 mod record;
 mod recording;
@@ -16,6 +17,7 @@ mod sql;
 mod switch;
 mod values;
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
@@ -24,6 +26,7 @@ use std::{iter, thread};
 use anyhow::{Context, Result, anyhow, bail};
 
 use app::RunningApp;
+use compare::{Difference, Kind};
 use run::Run;
 use settings::{Request, Settings};
 
@@ -204,9 +207,20 @@ fn changed_requests(
     let fixed = values::shared_ids(first, second);
     let noise = compare::runs(first, second, &fixed, &background);
     let found = compare::runs(old, new, &fixed, &background);
+    // A value that changes by itself, such as a password hash, does so in every request, and it can
+    // still be the same twice in one of them.
+    let is_value = |change: &&Difference| matches!(change.kind, Kind::Value { .. });
+    let random: HashSet<_> = noise
+        .iter()
+        .flatten()
+        .filter(is_value)
+        .map(|change| change.place.clone())
+        .collect();
     let mut changed = Vec::new();
     for ((request, mut changes), noise) in sent(settings).zip(found).zip(noise) {
-        changes.retain(|change| noise.iter().all(|other| other.place != change.place));
+        changes.retain(|change| {
+            noise.iter().all(|other| other.place != change.place) && !random.contains(&change.place)
+        });
         if !changes.is_empty() {
             changed.push((request.label(), changes));
         }

@@ -127,9 +127,13 @@ impl<'a> Values<'a> {
 /// The ids two runs of the same version have in common.
 pub fn shared_ids(first: &Run, second: &Run) -> HashSet<String> {
     let ids = |run: &Run| -> HashSet<String> {
-        run.answers
-            .iter()
-            .flat_map(|answer| CHANGING.captures_iter(&answer.body))
+        let statements = run.transactions.iter().flat_map(|done| &done.statements);
+        let sent = statements
+            .flat_map(|statement| std::iter::once(&statement.sql).chain(&statement.parameters));
+        let answers = run.answers.iter().map(|answer| &answer.body);
+        answers
+            .chain(sent)
+            .flat_map(|text| CHANGING.captures_iter(text))
             .filter_map(|found| Some(found.name("id")?.as_str().to_lowercase()))
             .collect()
     };

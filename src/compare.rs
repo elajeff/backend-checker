@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use serde_json::Value;
 
-use crate::proxy::Transaction;
+use crate::proxy::{Statement, Transaction};
 use crate::requests::Answer;
 use crate::run::{IDLE, READY_CHECK, Run, STARTUP};
 use crate::sql;
@@ -13,6 +13,11 @@ pub enum Kind {
     Answer,
     /// How many more or fewer times the statement was sent.
     Statements(i32),
+    /// The same statement, but with another value in it.
+    Value {
+        change: String,
+        statement: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -44,19 +49,21 @@ pub fn runs(
     background: &HashSet<String>,
 ) -> Vec<Vec<Difference>> {
     let mut values = Values::new(old, new, fixed);
-    let own = |run: &Run, index: usize| -> Vec<Vec<String>> {
+    let own = |run: &'_ Run, index: usize| -> Vec<Statement> {
         run.transactions
             .iter()
             .filter(|transaction| transaction.request == index + 1)
-            .map(shapes)
-            .filter(|shapes| first(shapes).is_none_or(|shape| !background.contains(shape)))
+            .filter(|transaction| {
+                first(&shapes(transaction)).is_none_or(|shape| !background.contains(shape))
+            })
+            .flat_map(|transaction| transaction.statements.clone())
             .collect()
     };
     let answers = old.answers.iter().zip(&new.answers).enumerate();
     answers
         .map(|(index, (old_answer, new_answer))| {
             let mut found = compare_answers(old_answer, new_answer, &mut values);
-            found.extend(statements(&own(old, index), &own(new, index)));
+            found.extend(statements(&own(old, index), &own(new, index), &mut values));
             found
         })
         .collect()
@@ -78,7 +85,9 @@ pub fn background(runs: &[&Run]) -> HashSet<String> {
 
 fn shapes(transaction: &Transaction) -> Vec<String> {
     let statements = transaction.statements.iter();
-    statements.filter_map(|sql| sql::shape(sql)).collect()
+    statements
+        .filter_map(|statement| sql::shape(&statement.sql))
+        .collect()
 }
 
 fn first(shapes: &[String]) -> Option<&String> {
@@ -116,22 +125,74 @@ fn compare_answers(old: &Answer, new: &Answer, values: &mut Values) -> Vec<Diffe
     found
 }
 
-/// Statements that were sent more or less often.
-fn statements(old: &[Vec<String>], new: &[Vec<String>]) -> Vec<Difference> {
-    let mut counts = BTreeMap::<&String, i32>::new();
-    for (transactions, step) in [(old, -1), (new, 1)] {
-        for shape in transactions.iter().flatten() {
-            *counts.entry(shape).or_default() += step;
+/// Statements that were sent more or less often, or with other values.
+fn statements(old: &[Statement], new: &[Statement], values: &mut Values) -> Vec<Difference> {
+    let mut sent = BTreeMap::<String, [Vec<Vec<String>>; 2]>::new();
+    for (version, statements) in [old, new].into_iter().enumerate() {
+        for statement in statements {
+            if let Some(shape) = sql::shape(&statement.sql) {
+                let values = sql::values(&statement.sql, &statement.parameters);
+                sent.entry(shape).or_default()[version].push(values);
+            }
         }
     }
-    let changed = counts.into_iter().filter(|(_, count)| *count != 0);
-    changed
-        .map(|(shape, count)| Difference {
-            kind: Kind::Statements(count),
-            place: shape.clone(),
-            text: format!("{count:+}x {shape}"),
-        })
-        .collect()
+    let mut found = Vec::new();
+    for (shape, [old, new]) in sent {
+        let count = new.len() as i32 - old.len() as i32;
+        if count != 0 {
+            found.push(Difference {
+                kind: Kind::Statements(count),
+                text: format!("{count:+}x {shape}"),
+                place: shape,
+            });
+        } else {
+            found.extend(other_values(&shape, old, new, values));
+        }
+    }
+    found
+}
+
+fn other_values(
+    shape: &str,
+    old: Vec<Vec<String>>,
+    mut new: Vec<Vec<String>>,
+    values: &mut Values,
+) -> Vec<Difference> {
+    // Some apps send statements at the same time, so they can come in another order.
+    let mut left = Vec::new();
+    for sent in old {
+        let same = |other: &Vec<String>| {
+            sent.len() == other.len() && sent.iter().zip(other).all(|(a, b)| values.same(a, b))
+        };
+        match new.iter().position(same) {
+            Some(position) => drop(new.remove(position)),
+            None => left.push(sent),
+        }
+    }
+    let mut found = Vec::new();
+    for (old, new) in left.iter().zip(&new) {
+        for index in 0..old.len().max(new.len()) {
+            let value = |sent: &[String]| sent.get(index).cloned().unwrap_or("nothing".into());
+            let (old, new) = (value(old), value(new));
+            if values.same(&old, &new) {
+                continue;
+            }
+            let name = format!("value {}", index + 1);
+            let change = format!("{name}: {} -> {}", cut(&old), cut(&new));
+            let difference = Difference {
+                text: format!("{change} in {shape}"),
+                place: format!("{name} in {shape}"),
+                kind: Kind::Value {
+                    change,
+                    statement: shape.into(),
+                },
+            };
+            if !found.contains(&difference) {
+                found.push(difference);
+            }
+        }
+    }
+    found
 }
 
 fn compare_json(
@@ -240,10 +301,13 @@ fn first_items(items: &Items) -> String {
 }
 
 fn short(value: &Value) -> String {
-    let text = value.to_string();
+    cut(&value.to_string())
+}
+
+fn cut(text: &str) -> String {
     match text.char_indices().nth(80) {
         Some((end, _)) => format!("{}...", &text[..end]),
-        None => text,
+        None => text.into(),
     }
 }
 
@@ -314,7 +378,7 @@ mod tests {
         };
         let transaction = |(request, statements): &(usize, &[&str])| Transaction {
             request: *request,
-            statements: statements.iter().map(|sql| sql.to_string()).collect(),
+            statements: statements.iter().map(|sql| statement(sql, &[])).collect(),
         };
         Run {
             answers: vec![answer(), answer()],
@@ -323,6 +387,38 @@ mod tests {
             started: 0.0,
             seconds: 0.0,
         }
+    }
+
+    fn statement(sql: &str, parameters: &[&str]) -> Statement {
+        Statement {
+            sql: sql.into(),
+            parameters: parameters.iter().map(|value| value.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn compares_the_values_of_the_same_statement() {
+        let sql = "UPDATE notes SET pinned = $1 WHERE id = $2";
+        let compared = |old: &[Statement], new: &[Statement]| {
+            let run = run(&[]);
+            let fixed = HashSet::new();
+            texts(statements(old, new, &mut Values::new(&run, &run, &fixed)))
+        };
+        let (first, second) = (statement(sql, &["t", "1"]), statement(sql, &["t", "2"]));
+        assert_eq!(
+            compared(
+                &[first.clone(), second.clone()],
+                &[second.clone(), first.clone()]
+            ),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            compared(
+                &[first.clone(), second],
+                &[statement(sql, &["f", "2"]), first]
+            ),
+            ["value 1: t -> f in UPDATE notes SET pinned = ? WHERE id = ?"]
+        );
     }
 
     fn first_request(old: &Run, new: &Run, background: &HashSet<String>) -> Vec<String> {
