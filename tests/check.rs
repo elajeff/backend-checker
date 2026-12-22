@@ -3,6 +3,8 @@ use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use postgres::{Client, NoTls};
+
 /// A Git repository with a settings file and the test app's routes, all committed.
 struct Project(PathBuf);
 
@@ -191,4 +193,58 @@ fn shares_files_that_are_not_in_git() {
         fs::read_to_string(old.join("packages/one.txt")).unwrap(),
         "1"
     );
+}
+
+/// Creates a database with an empty `notes` table and points the project at it.
+fn add_database(project: &Project, name: &str) -> Client {
+    let server = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL is not set");
+    let mut postgres = Client::connect(&format!("{server}/postgres"), NoTls).unwrap();
+    let drop = format!("DROP DATABASE IF EXISTS {name} WITH (FORCE)");
+    postgres.batch_execute(&drop).unwrap();
+    postgres
+        .batch_execute(&format!("CREATE DATABASE {name}"))
+        .unwrap();
+    let mut database = Client::connect(&format!("{server}/{name}"), NoTls).unwrap();
+    let table = "CREATE TABLE notes (id serial PRIMARY KEY, title text NOT NULL)";
+    database.batch_execute(table).unwrap();
+
+    let settings = fs::read_to_string(project.0.join("backend-checker.toml")).unwrap();
+    let port = server.rsplit(':').next().unwrap();
+    let url = format!("{server}/{{db_name}}").replace(port, "{db_port}");
+    let env = format!("env = {{ DATABASE_URL = \"{url}\", ");
+    let settings = settings.replace("env = {", &env);
+    project.write(
+        "backend-checker.toml",
+        &format!("{settings}\n[database]\nurl = \"{server}/{name}\"\n"),
+    );
+    postgres
+}
+
+#[test]
+#[ignore = "needs TEST_DATABASE_URL"]
+fn gives_each_version_its_own_copy_of_the_database() {
+    let routes = r#"{
+        "GET /health": { "status": 200 },
+        "POST /notes": { "status": 201, "sql": ["INSERT INTO notes (title) VALUES ('a') RETURNING id"] },
+        "GET /notes": { "status": 200, "sql": ["SELECT title FROM notes"] }
+    }"#;
+    let requests =
+        "[[request]]\nsend = \"POST /notes\"\nrepeat = 2\n\n[[request]]\nsend = \"GET /notes\"\n";
+    let project = Project::new("copies", requests, routes);
+    let mut postgres = add_database(&project, "bc_copies");
+    project.write(
+        "routes.json",
+        &routes.replace("SELECT title FROM notes", "SELECT id FROM notes"),
+    );
+
+    let output = project.check();
+    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    // Both versions got the ids 1 and 2, so only the changed query shows up.
+    assert_eq!(
+        text,
+        "GET /notes\n  0.0: \"a\" -> \"1\"\n  1.0: \"a\" -> \"2\"\n\n1 of 3 requests changed\n"
+    );
+
+    let copies = "SELECT 1 FROM pg_database WHERE datname LIKE 'bc_copies_%'";
+    assert!(postgres.query(copies, &[]).unwrap().is_empty());
 }

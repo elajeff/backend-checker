@@ -3,26 +3,31 @@
 //!
 //! { "GET /health": { "status": 200, "body": {} } }
 //!
+//! `sql` is a list of statements to run, and the rows they return become the body.
 //! The port goes into `port.txt`. `needs` is text the request has to contain, or it gets a 401. `cookie` sets a cookie. Status 0
 //! closes the connection without an answer.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 
-use serde_json::Value;
+use postgres::{Client, NoTls, SimpleQueryMessage};
+use serde_json::{Value, json};
 
 fn main() {
     let routes: Value =
         serde_json::from_str(&std::fs::read_to_string("routes.json").unwrap()).unwrap();
     let port = std::env::var("PORT").unwrap();
     std::fs::write("port.txt", &port).unwrap();
+    let mut database = std::env::var("DATABASE_URL")
+        .ok()
+        .map(|url| Client::connect(&url, NoTls).unwrap());
     let listener = TcpListener::bind(format!("127.0.0.1:{port}")).unwrap();
     for stream in listener.incoming() {
-        answer(stream.unwrap(), &routes);
+        answer(stream.unwrap(), &routes, database.as_mut());
     }
 }
 
-fn answer(stream: TcpStream, routes: &Value) {
+fn answer(stream: TcpStream, routes: &Value, database: Option<&mut Client>) {
     let mut reader = BufReader::new(stream);
     let mut head = Vec::new();
     loop {
@@ -58,11 +63,26 @@ fn answer(stream: TcpStream, routes: &Value) {
         return;
     }
     let cookie = route["cookie"].as_str().unwrap_or("none=");
-    let body = route["body"].to_string();
+    let body = match (database, route["sql"].as_array()) {
+        (Some(database), Some(statements)) => rows(database, statements).to_string(),
+        _ => route["body"].to_string(),
+    };
     write!(
         reader.into_inner(),
         "HTTP/1.1 {status} X\r\nset-cookie: {cookie}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
         body.len()
     )
     .unwrap();
+}
+
+fn rows(database: &mut Client, statements: &[Value]) -> Value {
+    let mut rows = Vec::new();
+    for statement in statements {
+        for message in database.simple_query(statement.as_str().unwrap()).unwrap() {
+            if let SimpleQueryMessage::Row(row) = message {
+                rows.push((0..row.len()).map(|i| json!(row.get(i))).collect::<Value>());
+            }
+        }
+    }
+    Value::Array(rows)
 }

@@ -9,13 +9,22 @@ use serde::Deserialize;
 #[serde(deny_unknown_fields)]
 pub struct Settings {
     pub app: App,
+    pub database: Option<Database>,
     #[serde(default)]
     pub users: BTreeMap<String, User>,
     #[serde(default, rename = "request")]
     pub requests: Vec<Request>,
 }
 
-/// How to start the backend. `{port}` in `start` and `env` becomes the port it has to listen on.
+/// The Postgres database to copy for each version. The original is only read.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Database {
+    pub url: String,
+}
+
+/// How to start the backend. `start` and `env` can contain `{port}`, the port it has to listen
+/// on, and with a database also `{db_port}` and `{db_name}`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct App {
@@ -83,6 +92,14 @@ impl Settings {
             fs::read_to_string(path).with_context(|| format!("can't read {}", path.display()))?;
         let settings: Self =
             toml::from_str(&text).with_context(|| format!("can't use {}", path.display()))?;
+        let uses = |name: &str| {
+            settings.app.start.contains(name)
+                || settings.app.env.values().any(|value| value.contains(name))
+        };
+        if settings.database.is_some() && !(uses("{db_port}") && uses("{db_name}")) {
+            // The app would connect to its usual database, and the requests would change it.
+            bail!("`start` or `env` has to pass {{db_port}} and {{db_name}} to the app");
+        }
         for request in &settings.requests {
             if let Some(user) = &request.user
                 && !settings.users.contains_key(user)
