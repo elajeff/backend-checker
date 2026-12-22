@@ -1,9 +1,12 @@
+use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use regex::Regex;
 use serde_json::Value;
 
+use crate::proxy::Transaction;
 use crate::requests::Answer;
+use crate::sql;
 
 /// Values that are new on every run: UUIDs, timestamps and signed tokens.
 static CHANGES_EVERY_RUN: LazyLock<Regex> = LazyLock::new(|| {
@@ -35,6 +38,26 @@ pub fn answers(old: &Answer, new: &Answer) -> Vec<String> {
         ),
     }
     lines
+}
+
+/// One line for each statement that one request sent more or less often than before.
+pub fn statements(request: usize, old: &[Transaction], new: &[Transaction]) -> Vec<String> {
+    let mut counts = BTreeMap::<String, i32>::new();
+    for (transactions, step) in [(old, -1), (new, 1)] {
+        for transaction in transactions.iter().filter(|t| t.request == request) {
+            for shape in transaction
+                .statements
+                .iter()
+                .filter_map(|sql| sql::shape(sql))
+            {
+                *counts.entry(shape).or_default() += step;
+            }
+        }
+    }
+    let changed = counts.into_iter().filter(|(_, count)| *count != 0);
+    changed
+        .map(|(shape, count)| format!("{count:+}x {shape}"))
+        .collect()
 }
 
 fn values(path: &str, old: &Value, new: &Value, lines: &mut Vec<String>) {
@@ -129,6 +152,23 @@ mod tests {
         assert_eq!(
             differences(r#""2020-01-02""#, r#""2020-01-03""#),
             [r#"answer: "2020-01-02" -> "2020-01-03""#]
+        );
+    }
+
+    #[test]
+    fn counts_statements_of_the_same_request() {
+        let transaction = |request, statements: &[&str]| Transaction {
+            request,
+            statements: statements.iter().map(|sql| sql.to_string()).collect(),
+        };
+        let old = [
+            transaction(1, &["BEGIN", "SELECT 1", "COMMIT"]),
+            transaction(2, &["SELECT 1"]),
+        ];
+        let new = [transaction(1, &["SELECT 2"]), transaction(1, &["SELECT 3"])];
+        assert_eq!(
+            statements(1, &old, &new),
+            ["-1x BEGIN", "-1x COMMIT", "+1x SELECT ?"]
         );
     }
 }

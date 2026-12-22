@@ -7,7 +7,6 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 
-use crate::database::DatabaseCopy;
 use crate::settings::App;
 
 /// A started backend. Dropping it stops the process and everything it started.
@@ -34,14 +33,14 @@ impl RunningApp {
         Ok(())
     }
 
-    pub fn start(app: &App, folder: &Path, database: Option<&DatabaseCopy>) -> Result<Self> {
+    pub fn start(app: &App, folder: &Path, database: Option<(u16, &str)>) -> Result<Self> {
         let port = free_port()?;
         let fill = |text: &str| {
             let text = text.replace("{port}", &port.to_string());
             match database {
-                Some(copy) => text
-                    .replace("{db_port}", &copy.port.to_string())
-                    .replace("{db_name}", &copy.name),
+                Some((port, name)) => text
+                    .replace("{db_port}", &port.to_string())
+                    .replace("{db_name}", name),
                 None => text,
             }
         };

@@ -1,0 +1,239 @@
+use std::collections::{HashMap, VecDeque};
+use std::io::{self, Read, Write};
+use std::net::{Shutdown, TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+
+use anyhow::Result;
+
+/// Statements between two points where the connection was outside a transaction.
+#[derive(Debug, PartialEq)]
+pub struct Transaction {
+    /// The request that was being answered when the first statement was sent. 0 is before the
+    /// first request.
+    pub request: usize,
+    pub statements: Vec<String>,
+}
+
+/// Sits between the app and Postgres and notes the statements that go through.
+pub struct Proxy {
+    pub port: u16,
+    log: Arc<Mutex<Log>>,
+}
+
+#[derive(Default)]
+struct Log {
+    request: usize,
+    transactions: Vec<Transaction>,
+    connections: Vec<JoinHandle<()>>,
+}
+
+impl Proxy {
+    pub fn start(database_port: u16) -> Result<Self> {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let port = listener.local_addr()?.port();
+        let log = Arc::new(Mutex::new(Log::default()));
+        let shared = Arc::clone(&log);
+        thread::spawn(move || {
+            for client in listener.incoming().flatten() {
+                let log = Arc::clone(&shared);
+                // A dropped connection ends in an error here, and the app sees it too.
+                let connection = thread::spawn(move || {
+                    let _ = pass_on(client, database_port, &log);
+                });
+                shared.lock().unwrap().connections.push(connection);
+            }
+        });
+        Ok(Self { port, log })
+    }
+
+    pub fn set_request(&self, number: usize) {
+        self.log.lock().unwrap().request = number;
+    }
+
+    /// Waits for the connections to end, so the app has to be stopped first. Returns `None` if
+    /// there never was one.
+    pub fn finish(self) -> Option<Vec<Transaction>> {
+        let connections = std::mem::take(&mut self.log.lock().unwrap().connections);
+        if connections.is_empty() {
+            return None;
+        }
+        for connection in connections {
+            let _ = connection.join();
+        }
+        let transactions = std::mem::take(&mut self.log.lock().unwrap().transactions);
+        Some(transactions)
+    }
+}
+
+/// Statements of one connection that aren't part of a finished transaction yet.
+#[derive(Default)]
+struct Pending {
+    sending: Vec<(usize, String)>,
+    /// Statements up to each Query or Sync message. Postgres answers every one of those with a
+    /// ReadyForQuery, which says whether a transaction is still open.
+    batches: VecDeque<Vec<(usize, String)>>,
+    transaction: Vec<(usize, String)>,
+}
+
+impl Pending {
+    fn ready_for_query(&mut self, status: u8) -> Option<Transaction> {
+        self.transaction
+            .extend(self.batches.pop_front().unwrap_or_default());
+        if status == b'I' { self.take() } else { None }
+    }
+
+    fn take(&mut self) -> Option<Transaction> {
+        let statements = std::mem::take(&mut self.transaction);
+        let request = statements.first()?.0;
+        Some(Transaction {
+            request,
+            statements: statements.into_iter().map(|(_, sql)| sql).collect(),
+        })
+    }
+}
+
+fn pass_on(mut client: TcpStream, database_port: u16, log: &Mutex<Log>) -> io::Result<()> {
+    let mut server = TcpStream::connect(("127.0.0.1", database_port))?;
+    client.set_nodelay(true)?;
+    server.set_nodelay(true)?;
+    pass_startup(&mut client, &mut server)?;
+
+    let pending = Mutex::new(Pending::default());
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let _ = read_answers(&server, &client, &pending, log);
+            let _ = client.shutdown(Shutdown::Both);
+        });
+        let _ = read_statements(&client, &server, &pending, log);
+        let _ = server.shutdown(Shutdown::Both);
+    });
+
+    let mut pending = pending.into_inner().unwrap();
+    let cut_off = pending.batches.drain(..).flatten().collect::<Vec<_>>();
+    pending.transaction.extend(cut_off);
+    log.lock().unwrap().transactions.extend(pending.take());
+    Ok(())
+}
+
+/// The first message has no type byte. Encryption is refused, or the statements would be hidden.
+fn pass_startup(client: &mut TcpStream, server: &mut TcpStream) -> io::Result<()> {
+    const SSL_REQUEST: [u8; 4] = 80877103_u32.to_be_bytes();
+    const GSS_REQUEST: [u8; 4] = 80877104_u32.to_be_bytes();
+    loop {
+        let mut length = [0; 4];
+        client.read_exact(&mut length)?;
+        let body = read_body(client, length)?;
+        if body == SSL_REQUEST || body == GSS_REQUEST {
+            client.write_all(b"N")?;
+            continue;
+        }
+        return server.write_all(&[&length[..], &body].concat());
+    }
+}
+
+fn read_statements(
+    mut client: &TcpStream,
+    mut server: &TcpStream,
+    pending: &Mutex<Pending>,
+    log: &Mutex<Log>,
+) -> io::Result<()> {
+    let mut prepared = HashMap::new();
+    loop {
+        let (header, body) = read_message(&mut client)?;
+        let mut texts = body.split(|byte| *byte == 0);
+        let mut text = || String::from_utf8_lossy(texts.next().unwrap_or_default()).into_owned();
+        let request = log.lock().unwrap().request;
+        match header[0] {
+            // Query
+            b'Q' => {
+                let mut pending = pending.lock().unwrap();
+                pending.sending.push((request, text()));
+                let batch = std::mem::take(&mut pending.sending);
+                pending.batches.push_back(batch);
+            }
+            // Parse: statement name, SQL
+            b'P' => {
+                prepared.insert(text(), text());
+            }
+            // Bind: portal name, statement name
+            b'B' => {
+                let _portal = text();
+                if let Some(sql) = prepared.get(&text()) {
+                    let sql = String::clone(sql);
+                    pending.lock().unwrap().sending.push((request, sql));
+                }
+            }
+            // Sync and FunctionCall
+            b'S' | b'F' => {
+                let mut pending = pending.lock().unwrap();
+                let batch = std::mem::take(&mut pending.sending);
+                pending.batches.push_back(batch);
+            }
+            _ => {}
+        }
+        server.write_all(&[&header[..], &body].concat())?;
+    }
+}
+
+fn read_answers(
+    server: &TcpStream,
+    mut client: &TcpStream,
+    pending: &Mutex<Pending>,
+    log: &Mutex<Log>,
+) -> io::Result<()> {
+    let mut server = io::BufReader::with_capacity(64 * 1024, server);
+    loop {
+        let (header, body) = read_message(&mut server)?;
+        // ReadyForQuery
+        if header[0] == b'Z' {
+            let finished = pending.lock().unwrap().ready_for_query(body[0]);
+            log.lock().unwrap().transactions.extend(finished);
+        }
+        client.write_all(&[&header[..], &body].concat())?;
+    }
+}
+
+fn read_message(from: &mut impl Read) -> io::Result<([u8; 5], Vec<u8>)> {
+    let mut header = [0; 5];
+    from.read_exact(&mut header)?;
+    let length = [header[1], header[2], header[3], header[4]];
+    Ok((header, read_body(from, length)?))
+}
+
+/// The length counts its own four bytes.
+fn read_body(from: &mut impl Read, length: [u8; 4]) -> io::Result<Vec<u8>> {
+    let length = u32::from_be_bytes(length)
+        .checked_sub(4)
+        .ok_or(io::ErrorKind::InvalidData)?;
+    let mut body = vec![0; length as usize];
+    from.read_exact(&mut body)?;
+    Ok(body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn groups_statements_by_transaction() {
+        let mut pending = Pending::default();
+        for (request, sql) in [(3, "BEGIN"), (3, "INSERT"), (4, "COMMIT"), (5, "SELECT")] {
+            pending.batches.push_back(vec![(request, sql.into())]);
+        }
+        assert_eq!(pending.ready_for_query(b'T'), None);
+        assert_eq!(pending.ready_for_query(b'T'), None);
+        let transaction = |request, statements: &[&str]| {
+            Some(Transaction {
+                request,
+                statements: statements.iter().map(|sql| sql.to_string()).collect(),
+            })
+        };
+        // The commit came during request 4, but the work belongs to request 3.
+        assert_eq!(
+            pending.ready_for_query(b'I'),
+            transaction(3, &["BEGIN", "INSERT", "COMMIT"])
+        );
+        assert_eq!(pending.ready_for_query(b'I'), transaction(5, &["SELECT"]));
+    }
+}
