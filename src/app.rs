@@ -1,7 +1,9 @@
 use std::fs::{self, File};
 use std::net::TcpListener;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -103,8 +105,22 @@ impl Drop for RunningApp {
     }
 }
 
+/// The system gives ports above this range to outgoing connections, and one of those could take
+/// the port before the app does. So asking it for a free one isn't safe.
+const PORTS: Range<u32> = 20000..30000;
+
 fn free_port() -> Result<u16> {
-    Ok(TcpListener::bind("127.0.0.1:0")?.local_addr()?.port())
+    static USED: AtomicU32 = AtomicU32::new(0);
+    // Projects checked at the same time start in different places.
+    let start = std::process::id().wrapping_mul(37);
+    for _ in PORTS {
+        let next = start.wrapping_add(USED.fetch_add(1, Ordering::Relaxed));
+        let port = (PORTS.start + next % PORTS.len() as u32) as u16;
+        if TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return Ok(port);
+        }
+    }
+    bail!("no free port between {} and {}", PORTS.start, PORTS.end)
 }
 
 fn last_lines(text: &str) -> String {
