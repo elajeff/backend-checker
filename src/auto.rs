@@ -86,11 +86,12 @@ fn check(folder: &Path) -> Result<Option<String>> {
     let _lock = checkout::lock(folder)?;
     let new = checkout::snapshot(folder)?;
     let old = git(folder, &["rev-parse", "--verify", CHECKED]).unwrap_or(head);
+    // Also when nothing was edited, or an edit that's committed right away would be compared with
+    // itself. And also when the check fails, so the same error isn't repeated after every answer.
+    git(folder, &["update-ref", CHECKED, &new])?;
     if git(folder, &["diff", "--name-only", &old, &new])?.is_empty() {
         return Ok(None);
     }
-    // Also when the check fails, so the same error isn't repeated after every answer.
-    git(folder, &["update-ref", CHECKED, &new])?;
 
     let mut reports = Vec::new();
     for config in configs {
