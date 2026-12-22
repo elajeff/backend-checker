@@ -167,8 +167,8 @@ I wrote those mistakes myself, so I also had a script make 300 small breaks: a f
 | Reported | 31 | 57 | 37 | 58 |
 | App didn't start, shown as an error | 1 | 1 | 0 | 0 |
 | No request runs that line | 20 | 9 | 16 | 11 |
-| The line runs, but showing the break takes another request | 12 | 2 | 2 | 18 |
-| Changes nothing in this setup | 5 | 1 | 15 | 3 |
+| The line runs, but showing the break takes another request | 12 | 2 | 2 | 16 |
+| Changes nothing in this setup | 5 | 1 | 15 | 5 |
 | Only changes an email | 1 | 0 | 0 | 0 |
 
 I went through all 115 that weren't reported. None had a different answer or query that backend checker overlooked. Most of them need a request I didn't have: a name of 256 characters, a page that's exactly full, or an update that sends only one field.
@@ -211,6 +211,7 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 - Without a `[database]` section the app uses its usual database, and the requests change it.
 - Pulling or switching branches looks like one big edit to the automatic checks.
 - Calls to other services aren't held back. Point email and payment settings at something harmless in `env`.
+- If the app returns a list in random order, such as from a Java `Set`, the new order can show up as a change.
 - A scheduled job that runs rarely can land in only one version and show up as a change.
 
 ## What's next
