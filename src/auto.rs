@@ -17,6 +17,9 @@ const CHECKED: &str = "refs/worktree/backend-checker";
 /// Claude Code cuts long hook output, so the whole report goes into a file.
 const LONGEST_REPORT: usize = 6000;
 
+/// After pulling or switching branches there can be hundreds.
+const MOST_LINES: usize = 20;
+
 /// Runs as a hook when an AI has finished its answer. The tool passes the hook's input on stdin.
 /// Returns the exit code.
 pub fn run(json: bool) -> Result<u8> {
@@ -71,7 +74,7 @@ fn folders(input: &Value) -> Result<Vec<PathBuf>> {
 }
 
 /// Checks what changed since the last automatic check. Returns the text for the AI if the backend
-/// does something else now.
+/// does something else now, or if the requests can't tell.
 fn check(folder: &Path) -> Result<Option<String>> {
     if !switch::is_on(folder) {
         return Ok(None);
@@ -90,14 +93,23 @@ fn check(folder: &Path) -> Result<Option<String>> {
     // Also when nothing was edited, or an edit that's committed right away would be compared with
     // itself. And also when the check fails, so the same error isn't repeated after every answer.
     git(folder, &["update-ref", CHECKED, &new])?;
-    if git(folder, &["diff", "--name-only", &old, &new])?.is_empty() {
+    let edited = git(folder, &["diff", "--name-only", &old, &new])?;
+    if edited.is_empty() {
         return Ok(None);
     }
+    // Such as after the AI has added requests.
+    let only_settings = edited
+        .lines()
+        .all(|file| file.ends_with("backend-checker.toml"));
 
     let mut reports = Vec::new();
     let mut not_saved = Vec::new();
+    let mut messages = Vec::new();
     for config in configs {
         let settings = Settings::load(&config)?;
+        if only_settings {
+            continue;
+        }
         let project = settings.folder(&config)?;
         if !settings.app.watch.is_empty() {
             let mut diff = vec!["diff", "--name-only", &old, &new, "--"];
@@ -114,27 +126,57 @@ fn check(folder: &Path) -> Result<Option<String>> {
             reports.push(result.report);
         }
         not_saved.extend(result.not_saved);
+        if !result.not_run.is_empty() {
+            messages.push(ask_for_requests(&result.not_run, &config, &old));
+        }
     }
-    let not_saved = (!not_saved.is_empty()).then(|| {
-        format!(
-            "backend-checker couldn't check all of the last edit. {}",
-            not_saved.join("\n")
-        )
-    });
-    if reports.is_empty() {
-        return Ok(not_saved);
+    if !not_saved.is_empty() {
+        let text = not_saved.join("\n");
+        messages.insert(
+            0,
+            format!("backend-checker couldn't check all of the last edit. {text}"),
+        );
     }
-    let report = reports.join("\n");
-    let file = checkout::data_folder(folder)?.join("report.txt");
-    fs::write(&file, &report)?;
-    let messages = [Some(message(&report, &file)), not_saved];
-    Ok(Some(
-        messages
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join("\n"),
-    ))
+    if !reports.is_empty() {
+        let report = reports.join("\n");
+        let file = checkout::data_folder(folder)?.join("report.txt");
+        fs::write(&file, &report)?;
+        messages.insert(0, message(&report, &file));
+    }
+    Ok((!messages.is_empty()).then(|| messages.join("\n\n")))
+}
+
+/// `old` is the version from before the edit.
+fn ask_for_requests(not_run: &[String], config: &Path, old: &str) -> String {
+    let mut lines = not_run[..not_run.len().min(MOST_LINES)].join("\n  ");
+    if not_run.len() > MOST_LINES {
+        lines += &format!("\n  and {} more", not_run.len() - MOST_LINES);
+    }
+    let config = config.display();
+    format!(
+        "\
+backend-checker sends the requests in {config} to the backend from before and after the last \
+edit. None of them ran these edited lines, so it can't tell what the edit does there:
+
+  {lines}
+
+The user wants requests for them. Add them at the end of that file, in the way the others are \
+written, and don't change anything else:
+- Send what makes each line run. For a limit, send a value right at it and one just past it, but \
+keep dates a few months away from it, since the file is used again later. For a page, ask for \
+exactly as many items as there are. For an update, leave some fields out. For a rule about who's \
+allowed, send it as somebody else too.
+- Take ids and page cursors from earlier answers with `save` instead of making them up.
+- Leave out lines that no request can reach, such as a scheduled job.
+
+Then run this, which can take a minute or two:
+
+  backend-checker --config \"{config}\" --against {old}
+
+If a line is still listed, its request doesn't reach it, so correct that request or delete it. \
+At the end, tell the user in a few plain sentences what the run shows and which lines are still \
+untested."
+    )
 }
 
 fn message(report: &str, file: &Path) -> String {
@@ -151,7 +193,7 @@ fn message(report: &str, file: &Path) -> String {
          backend from before and after the edit, and these got another answer or ran other \
          database queries. The user turned this on to hear in a few plain sentences what \
          changed, and above all what they didn't ask for. They decide what to do about it, so \
-         nothing needs to be edited now.\n\n{}{rest}",
+         leave the code as it is.\n\n{}{rest}",
         &report[..end]
     )
 }

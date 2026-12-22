@@ -115,10 +115,11 @@ In Java, the JVM's debugger interface is turned on with `JAVA_TOOL_OPTIONS`, and
 - Each check compares with the files at the last automatic check, so an edit is reported once, even if it's committed right away. The first one compares with the last commit.
 - The files are saved as a commit under `refs/worktree/backend-checker`, which isn't on any branch and isn't pushed. Ignored files aren't in it.
 - Both versions run from checkouts in `.git/backend-checker`. Whatever they need from outside Git has to be in `share`.
+- If some edited lines didn't run, the AI is asked to add requests for up to 20 of them and to run the check once more. An edit that only touches `backend-checker.toml` doesn't start another check.
 - The whole report of the last change is in `.git/backend-checker/report.txt`.
 - If the check can't run, for example because the database is off, the AI gets the error once per edit.
 - A check is stopped after 10 minutes.
 
 ## What to send
 
-Good requests to have: every endpoint as every kind of user, someone else's data, an update that leaves some fields out, a list with a limit, and a search for part of a word.
+Good requests to have: every endpoint as every kind of user, someone else's data, an update that leaves some fields out, a list with a limit, a search for part of a word, and a value right at a limit and one just past it. Take ids and page cursors from earlier answers with `save`: ones you make up can fit in one run and not in the next.

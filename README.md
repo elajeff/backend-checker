@@ -128,7 +128,13 @@ From then on it checks whenever the AI has changed files and finished its answer
 
 > The backend check found one change: `GET /notes/2` as `ria` used to return 404 and now returns 200 with ola's note.
 
-If nothing changed, you don't hear from it. It only runs in projects with a `backend-checker.toml`. If much of the repository isn't the backend, list the backend's paths in `watch` and edits elsewhere are skipped:
+If no request ran an edited line, the AI gets those lines too. It adds requests for them to `backend-checker.toml`, runs the check again and tells you what came out. I asked Claude to lower the oldest age of a pet in Petclinic from 50 years to 30. None of my requests had an old pet, so it added two:
+
+> The run shows the new limit working: a pet born 1996-12-22, one day past 30 years, was accepted (201) before the edit and is now rejected (400) with "Birth date cannot be older than 30 years".
+
+That took 45 seconds on top of the edit. The new requests stay in the file for the next edits.
+
+If nothing changed and every edited line ran, you don't hear from it. It only runs in projects with a `backend-checker.toml`. If much of the repository isn't the backend, list the backend's paths in `watch` and edits elsewhere are skipped:
 
 ```toml
 [app]
