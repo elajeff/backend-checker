@@ -344,12 +344,28 @@ fn first_items(items: &Items) -> String {
     let shown: Vec<_> = items
         .iter()
         .take(SHOWN)
-        .map(|(_, item)| short(item))
+        .map(|(_, item)| short(&without_nested(item)))
         .collect();
     match items.len() - shown.len() {
         0 => shown.join(", "),
         more => format!("{} and {more} more", shown.join(", ")),
     }
+}
+
+/// The id and the plain fields of an item, since only the start of it is shown.
+fn without_nested(item: &Value) -> Value {
+    let Value::Object(fields) = item else {
+        return item.clone();
+    };
+    let id = fields.get_key_value("id").into_iter();
+    let others = fields
+        .iter()
+        .filter(|(name, value)| *name != "id" && !value.is_object() && !value.is_array());
+    let kept = id.chain(others);
+    Value::Object(
+        kept.map(|(name, value)| (name.clone(), value.clone()))
+            .collect(),
+    )
 }
 
 fn short(value: &Value) -> String {
@@ -411,10 +427,13 @@ mod tests {
         );
         // The first item changed too.
         assert_eq!(
-            differences(r#"[{"id":1,"a":1},{"id":2,"a":1}]"#, r#"[{"id":1,"a":2}]"#),
+            differences(
+                r#"[{"id":1,"a":1},{"a":1,"by":{"id":3},"id":2}]"#,
+                r#"[{"id":1,"a":2}]"#
+            ),
             [
                 "0.a: 1 -> 2",
-                r#"answer: 2 -> 1 items, gone: {"a":1,"id":2}"#
+                r#"answer: 2 -> 1 items, gone: {"id":2,"a":1}"#
             ]
         );
         assert_eq!(
