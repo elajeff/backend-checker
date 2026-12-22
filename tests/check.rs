@@ -45,6 +45,25 @@ impl Project {
     }
 }
 
+/// Runs the check a hook starts, as Claude Code would after an answer.
+fn auto_check(project: &Project) -> (Option<i32>, String) {
+    let mut check = Command::new(env!("CARGO_BIN_EXE_backend-checker"))
+        .arg("auto-check")
+        .stdin(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let input = serde_json::json!({ "hook_event_name": "Stop", "cwd": project.0 }).to_string();
+    let mut stdin = check.stdin.take().unwrap();
+    stdin.write_all(input.as_bytes()).unwrap();
+    drop(stdin);
+    let output = check.wait_with_output().unwrap();
+    (
+        output.status.code(),
+        String::from_utf8(output.stderr).unwrap(),
+    )
+}
+
 /// Runs `record`, sends the requests and returns the settings file and the output.
 fn record(project: &Project, send: impl FnOnce(&str)) -> (String, String) {
     let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr();
@@ -326,6 +345,38 @@ as = "user2"
 "#;
     assert!(settings.ends_with(recorded), "{settings}\n{output}");
     assert!(!output.contains("another status"), "{output}");
+}
+
+#[test]
+fn automatic_checks_report_every_edit_once() {
+    let routes = |status| {
+        format!(
+            r#"{{ "GET /health": {{ "status": 200 }}, "GET /items": {{ "status": {status} }} }}"#
+        )
+    };
+    let request = "[[request]]\nsend = \"GET /items\"\n";
+    let project = Project::new("automatic", request, &routes(200));
+    // The file is in Git, so it counts even if it's ignored.
+    project.write(".git/info/exclude", "routes.json");
+    assert_eq!(auto_check(&project), (Some(0), String::new()));
+
+    project.write("routes.json", &routes(500));
+    let (code, text) = auto_check(&project);
+    assert_eq!(code, Some(2));
+    assert!(text.contains("GET /items\n  status 200 -> 500"), "{text}");
+    assert_eq!(auto_check(&project), (Some(0), String::new()));
+
+    // Edits that are committed right away count too, and only the new one is reported.
+    project.write("routes.json", &routes(404));
+    project.git("add .");
+    project.git("-c user.name=test -c user.email=test@example.com commit --quiet -m second");
+    let (code, text) = auto_check(&project);
+    assert_eq!(code, Some(2));
+    assert!(text.contains("GET /items\n  status 500 -> 404"), "{text}");
+
+    project.write("backend-checker.toml", "not toml");
+    assert_eq!(auto_check(&project).0, Some(2));
+    assert_eq!(auto_check(&project), (Some(0), String::new()));
 }
 
 /// Creates a database with an empty `notes` table and points the project at it.
