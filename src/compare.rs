@@ -152,7 +152,7 @@ fn values(path: &str, old: &Value, new: &Value, found: &mut Vec<Difference>) {
         // With a different length the items don't line up, so comparing them one by one would
         // report every item after the first missing one.
         (Value::Array(old), Value::Array(new)) if old.len() != new.len() => {
-            let text = format!("{name}: {} items -> {}", old.len(), new.len());
+            let text = format!("{name}: {} -> {} items", old.len(), new.len());
             found.push(Difference::new(name, text));
         }
         (Value::Array(old), Value::Array(new)) => {
@@ -216,7 +216,7 @@ mod tests {
                 r#"user.password is new: "$2a""#,
             ]
         );
-        assert_eq!(differences("[1,2,3]", "[2,3]"), ["answer: 3 items -> 2"]);
+        assert_eq!(differences("[1,2,3]", "[2,3]"), ["answer: 3 -> 2 items"]);
         assert_eq!(
             differences("<p>old</p>", "<p>new</p>"),
             [r#"answer: "<p>old</p>" -> "<p>new</p>""#]
