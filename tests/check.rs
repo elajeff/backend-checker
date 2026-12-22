@@ -507,6 +507,17 @@ fn automatic_checks_report_every_edit_once() {
 }
 
 #[test]
+fn automatic_checks_see_edits_committed_in_the_same_answer() {
+    let request = "[[request]]\nsend = \"GET /items\"\n";
+    let project = Project::new("committed", request, &item_routes(200));
+    auto(&project, "on");
+    assert_eq!(auto_check(&project), (Some(0), String::new()));
+    project.write("routes.json", &item_routes(500));
+    project.git("-c user.name=test -c user.email=test@example.com commit --quiet -a -m second");
+    assert_eq!(auto_check(&project).0, Some(2));
+}
+
+#[test]
 fn automatic_checks_skip_edits_outside_the_watched_paths() {
     let request = "watch = [\"src\"]\n[[request]]\nsend = \"GET /items\"\n";
     let project = Project::new("watched", request, &item_routes(200));
