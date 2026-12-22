@@ -38,6 +38,8 @@ impl Edits {
             "--no-prefix",
             "--no-color",
             "--no-ext-diff",
+            // Editors change line endings.
+            "--ignore-space-at-eol",
             old,
             new,
             "--",

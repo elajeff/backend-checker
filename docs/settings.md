@@ -76,7 +76,8 @@ After the report comes a list of the edited lines that didn't run while the requ
 
 - A line that ran while the app was starting counts as run.
 - For a line that was only removed, it looks at whether the old version ran it. Those have `(removed)` behind them.
-- Comments, blank lines and other lines without code of their own aren't listed. Neither are tests: files in a folder called `test` or `tests`, `test_*.py`, `*_test.py` and `conftest.py`.
+- A line in the middle of a long statement, such as the second line of an SQL text, counts as run if the statement ran. Decorators and the line with `def` count as run if the function ran.
+- Comments and blank lines aren't listed. Neither are tests: files in a folder called `test` or `tests`, `test_*.py`, `*_test.py` and `conftest.py`.
 - With `watch` set, only those paths are looked at.
 - A line that ran isn't always tested. `if count > 100:` runs with any count, but only 100 and 101 show whether it should have been `>=`.
 - It doesn't change the exit code.

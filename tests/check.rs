@@ -710,31 +710,42 @@ HTTPServer(('127.0.0.1', int(os.environ['PORT'])), Handler).serve_forever()
 def find(id):
     if id == '3':
         print('three')
+    if id == '4':
+        print('''
+        four''')
     return id
+
+def drop(id):
+    return None
 ";
     project.write("notes.py", notes);
     project.git("add .");
     project.git("-c user.name=test -c user.email=test@example.com commit --quiet -m python");
     project.write(
         "notes.py",
-        &notes.replace(
-            "    if id == '3':\n        print('three')\n",
-            "    # Only in January\n    if id == '2':\n        id = 'two'\n        print(id)\n",
-        ),
+        &notes
+            .replace(
+                "    if id == '3':\n        print('three')\n",
+                "    # Only in January\n    if id == '2':\n        id = 'two'\n        print(id)\n",
+            )
+            .replace("four", "vier")
+            .replace("drop(id)", "drop(id, now=False)"),
     );
     let output = project.check();
     let text = String::from_utf8(output.stdout).unwrap();
     assert_eq!(
         text,
-        "0 of 1 requests changed\n\nNo request ran these edited lines:\n  notes.py:4-5: id = 'two'\n"
+        "0 of 1 requests changed\n\nNo request ran these edited lines:\n  notes.py:4-5: id = 'two'\n  notes.py:8: vier''')\n  notes.py:11: def drop(id, now=False):\n"
     );
 
-    // Only the removed line can tell that this edit wasn't tried.
+    // Only the removed lines can tell that this edit wasn't tried.
     project.write("notes.py", "def find(id):\n    return id\n");
     let output = project.check();
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(
-        text.ends_with("  notes.py:3 (removed): print('three')\n"),
+        text.ends_with(
+            "  notes.py:3 (removed): print('three')\n  notes.py:5-6 (removed): print('''\n  notes.py:9-10 (removed): def drop(id):\n"
+        ),
         "{text}"
     );
 }
