@@ -3,6 +3,7 @@ mod compare;
 mod database;
 mod old;
 mod proxy;
+mod report;
 mod requests;
 mod run;
 mod settings;
@@ -95,7 +96,7 @@ fn check(config: &Path, against: &str) -> Result<bool> {
         .requests
         .iter()
         .flat_map(|request| iter::repeat_n(request, request.repeat as usize));
-    let mut changed = 0;
+    let mut changed = Vec::new();
     for (index, request) in sent.enumerate() {
         let old_answer = &old.answers[index];
         if !old_answer.not_saved.is_empty() {
@@ -110,14 +111,10 @@ fn check(config: &Path, against: &str) -> Result<bool> {
         let mut changes = compare::runs(index, &old, &new, &background);
         changes.retain(|change| noise.iter().all(|other| other.place != change.place));
         if !changes.is_empty() {
-            changed += 1;
-            println!("{}", request.label());
-            for change in changes {
-                println!("  {}", change.text);
-            }
-            println!();
+            changed.push((request.label(), changes));
         }
     }
-    println!("{changed} of {} requests changed", old.answers.len());
-    Ok(changed > 0)
+    let any = !changed.is_empty();
+    print!("{}", report::text(changed, old.answers.len()));
+    Ok(any)
 }
