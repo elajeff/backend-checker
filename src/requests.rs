@@ -175,16 +175,12 @@ impl<'a> Session<'a> {
         while let Some(start) = rest.find('{') {
             filled.push_str(&rest[..start]);
             rest = &rest[start..];
-            let name: String = rest[1..]
-                .chars()
-                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-                .collect();
-            if name.is_empty() || !rest[1 + name.len()..].starts_with('}') {
+            let Some(name) = saved_name(rest) else {
                 filled.push('{');
                 rest = &rest[1..];
                 continue;
-            }
-            match self.saved.get(&name) {
+            };
+            match self.saved.get(name) {
                 Some(value) => filled.push_str(value),
                 None => bail!("{{{name}}} is used in `{text}` before a request saves it"),
             }
@@ -193,6 +189,18 @@ impl<'a> Session<'a> {
         filled.push_str(rest);
         Ok(filled)
     }
+}
+
+/// The name in a text that starts with `{name}`.
+fn saved_name(text: &str) -> Option<&str> {
+    let (name, _) = text.strip_prefix('{')?.split_once('}')?;
+    let valid = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    (!name.is_empty() && name.chars().all(valid)).then_some(name)
+}
+
+pub fn uses_saved_value(text: &str) -> bool {
+    text.match_indices('{')
+        .any(|(start, _)| saved_name(&text[start..]).is_some())
 }
 
 fn broken(reason: String) -> Answer {

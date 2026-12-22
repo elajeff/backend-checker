@@ -1,0 +1,185 @@
+use std::collections::HashSet;
+use std::fs;
+use std::io::{self, Read};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+use anyhow::{Result, anyhow};
+use tiny_http::{Header, Response, Server};
+use ureq::http;
+
+use crate::app::RunningApp;
+use crate::database::DatabaseCopy;
+use crate::recording::{self, Exchange};
+use crate::settings::Settings;
+
+/// Headers about one connection. The two sides of the recorder have their own.
+const CONNECTION_HEADERS: [&str; 5] = [
+    "accept-encoding",
+    "connection",
+    "content-length",
+    "keep-alive",
+    "transfer-encoding",
+];
+
+/// Passes requests on `port` to the app until Enter is pressed, then adds them to the settings.
+pub fn record(config: &Path, port: u16) -> Result<()> {
+    let settings = Settings::load(config)?;
+    let folder = settings.folder(config)?;
+    let server = Server::http(("127.0.0.1", port))
+        .map_err(|error| anyhow!("can't listen on port {port}: {error}"))?;
+    RunningApp::build(&settings.app, &folder)?;
+    let exchanges = listen(&settings, &folder, &server, port)?;
+
+    let mut requests = Vec::new();
+    let mut seen = HashSet::new();
+    for exchange in exchanges.iter().filter(|exchange| !exchange.is_asset()) {
+        if exchange.method != "GET" {
+            seen.clear();
+        } else if !seen.insert(exchange) {
+            // Pages often load the same thing again. It only matters after a write.
+            continue;
+        }
+        match recording::request(exchange) {
+            Ok(request) => requests.push(request),
+            Err(reason) => println!("left out {} {}: {reason}", exchange.method, exchange.path),
+        }
+    }
+    if requests.is_empty() {
+        println!("Nothing to add.");
+        return Ok(());
+    }
+
+    let added = recording::to_toml(&requests);
+    let text = format!("{}\n{added}", fs::read_to_string(config)?);
+    if let Err(error) = toml::from_str::<Settings>(&text) {
+        return Err(anyhow!(
+            "can't add this to {}: {error}\n{added}",
+            config.display()
+        ));
+    }
+    fs::write(config, text)?;
+    println!("Added {} requests to {}.", requests.len(), config.display());
+    println!("They contain everything you typed, passwords too. Check before you commit it.");
+    Ok(())
+}
+
+fn listen(settings: &Settings, folder: &Path, server: &Server, port: u16) -> Result<Vec<Exchange>> {
+    // Dropped after the app, which is connected to it.
+    let copy = settings
+        .database
+        .as_ref()
+        .map(|database| DatabaseCopy::create(&database.url, "new"))
+        .transpose()?;
+    let database = copy.as_ref().map(|copy| (copy.port, copy.name.as_str()));
+    let app = RunningApp::start(&settings.app, folder, database)?;
+
+    println!("Recording on http://localhost:{port}. Press Enter to stop.");
+    println!("If you're signed in, sign out first, so the recording has the login.");
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .max_redirects(0)
+        .timeout_global(Some(Duration::from_secs(30)))
+        .allow_non_standard_methods(true)
+        .build()
+        .into();
+    // Pages send requests at the same time. The list is in the order they came in.
+    let exchanges = Arc::new(Mutex::new(Vec::new()));
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            for request in server.incoming_requests() {
+                let index = {
+                    let mut exchanges = exchanges.lock().unwrap();
+                    exchanges.push(None);
+                    exchanges.len() - 1
+                };
+                let (exchanges, agent, url) = (exchanges.clone(), agent.clone(), app.url.clone());
+                thread::spawn(move || match pass_on(request, &agent, &url) {
+                    Ok(exchange) => exchanges.lock().unwrap()[index] = Some(exchange),
+                    Err(error) => eprintln!("not recorded: {error:#}"),
+                });
+            }
+        });
+        let stopped = io::stdin().read_line(&mut String::new());
+        server.unblock();
+        stopped
+    })?;
+    let exchanges = std::mem::take(&mut *exchanges.lock().unwrap());
+    Ok(exchanges.into_iter().flatten().collect())
+}
+
+fn pass_on(mut request: tiny_http::Request, agent: &ureq::Agent, url: &str) -> Result<Exchange> {
+    let mut body = Vec::new();
+    request.as_reader().read_to_end(&mut body)?;
+    let method = request.method().to_string();
+    let path = request.url().to_string();
+    let headers: Vec<_> = request
+        .headers()
+        .iter()
+        .map(|header| {
+            let name = header.field.as_str().as_str().to_lowercase();
+            (name, header.value.to_string())
+        })
+        .filter(|(name, _)| !CONNECTION_HEADERS.contains(&name.as_str()))
+        .collect();
+
+    let answer = forward(agent, url, &method, &path, &headers, &body);
+    let (parts, answer) = match answer {
+        Ok(answer) => answer,
+        Err(error) => {
+            let text = format!("backend-checker: {error:#}");
+            request.respond(Response::from_string(text).with_status_code(502))?;
+            return Err(error.context(format!("{method} {path}")));
+        }
+    };
+    let mut response = Response::from_data(answer.clone()).with_status_code(parts.status.as_u16());
+    for (name, value) in &parts.headers {
+        if !CONNECTION_HEADERS.contains(&name.as_str())
+            && let Ok(header) = Header::from_bytes(name.as_str(), value.as_bytes())
+        {
+            response.add_header(header);
+        }
+    }
+    // A browser that has moved on closes the connection. The app still did the work.
+    let _ = request.respond(response);
+
+    let content_type = parts.headers.get("content-type");
+    Ok(Exchange {
+        method,
+        path,
+        headers,
+        body,
+        status: parts.status.as_u16(),
+        answer_type: content_type
+            .map(|value| String::from_utf8_lossy(value.as_bytes()).into())
+            .unwrap_or_default(),
+        answer: String::from_utf8_lossy(&answer).into(),
+    })
+}
+
+fn forward(
+    agent: &ureq::Agent,
+    url: &str,
+    method: &str,
+    path: &str,
+    headers: &[(String, String)],
+    body: &[u8],
+) -> Result<(http::response::Parts, Vec<u8>)> {
+    let mut builder = http::Request::builder()
+        .method(method)
+        .uri(format!("{url}{path}"));
+    for (name, value) in headers {
+        builder = builder.header(name, value);
+    }
+    let response = if body.is_empty() && !["POST", "PUT", "PATCH"].contains(&method) {
+        agent.run(builder.body(())?)?
+    } else {
+        agent.run(builder.body(body)?)?
+    };
+    let (parts, body) = response.into_parts();
+    let mut answer = Vec::new();
+    body.into_reader().read_to_end(&mut answer)?;
+    Ok((parts, answer))
+}

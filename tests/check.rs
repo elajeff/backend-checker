@@ -1,7 +1,8 @@
 use std::fs;
-use std::net::TcpStream;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 use postgres::{Client, NoTls};
 
@@ -42,6 +43,29 @@ impl Project {
             .output()
             .unwrap()
     }
+}
+
+/// Runs `record`, sends the requests and returns the settings file and the output.
+fn record(project: &Project, send: impl FnOnce(&str)) -> (String, String) {
+    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr();
+    let port = port.unwrap().port();
+    let mut recorder = Command::new(env!("CARGO_BIN_EXE_backend-checker"))
+        .args(["record", &port.to_string()])
+        .current_dir(&project.0)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut output = BufReader::new(recorder.stdout.take().unwrap());
+    let mut text = String::new();
+    output.read_line(&mut text).unwrap();
+    assert!(text.starts_with("Recording on"), "{text}");
+    send(&format!("http://127.0.0.1:{port}"));
+    recorder.stdin.take().unwrap().write_all(b"\n").unwrap();
+    output.read_to_string(&mut text).unwrap();
+    assert!(recorder.wait().unwrap().success(), "{text}");
+    let settings = fs::read_to_string(project.0.join("backend-checker.toml")).unwrap();
+    (settings, text)
 }
 
 /// `cargo test` builds the examples into a folder next to the command.
@@ -189,6 +213,42 @@ fn shares_files_that_are_not_in_git() {
         fs::read_to_string(old.join("packages/one.txt")).unwrap(),
         "1"
     );
+}
+
+#[test]
+fn records_requests() {
+    let routes = r#"{
+        "GET /health": { "status": 200 },
+        "GET /notes?limit=2": { "status": 200, "body": [] },
+        "POST /notes": { "status": 201, "needs": "\"title\":\"a\"", "body": { "id": 1 } }
+    }"#;
+    let project = Project::new("records", "", routes);
+    let (settings, output) = record(&project, |url| {
+        let list = format!("{url}/notes?limit=2");
+        for _ in 0..2 {
+            ureq::get(&list).call().unwrap();
+        }
+        let answer = ureq::post(format!("{url}/notes"))
+            .header("content-type", "application/json")
+            .header("x-team", "blue")
+            .send(r#"{"title":"a"}"#);
+        assert_eq!(answer.unwrap().status(), 201);
+        ureq::get(&list).call().unwrap();
+    });
+    let recorded = r#"
+[[request]]
+send = "GET /notes?limit=2"
+
+[[request]]
+send = "POST /notes"
+headers = { x-team = "blue" }
+body = { title = "a" }
+
+[[request]]
+send = "GET /notes?limit=2"
+
+"#;
+    assert!(settings.ends_with(recorded), "{settings}\n{output}");
 }
 
 /// Creates a database with an empty `notes` table and points the project at it.

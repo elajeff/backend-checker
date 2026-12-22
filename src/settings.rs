@@ -118,4 +118,12 @@ impl Settings {
         }
         Ok(settings)
     }
+
+    /// The folder of the app, for settings loaded from `config`.
+    pub fn folder(&self, config: &Path) -> Result<PathBuf> {
+        Ok(std::path::absolute(config)?
+            .parent()
+            .context("the settings file has no folder")?
+            .join(&self.app.folder))
+    }
 }
