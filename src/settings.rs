@@ -37,6 +37,9 @@ pub struct App {
     /// Paths outside Git that the last commit needs too, such as `node_modules` or `.env`.
     #[serde(default)]
     pub share: Vec<PathBuf>,
+    /// Automatic checks only run after an edit to one of these. Empty means after any edit.
+    #[serde(default)]
+    pub watch: Vec<String>,
     pub build: Option<String>,
     pub start: String,
     /// Path that answers with a 2xx status once the app is up.

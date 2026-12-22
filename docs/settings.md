@@ -11,6 +11,7 @@ Everything is in `backend-checker.toml`, or the file given with `--config`. A ke
 | `build` | Command to run before starting. Optional |
 | `folder` | Folder the commands run in, relative to the settings file |
 | `share` | Files and folders that aren't in Git but are needed to run, such as `node_modules`, `.venv` or `.env`. Relative to `folder` |
+| `watch` | Automatic checks only run after an edit to one of these files or folders, such as `["src/main", "pom.xml"]`. Relative to `folder`. Without it, any edit counts |
 | `env` | Environment variables for the app, on top of the ones you already have set |
 | `openapi` | Path where the app serves its OpenAPI description as JSON |
 | `ready_seconds` | How long to wait for `ready`. 60 by default |

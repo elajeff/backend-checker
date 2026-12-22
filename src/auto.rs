@@ -96,9 +96,16 @@ fn check(folder: &Path) -> Result<Option<String>> {
     for config in configs {
         let settings = Settings::load(&config)?;
         let project = settings.folder(&config)?;
-        let old = checkout::check_out(&project, &old, &settings.app.share, "old")?;
-        let new = checkout::check_out(&project, &new, &settings.app.share, "new")?;
-        let result = crate::compare_versions(&settings, &old, &new, false)?;
+        if !settings.app.watch.is_empty() {
+            let mut diff = vec!["diff", "--name-only", &old, &new, "--"];
+            diff.extend(settings.app.watch.iter().map(String::as_str));
+            if git(&project, &diff)?.is_empty() {
+                continue;
+            }
+        }
+        let before = checkout::check_out(&project, &old, &settings.app.share, "old")?;
+        let after = checkout::check_out(&project, &new, &settings.app.share, "new")?;
+        let result = crate::compare_versions(&settings, &before, &after, false)?;
         if result.changed {
             reports.push(result.report);
         }
