@@ -165,7 +165,27 @@ fn compare_json(
         // With a different length the items don't line up, so comparing them one by one would
         // report every item after the first missing one.
         (Value::Array(old), Value::Array(new)) if old.len() != new.len() => {
-            let text = format!("{name}: {} -> {} items", old.len(), new.len());
+            let (mut gone, mut added) = unmatched(old, new, values);
+            // An item that's in both but has changed is compared like in any other list.
+            gone.retain(|(index, old)| {
+                let id = old.get("id");
+                let same_id = |(_, new): &(usize, &Value)| match (id, new.get("id")) {
+                    (Some(old), Some(new)) => values.same(&old.to_string(), &new.to_string()),
+                    _ => false,
+                };
+                let Some(position) = added.iter().position(same_id) else {
+                    return true;
+                };
+                let (_, new) = added.remove(position);
+                compare_json(&inside(&index.to_string()), old, new, values, found);
+                false
+            });
+            let mut text = format!("{name}: {} -> {} items", old.len(), new.len());
+            for (what, items) in [("gone", gone), ("new", added)] {
+                if !items.is_empty() {
+                    text += &format!(", {what}: {}", first_items(&items));
+                }
+            }
             found.push(Difference::new(name, text));
         }
         (Value::Array(old), Value::Array(new)) => {
@@ -178,6 +198,44 @@ fn compare_json(
             found.push(Difference::new(name, text));
         }
         _ => {}
+    }
+}
+
+type Items<'a> = Vec<(usize, &'a Value)>;
+
+/// The items of both lists that aren't in the other one, going through them in order.
+fn unmatched<'a>(
+    old: &'a [Value],
+    new: &'a [Value],
+    values: &mut Values,
+) -> (Items<'a>, Items<'a>) {
+    let mut gone = Vec::new();
+    let mut added: Vec<_> = new.iter().enumerate().collect();
+    let mut next = 0;
+    for (index, item) in old.iter().enumerate() {
+        let same =
+            |(_, other): &(usize, &Value)| values.same(&item.to_string(), &other.to_string());
+        match added[next..].iter().position(same) {
+            Some(skipped) => {
+                next += skipped;
+                added.remove(next);
+            }
+            None => gone.push((index, item)),
+        }
+    }
+    (gone, added)
+}
+
+fn first_items(items: &Items) -> String {
+    const SHOWN: usize = 2;
+    let shown: Vec<_> = items
+        .iter()
+        .take(SHOWN)
+        .map(|(_, item)| short(item))
+        .collect();
+    match items.len() - shown.len() {
+        0 => shown.join(", "),
+        more => format!("{} and {more} more", shown.join(", ")),
     }
 }
 
@@ -226,7 +284,22 @@ mod tests {
                 r#"user.password is new: "$2a""#,
             ]
         );
-        assert_eq!(differences("[1,2,3]", "[2,3]"), ["answer: 3 -> 2 items"]);
+        assert_eq!(
+            differences("[1,2,3]", "[2,3]"),
+            ["answer: 3 -> 2 items, gone: 1"]
+        );
+        assert_eq!(
+            differences("[1,2]", "[2,3,4,5]"),
+            ["answer: 2 -> 4 items, gone: 1, new: 3, 4 and 1 more"]
+        );
+        // The first item changed too.
+        assert_eq!(
+            differences(r#"[{"id":1,"a":1},{"id":2,"a":1}]"#, r#"[{"id":1,"a":2}]"#),
+            [
+                "0.a: 1 -> 2",
+                r#"answer: 2 -> 1 items, gone: {"a":1,"id":2}"#
+            ]
+        );
         assert_eq!(
             differences("<p>old</p>", "<p>new</p>"),
             [r#"answer: "<p>old</p>" -> "<p>new</p>""#]
