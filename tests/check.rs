@@ -241,8 +241,7 @@ fn gives_each_version_its_own_copy_of_the_database() {
         "GET /notes
   0.0: \"a\" -> \"1\"
   1.0: \"a\" -> \"2\"
-  +1x SELECT id FROM notes
-  -1x SELECT title FROM notes
+  2 statements changed
 
 1 of 3 requests changed
 "

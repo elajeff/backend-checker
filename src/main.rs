@@ -26,6 +26,7 @@ Usage: backend-checker [options]
 
   --against <commit>  what to compare your files with (default: HEAD)
   --config <file>     settings file (default: backend-checker.toml)
+  --sql               print every changed statement in full
   --version           print the version
   --help              print this text
 
@@ -45,12 +46,14 @@ fn main() -> ExitCode {
 /// Returns whether anything changed.
 fn run() -> Result<bool> {
     let mut config = PathBuf::from("backend-checker.toml");
+    let mut full_sql = false;
     let mut against = String::from("HEAD");
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--against" => against = args.next().context("--against needs a commit")?,
             "--config" => config = args.next().context("--config needs a file")?.into(),
+            "--sql" => full_sql = true,
             "--version" => {
                 println!("backend-checker {}", env!("CARGO_PKG_VERSION"));
                 return Ok(false);
@@ -62,10 +65,10 @@ fn run() -> Result<bool> {
             other => bail!("unknown option {other}\n\n{USAGE}"),
         }
     }
-    check(&config, &against)
+    check(&config, &against, full_sql)
 }
 
-fn check(config: &Path, against: &str) -> Result<bool> {
+fn check(config: &Path, against: &str, full_sql: bool) -> Result<bool> {
     let settings = Settings::load(config)?;
     let new_folder = std::path::absolute(config)?
         .parent()
@@ -116,7 +119,7 @@ fn check(config: &Path, against: &str) -> Result<bool> {
         }
     }
     let any = !changed.is_empty();
-    print!("{}", report::text(changed, old.answers.len()));
+    print!("{}", report::text(changed, old.answers.len(), full_sql));
     if let Some(openapi) = &new.openapi {
         let (names, total) = endpoints::unchecked(openapi, &settings.requests)?;
         if !names.is_empty() {
