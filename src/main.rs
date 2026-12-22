@@ -1,4 +1,5 @@
 mod app;
+mod compare;
 mod old;
 mod requests;
 mod settings;
@@ -19,11 +20,14 @@ Usage: backend-checker [options]
   --against <commit>  what to compare your files with (default: HEAD)
   --config <file>     settings file (default: backend-checker.toml)
   --version           print the version
-  --help              print this text";
+  --help              print this text
+
+Exits with 0 if nothing changed, 1 if something did and 2 on an error.";
 
 fn main() -> ExitCode {
     match run() {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::SUCCESS,
+        Ok(true) => ExitCode::from(1),
         Err(error) => {
             eprintln!("error: {error:#}");
             ExitCode::from(2)
@@ -31,7 +35,8 @@ fn main() -> ExitCode {
     }
 }
 
-fn run() -> Result<()> {
+/// Returns whether anything changed.
+fn run() -> Result<bool> {
     let mut config = PathBuf::from("backend-checker.toml");
     let mut against = String::from("HEAD");
     let mut args = std::env::args().skip(1);
@@ -41,11 +46,11 @@ fn run() -> Result<()> {
             "--config" => config = args.next().context("--config needs a file")?.into(),
             "--version" => {
                 println!("backend-checker {}", env!("CARGO_PKG_VERSION"));
-                return Ok(());
+                return Ok(false);
             }
             "--help" => {
                 println!("{USAGE}");
-                return Ok(());
+                return Ok(false);
             }
             other => bail!("unknown option {other}\n\n{USAGE}"),
         }
@@ -53,7 +58,7 @@ fn run() -> Result<()> {
     check(&config, &against)
 }
 
-fn check(config: &Path, against: &str) -> Result<()> {
+fn check(config: &Path, against: &str) -> Result<bool> {
     let settings = Settings::load(config)?;
     let new_folder = std::path::absolute(config)?
         .parent()
@@ -73,6 +78,7 @@ fn check(config: &Path, against: &str) -> Result<()> {
         .requests
         .iter()
         .flat_map(|request| iter::repeat_n(request, request.repeat as usize));
+    let mut changed = 0;
     for ((request, old), new) in sent.zip(&old).zip(&new) {
         if !old.not_saved.is_empty() {
             bail!(
@@ -82,9 +88,18 @@ fn check(config: &Path, against: &str) -> Result<()> {
                 old.body
             );
         }
-        println!("{} -> {} {}", old.status(), new.status(), request.label());
+        let lines = compare::answers(old, new);
+        if !lines.is_empty() {
+            changed += 1;
+            println!("{}", request.label());
+            for line in lines {
+                println!("  {line}");
+            }
+            println!();
+        }
     }
-    Ok(())
+    println!("{changed} of {} requests changed", old.len());
+    Ok(changed > 0)
 }
 
 fn answers(settings: &Settings, folder: &Path) -> Result<Vec<Answer>> {
