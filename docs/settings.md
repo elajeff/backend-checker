@@ -69,6 +69,17 @@ A saved `{name}` works in `send`, `body`, `form` and headers. If the old version
 - CSS, scripts, images, fonts and `OPTIONS` requests aren't recorded, and a `GET` that got the same answer before isn't either, unless something was written in between.
 - Of the headers, only `Authorization` and the ones that start with `X-` are kept.
 
+## Automatic checks
+
+`backend-checker auto on` adds a `Stop` hook to `~/.claude/settings.json`, and `auto off` removes it. Whether it's on is in Git's config as `backend-checker.auto`, so a project's own value goes before the global one.
+
+- Each check compares with the files at the last automatic check, so an edit is reported once, even if it's committed right away. The first one compares with the last commit.
+- The files are saved as a commit under `refs/worktree/backend-checker`, which isn't on any branch and isn't pushed. Ignored files aren't in it.
+- Both versions run from checkouts in `.git/backend-checker`. Whatever they need from outside Git has to be in `share`.
+- The whole report of the last change is in `.git/backend-checker/report.txt`.
+- If the check can't run, for example because the database is off, Claude gets the error once per edit.
+- A check is stopped after 10 minutes.
+
 ## What to send
 
 Good requests to have: every endpoint as every kind of user, someone else's data, an update that leaves some fields out, a list with a limit, and a search for part of a word.
