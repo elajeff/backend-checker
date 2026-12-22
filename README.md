@@ -33,7 +33,7 @@ Ria and Ola can now delete each other's comments. None of that project's own tes
 
 - Checks out the last commit next to your files, then builds and starts both. `--against <commit>` compares with another one.
 - Gives each version its own copy of your database. The original is only read.
-- Sends the requests from your settings file, as different users if you want.
+- Sends the requests from your settings file, as different users if you want. It can record them while you use the app.
 - Compares the status, every JSON field and the SQL each request ran. A small proxy in front of PostgreSQL notes the statements, so the app needs no plugin.
 - Runs the old version twice. Whatever differs between those two runs, such as a random value or a scheduled job, isn't reported.
 - Lists the endpoints none of your requests go to, if the app has an OpenAPI description.
@@ -58,9 +58,21 @@ env = { PORT = "{port}", DATABASE_URL = "postgresql://app:app@127.0.0.1:{db_port
 
 [database]
 url = "postgresql://app:app@127.0.0.1:5432/app_check"
+```
 
-[users]
-ria = { headers = { Authorization = "Bearer {token}" } }
+`{port}`, `{db_port}` and `{db_name}` are filled in for each version. Every setting is in [docs/settings.md](docs/settings.md).
+
+Stop your dev server and record some requests on the port it normally uses:
+
+```sh
+backend-checker record 8000
+```
+
+Use your frontend, an API client or curl as usual, starting with the login, and press Enter when you're done. The requests are added to the settings file:
+
+```toml
+[users.user1]
+headers = { authorization = "Bearer {token}" }
 
 [[request]]
 send = "POST /login"
@@ -69,12 +81,12 @@ save = { token = "token" }
 
 [[request]]
 send = "GET /notes?limit=1"
-as = "ria"
+as = "user1"
 ```
 
-`{port}`, `{db_port}` and `{db_name}` are filled in for each version. `token` is saved from the first answer and used in the header. Every setting is in [docs/settings.md](docs/settings.md).
+The token changes with every login, so it's saved from the first answer and used from there. You can edit these or write your own. The recording has the passwords you typed in it, so use test accounts.
 
-Then run it in the same folder:
+Then, after an edit:
 
 ```sh
 backend-checker
@@ -97,6 +109,7 @@ I made 17 mistakes of the kind an AI edit can contain in three open-source backe
 - Unchanged code: 0 changes reported in all three. Three harmless edits: also 0.
 - One edit that only rewrote a query, without making anything worse, was listed for 11 requests.
 - A run took 15 to 20 seconds.
+- I recorded the same requests with `backend-checker record` and ran all 21 edits again. It found the same 17 mistakes and stayed quiet on the same three edits.
 - An early prototype missed two of the mistakes, because I had no request that updated only a title or searched for part of a name. With those two requests in the list they show up. That's the main weakness: it's only as good as the requests.
 - Four login tests in the RealWorld API fail as shipped because of the order of their imports. I fixed the order in my copy.
 
@@ -118,6 +131,7 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 | `src/main.rs` | Options, and running the versions side by side |
 | `src/settings.rs` | The settings file |
 | `src/old.rs`, `src/app.rs`, `src/database.rs` | Checking out the old version, starting an app, copying the database |
+| `src/record.rs`, `src/recording.rs` | Recording requests, and writing them as settings |
 | `src/requests.rs`, `src/run.rs` | Sending the requests to one version |
 | `src/proxy.rs`, `src/sql.rs` | Noting the SQL statements and taking the values out |
 | `src/compare.rs`, `src/endpoints.rs`, `src/report.rs` | Finding the differences and printing them |
@@ -126,6 +140,7 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 ## Limitations
 
 - It only sees what your requests touch. If an edit breaks an endpoint you don't send anything to, the output doesn't change.
+- Recording leaves out uploads, WebSockets and streams. A CSRF token that goes from a cookie into a header isn't updated, so those requests get a 403.
 - Three copies of the app run at once, two of the old version and one of the new.
 - Without a `[database]` section the app uses its usual database, and the requests change it.
 - Calls to other services aren't held back. Point email and payment settings at something harmless in `env`.
@@ -133,7 +148,6 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 
 ## What's next
 
-- Recording requests while you use the app, so you don't have to write them
 - Running after every AI edit, with an off switch, starting with Claude Code
 - Naming the part of the edit that caused each change
 
