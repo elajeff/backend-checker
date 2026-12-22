@@ -70,6 +70,19 @@ A saved `{name}` works in `send`, `body`, `form` and headers. If the old version
 - CSS, scripts, images, fonts and `OPTIONS` requests aren't recorded, and a `GET` that got the same answer before isn't either, unless something was written in between.
 - Of the headers, only `Authorization` and the ones that start with `X-` are kept.
 
+## Edited lines that didn't run
+
+After the report comes a list of the edited lines that didn't run while the requests were sent. For now that works for Python 3.12 and newer.
+
+- A line that ran while the app was starting counts as run.
+- For a line that was only removed, it looks at whether the old version ran it. Those have `(removed)` behind them.
+- Comments, blank lines and other lines without code of their own aren't listed. Neither are tests: files in a folder called `test` or `tests`, `test_*.py`, `*_test.py` and `conftest.py`.
+- With `watch` set, only those paths are looked at.
+- A line that ran isn't always tested. `if count > 100:` runs with any count, but only 100 and 101 show whether it should have been `>=`.
+- It doesn't change the exit code.
+
+The app needs no change for this. A small script is put in `PYTHONPATH`, and Python tells it once about every line that runs. Python doesn't read that variable if it's started with `-I` or `-E`, and then nothing is listed.
+
 ## Finding a commit
 
 `backend-checker find <commit>` compares that commit with your current files. If something changed, it runs the version in the middle and goes on with each half that still has a change.

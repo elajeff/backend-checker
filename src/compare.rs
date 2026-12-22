@@ -567,6 +567,7 @@ mod tests {
             answers: vec![answer(), answer()],
             transactions: transactions.iter().map(transaction).collect(),
             openapi: None,
+            followed: Default::default(),
             started: 0.0,
             seconds: 0.0,
         }

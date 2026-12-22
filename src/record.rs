@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io::{self, Read};
 use std::path::Path;
@@ -96,7 +96,7 @@ fn start(settings: &Settings, folder: &Path) -> Result<(Option<DatabaseCopy>, Ru
         .map(|database| DatabaseCopy::create(&database.url, "new"))
         .transpose()?;
     let database = copy.as_ref().map(|copy| (copy.port, copy.name.as_str()));
-    let app = RunningApp::start(&settings.app, folder, database)?;
+    let app = RunningApp::start(&settings.app, folder, database, &BTreeMap::new())?;
     Ok((copy, app))
 }
 

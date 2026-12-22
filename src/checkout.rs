@@ -138,5 +138,6 @@ fn run_git(folder: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<String>
             String::from_utf8_lossy(&output.stderr).trim()
         );
     }
-    Ok(String::from_utf8(output.stdout)?.trim().to_string())
+    // Source files aren't always UTF-8, and a diff has their text.
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
