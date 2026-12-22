@@ -1,0 +1,80 @@
+use std::path::Path;
+use std::thread::sleep;
+use std::time::Duration;
+
+use anyhow::{Context, Result};
+
+use crate::app::RunningApp;
+use crate::database::DatabaseCopy;
+use crate::proxy::{Proxy, Transaction};
+use crate::requests::{Answer, Session};
+use crate::settings::Settings;
+
+/// Some apps still send statements after they've answered. They belong to that request.
+const AFTER_ANSWER: Duration = Duration::from_millis(50);
+
+// `Transaction::request` for the time before the first request, which is 1.
+pub const STARTUP: usize = 0;
+pub const READY_CHECK: usize = usize::MAX;
+pub const IDLE: usize = usize::MAX - 1;
+
+/// What one version did with the requests.
+pub struct Run {
+    pub answers: Vec<Answer>,
+    pub transactions: Vec<Transaction>,
+}
+
+impl Run {
+    /// Starts the version in `folder` and sends it every request. `idle` is how long to watch it
+    /// first, to learn which statements it sends without being asked.
+    pub fn start(settings: &Settings, folder: &Path, name: &str, idle: Duration) -> Result<Self> {
+        let copy = settings
+            .database
+            .as_ref()
+            .map(|database| DatabaseCopy::create(&database.url, name))
+            .transpose()?;
+        let proxy = copy
+            .as_ref()
+            .map(|copy| Proxy::start(copy.port))
+            .transpose()?;
+        let database = proxy.as_ref().zip(copy.as_ref());
+        let app = RunningApp::start(
+            &settings.app,
+            folder,
+            database.map(|(proxy, copy)| (proxy.port, copy.name.as_str())),
+        )?;
+
+        let mut session = Session::new(&app.url, &settings.users);
+        if let Some(proxy) = &proxy {
+            proxy.set_request(READY_CHECK);
+            session.get(&settings.app.ready)?;
+            sleep(AFTER_ANSWER);
+            proxy.set_request(IDLE);
+            sleep(idle);
+        }
+        let mut answers = Vec::new();
+        for request in &settings.requests {
+            for _ in 0..request.repeat {
+                if let Some(proxy) = &proxy {
+                    proxy.set_request(answers.len() + 1);
+                }
+                answers.push(session.send(request)?);
+                if proxy.is_some() {
+                    sleep(AFTER_ANSWER);
+                }
+            }
+        }
+        drop(app);
+
+        let transactions = match proxy {
+            Some(proxy) => proxy
+                .finish()
+                .context("the app never connected to its copy of the database")?,
+            None => Vec::new(),
+        };
+        Ok(Self {
+            answers,
+            transactions,
+        })
+    }
+}
