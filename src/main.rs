@@ -12,6 +12,7 @@ mod requests;
 mod run;
 mod settings;
 mod sql;
+mod switch;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -27,9 +28,13 @@ use settings::Settings;
 const USAGE: &str = "\
 Usage: backend-checker [options]
        backend-checker record <port> [--config <file>]
+       backend-checker auto [on|off] [--here]
 
   record <port>       listen on the port your app normally uses and add the requests
                       it gets to the settings file
+  auto on             check by itself after Claude Code edits something
+  auto off            stop doing that
+  --here              turn it on or off in this project only
   --against <commit>  what to compare your files with (default: HEAD)
   --config <file>     settings file (default: backend-checker.toml)
   --sql               print every changed statement in full
@@ -63,6 +68,21 @@ fn run() -> Result<u8> {
                     port.parse()
                         .with_context(|| format!("{port} isn't a port"))?,
                 );
+            }
+            "auto" => {
+                let (word, place) = (args.next(), args.next());
+                let only_here = match place.as_deref() {
+                    None => false,
+                    Some("--here") => true,
+                    Some(other) => bail!("unknown option {other}\n\n{USAGE}"),
+                };
+                match word.as_deref() {
+                    None => switch::show()?,
+                    Some("on") => switch::turn(true, only_here)?,
+                    Some("off") => switch::turn(false, only_here)?,
+                    Some(other) => bail!("auto is `on` or `off`, not {other}"),
+                }
+                return Ok(0);
             }
             // For hooks, so it isn't in the usage. Exit code 2 is how Claude Code gets the text.
             "auto-check" => {

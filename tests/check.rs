@@ -45,10 +45,36 @@ impl Project {
     }
 }
 
+/// Keeps the tests away from the settings of whoever runs them.
+fn own_settings(project: &Project) -> [(&str, PathBuf); 2] {
+    let folder = project.0.join(".git");
+    [
+        ("GIT_CONFIG_GLOBAL", folder.join("global-config")),
+        ("CLAUDE_CONFIG_DIR", folder),
+    ]
+}
+
+/// Runs `auto` with these arguments, and returns the line that says if it's on.
+fn auto(project: &Project, args: &str) -> String {
+    let run = |args: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_backend-checker"))
+            .args(args.split_whitespace())
+            .current_dir(&project.0)
+            .envs(own_settings(project))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args}: {output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    run(&format!("auto {args}"));
+    run("auto")
+}
+
 /// Runs the check a hook starts, as Claude Code would after an answer.
 fn auto_check(project: &Project) -> (Option<i32>, String) {
     let mut check = Command::new(env!("CARGO_BIN_EXE_backend-checker"))
         .arg("auto-check")
+        .envs(own_settings(project))
         .stdin(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -378,6 +404,7 @@ fn automatic_checks_report_every_edit_once() {
     let project = Project::new("automatic", request, &routes(200));
     // The file is in Git, so it counts even if it's ignored.
     project.write(".git/info/exclude", "routes.json");
+    auto(&project, "on");
     assert_eq!(auto_check(&project), (Some(0), String::new()));
 
     project.write("routes.json", &routes(500));
@@ -397,6 +424,49 @@ fn automatic_checks_report_every_edit_once() {
     project.write("backend-checker.toml", "not toml");
     assert_eq!(auto_check(&project).0, Some(2));
     assert_eq!(auto_check(&project), (Some(0), String::new()));
+}
+
+#[test]
+fn automatic_checks_can_be_turned_off() {
+    let project = Project::new("switch", "", r#"{ "GET /health": { "status": 200 } }"#);
+    // Every check would fail and say so.
+    project.write("backend-checker.toml", "not toml");
+    let other = r#"{
+  "model": "opus",
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "say done"
+          }
+        ]
+      }
+    ]
+  },
+  "env": {}
+}
+"#;
+    project.write(".git/settings.json", other);
+    let settings = || fs::read_to_string(project.0.join(".git/settings.json")).unwrap();
+    let (on, off) = (
+        "Automatic checks are on here.\n",
+        "Automatic checks are off here.\n",
+    );
+
+    assert_eq!(auto(&project, ""), off);
+    assert_eq!(auto_check(&project).0, Some(0));
+    assert_eq!(auto(&project, "on"), on);
+    assert_eq!(auto(&project, "on"), on);
+    assert_eq!(settings().matches("auto-check").count(), 1);
+    assert!(settings().contains("say done"));
+    assert_eq!(auto(&project, "off --here"), off);
+    assert_eq!(auto_check(&project).0, Some(0));
+    assert_eq!(auto(&project, "on --here"), on);
+    assert_eq!(auto_check(&project).0, Some(2));
+    assert_eq!(auto(&project, "off"), off);
+    assert_eq!(settings(), other);
 }
 
 /// Creates a database with an empty `notes` table and points the project at it.
