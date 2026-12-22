@@ -210,6 +210,26 @@ fn compares_with_the_last_commit() {
 }
 
 #[test]
+fn finds_new_commits_in_a_shallow_clone() {
+    let project = Project::new("shallow", "", r#"{ "GET /health": { "status": 200 } }"#);
+    // Git writes the commits a clone doesn't have the parents of into this file.
+    let commit = Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(&project.0)
+        .output();
+    let commit = String::from_utf8(commit.unwrap().stdout).unwrap();
+    project.write(".git/shallow", &commit);
+    assert!(project.check().status.success());
+
+    project.write("new.txt", "");
+    project.git("add .");
+    project.git("-c user.name=test -c user.email=test@example.com commit --quiet -m second");
+    let output = project.check();
+    let text = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{text}");
+}
+
+#[test]
 fn shares_files_that_are_not_in_git() {
     let project = Project::new("shares", "", "{}");
     project.git("rm --quiet --cached routes.json");
