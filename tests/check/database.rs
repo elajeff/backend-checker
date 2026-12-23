@@ -1,0 +1,177 @@
+use std::fs;
+use std::thread;
+use std::time::Duration;
+
+use postgres::{Client, NoTls};
+
+use crate::*;
+
+/// Creates a database with an empty `notes` table and points the project at it.
+pub fn add_database(project: &Project, name: &str) -> Client {
+    let server = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL is not set");
+    let mut postgres = Client::connect(&format!("{server}/postgres"), NoTls).unwrap();
+    let drop = format!("DROP DATABASE IF EXISTS {name} WITH (FORCE)");
+    postgres.batch_execute(&drop).unwrap();
+    postgres
+        .batch_execute(&format!("CREATE DATABASE {name}"))
+        .unwrap();
+    let mut database = Client::connect(&format!("{server}/{name}"), NoTls).unwrap();
+    let table = "CREATE TABLE notes (id serial PRIMARY KEY, title text NOT NULL)";
+    database.batch_execute(table).unwrap();
+
+    let settings = fs::read_to_string(project.0.join("backend-checker.toml")).unwrap();
+    let port = server.rsplit(':').next().unwrap();
+    let url = format!("{server}/{{db_name}}").replace(port, "{db_port}");
+    let env = format!("env = {{ DATABASE_URL = \"{url}\", ");
+    let settings = settings.replace("env = {", &env);
+    project.write(
+        "backend-checker.toml",
+        &format!("{settings}\n[database]\nurl = \"{server}/{name}\"\n"),
+    );
+    postgres
+}
+
+#[test]
+#[ignore = "needs TEST_DATABASE_URL"]
+fn gives_each_version_its_own_copy_of_the_database() {
+    let routes = r#"{
+        "GET /health": { "status": 200 },
+        "POST /notes": { "status": 201, "sql": ["INSERT INTO notes (title) VALUES ('a')"] },
+        "GET /notes": { "status": 200, "sql": ["SELECT title FROM notes"] }
+    }"#;
+    let requests =
+        "[[request]]\nsend = \"POST /notes\"\nrepeat = 2\n\n[[request]]\nsend = \"GET /notes\"\n";
+    let project = Project::new("copies", requests, routes);
+    // Postgres cuts names off at 63 bytes.
+    let name = "bc_copies_of_a_database_with_a_name_that_is_nearly_too_long";
+    let mut postgres = add_database(&project, name);
+    project.write(
+        "routes.json",
+        &routes.replace("SELECT title FROM notes", "SELECT id FROM notes"),
+    );
+
+    let output = project.check();
+    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    // Both versions got the ids 1 and 2, so only the changed query shows up.
+    assert_eq!(
+        text,
+        "GET /notes
+  0.0: \"a\" -> \"1\"
+  1.0: \"a\" -> \"2\"
+  2 statements changed
+
+1 of 3 requests changed
+
+Add --full to see every change.
+"
+    );
+
+    // Such as a dev server that's running.
+    let server = std::env::var("TEST_DATABASE_URL").unwrap();
+    let mut connected = Client::connect(&format!("{server}/{name}"), NoTls).unwrap();
+    let add = "INSERT INTO notes (title) VALUES ('b')";
+    connected.batch_execute(add).unwrap();
+    let output = project.check();
+    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    assert!(text.contains("0.0: \"b\" -> \"1\""), "{text}");
+
+    let copies = "SELECT 1 FROM pg_database WHERE datname LIKE 'bc_copies_%_backend_checker_%'";
+    assert!(postgres.query(copies, &[]).unwrap().is_empty());
+}
+
+#[test]
+#[ignore = "needs TEST_DATABASE_URL"]
+fn copies_the_database_before_a_dev_server_is_back() {
+    let routes = r#"{
+        "GET /health": { "status": 200 },
+        "GET /notes": { "status": 200, "sql": ["SELECT id FROM notes"] }
+    }"#;
+    let wait = match cfg!(windows) {
+        true => "echo 1 > building.txt & ping -n 4 127.0.0.1 > nul",
+        false => "echo 1 > building.txt; sleep 3",
+    };
+    let settings = format!("build = '{wait}'\n[[request]]\nsend = \"GET /notes\"\n");
+    let project = Project::new("restart", &settings, routes);
+    add_database(&project, "bc_restart");
+    let output = thread::scope(|scope| {
+        let check = scope.spawn(|| project.check());
+        while !project.0.join("building.txt").exists() {
+            assert!(!check.is_finished());
+            thread::sleep(Duration::from_millis(20));
+        }
+        let server = std::env::var("TEST_DATABASE_URL").unwrap();
+        let mut dev_server = Client::connect(&format!("{server}/bc_restart"), NoTls).unwrap();
+        let add = "INSERT INTO notes (title) VALUES ('a')";
+        dev_server.batch_execute(add).unwrap();
+        check.join().unwrap()
+    });
+    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    assert_eq!(text, "0 of 1 requests changed\n");
+}
+
+#[test]
+#[ignore = "needs TEST_DATABASE_URL"]
+fn checks_two_folders_with_the_same_database() {
+    let routes = r#"{
+        "GET /health": { "status": 200 },
+        "POST /notes": { "status": 201, "sql": ["INSERT INTO notes (title) VALUES ('a')"] },
+        "GET /notes": { "status": 200, "sql": ["SELECT id FROM notes"] }
+    }"#;
+    let requests =
+        "[[request]]\nsend = \"POST /notes\"\nrepeat = 20\n\n[[request]]\nsend = \"GET /notes\"\n";
+    let folders = ["one", "two"].map(|name| Project::new(name, requests, routes));
+    for project in &folders {
+        add_database(project, "bc_two_folders");
+    }
+    let outputs = thread::scope(|scope| {
+        let checks = folders
+            .each_ref()
+            .map(|project| scope.spawn(|| project.check()));
+        checks.map(|check| check.join().unwrap())
+    });
+    for output in outputs {
+        let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+        assert_eq!(text, "0 of 21 requests changed\n");
+    }
+}
+
+#[test]
+#[ignore = "needs TEST_DATABASE_URL"]
+fn shows_queries_that_changed_behind_the_same_answer() {
+    let routes = r#"{
+        "GET /health": { "status": 200 },
+        "POST /notes": { "status": 201, "sql": ["BEGIN", "INSERT INTO notes (title) VALUES ('a')", "COMMIT"] }
+    }"#;
+    let requests = "[[request]]\nsend = \"POST /notes\"\n";
+    let project = Project::new("queries", requests, routes);
+    add_database(&project, "bc_queries");
+    let edited = routes
+        .replace(r#""BEGIN", "#, "")
+        .replace(r#", "COMMIT""#, "");
+    project.write("routes.json", &edited);
+
+    let output = project.check();
+    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    assert_eq!(
+        text,
+        "POST /notes\n  -1x BEGIN\n  -1x COMMIT\n\n1 of 1 requests changed\n"
+    );
+}
+
+#[test]
+#[ignore = "needs TEST_DATABASE_URL"]
+fn finds_no_changes_in_unchanged_code() {
+    let routes = r#"{
+        "background": "DELETE FROM notes WHERE title = 'old'",
+        "GET /health": { "status": 200 },
+        "GET /notes": { "status": 200, "sql": ["SELECT 'same', random()"] }
+    }"#;
+    let requests = "[[request]]\nsend = \"GET /notes\"\nrepeat = 20\n";
+    let project = Project::new("noise", requests, routes);
+    add_database(&project, "bc_noise");
+
+    let output = project.check();
+    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    assert_eq!(text, "0 of 20 requests changed\n");
+    assert_eq!(output.status.code(), Some(0));
+}
