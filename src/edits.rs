@@ -19,8 +19,8 @@ pub struct Edits {
 /// What an app did with the edited lines of its version.
 #[derive(Default)]
 pub struct Followed {
-    /// Whether the app's language could be followed at all.
-    pub started: bool,
+    /// Endings of the languages that could be followed.
+    pub started: HashSet<&'static str>,
     pub loaded: HashSet<String>,
     /// Lines that can run. Comments and the like can't.
     pub code: HashSet<(String, u32)>,
@@ -69,7 +69,7 @@ impl Edits {
                     true => (&mut edits.removed, old_file, removed),
                     false => (&mut edits.new, new_file, added),
                 };
-                if file.ends_with(".py") && !is_test(file) {
+                if ["py", "java"].contains(&ending(file)) && !is_test(file) {
                     side.entry(file.into()).or_default().extend(edited);
                 }
             }
@@ -89,6 +89,10 @@ fn hunk(line: &str) -> Option<((u32, u32), (u32, u32))> {
     Some((range(old)?, range(new)?))
 }
 
+fn ending(file: &str) -> &str {
+    file.rsplit_once('.').unwrap_or_default().1
+}
+
 fn is_test(file: &str) -> bool {
     let (folders, name) = file.rsplit_once('/').unwrap_or(("", file));
     folders
@@ -105,7 +109,7 @@ pub fn not_run(edits: &Edits, old: &Followed, new: &Followed) -> Vec<String> {
     for (lines, followed, note) in [(&edits.new, new, ""), (&edits.removed, old, " (removed)")] {
         for (file, lines) in lines {
             if !followed.loaded.contains(file) {
-                if followed.started {
+                if followed.started.contains(ending(file)) {
                     found.push(format!("{file}{note}: the app never loads this file"));
                 }
                 continue;
@@ -180,7 +184,7 @@ diff --git tests/test_notes.py tests/test_notes.py
                 lines.map(|line| ("app/notes.py".into(), *line)).collect()
             };
             Followed {
-                started: true,
+                started: ["py"].into(),
                 loaded: ["app/notes.py".into()].into(),
                 code: places(code),
                 ran: places(ran),

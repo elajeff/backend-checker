@@ -72,17 +72,20 @@ A saved `{name}` works in `send`, `body`, `form` and headers. If the old version
 
 ## Edited lines that didn't run
 
-After the report comes a list of the edited lines that didn't run while the requests were sent. For now that works for Python 3.12 and newer.
+After the report comes a list of the edited lines that didn't run while the requests were sent. For now that works for Java, and for Python 3.12 and newer.
 
 - A line that ran while the app was starting counts as run.
 - For a line that was only removed, it looks at whether the old version ran it. Those have `(removed)` behind them.
-- A line in the middle of a long statement, such as the second line of an SQL text, counts as run if the statement ran. Decorators and the line with `def` count as run if the function ran.
+- A line in the middle of a long statement, such as the second line of an SQL text, counts as run if the statement ran. Decorators, annotations and the start of a method count as run if the method ran.
 - Comments and blank lines aren't listed. Neither are tests: files in a folder called `test` or `tests`, `test_*.py`, `*_test.py` and `conftest.py`.
 - With `watch` set, only those paths are looked at.
 - A line that ran isn't always tested. `if count > 100:` runs with any count, but only 100 and 101 show whether it should have been `>=`.
 - It doesn't change the exit code.
+- What a rule on a Java field does, such as `@Size(max = 120)`, can't be told from the lines that ran, so it isn't listed.
 
-The app needs no change for this. A small script is put in `PYTHONPATH`, and Python tells it once about every line that runs. Python doesn't read that variable if it's started with `-I` or `-E`, and then nothing is listed.
+The app needs no change for this. In Python, a small script is put in `PYTHONPATH`, and Python tells it once about every line that runs. Python doesn't read that variable if it's started with `-I` or `-E`, and then nothing is listed.
+
+In Java, the JVM's debugger interface is turned on with `JAVA_TOOL_OPTIONS`, and each edited line gets a breakpoint that doesn't stop anything. It connects to backend checker on this machine and isn't open to others. The start command can't have a debugger of its own.
 
 ## Finding a commit
 
