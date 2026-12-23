@@ -7,6 +7,7 @@ mod edits;
 mod endpoints;
 mod find;
 mod follow;
+mod init;
 mod jvm;
 mod parameters;
 mod proxy;
@@ -39,7 +40,9 @@ Usage: backend-checker [options]
        backend-checker record <port> [--config <file>]
        backend-checker find <commit> [options]
        backend-checker auto [on|off] [--here]
+       backend-checker init
 
+  init                write a settings file for the backend in this folder
   record <port>       listen on the port your app normally uses and add the requests
                       it gets to the settings file
   find <commit>       go through the commits after this one and name the ones that
@@ -75,6 +78,7 @@ fn run() -> Result<u8> {
     let mut against = String::from("HEAD");
     let mut record_port = None;
     let mut find_since = None;
+    let mut init = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -85,6 +89,7 @@ fn run() -> Result<u8> {
                         .with_context(|| format!("{port} isn't a port"))?,
                 );
             }
+            "init" => init = true,
             "find" => find_since = Some(args.next().context("find needs a commit")?),
             "auto" => {
                 let (word, place) = (args.next(), args.next());
@@ -117,6 +122,10 @@ fn run() -> Result<u8> {
             }
             other => bail!("unknown option {other}\n\n{USAGE}"),
         }
+    }
+    if init {
+        init::init(&config)?;
+        return Ok(0);
     }
     if let Some(port) = record_port {
         record::record(&config, port)?;
@@ -168,6 +177,10 @@ fn check(config: &Path, against: &str, full: bool) -> Result<u8> {
         },
     )
 }
+
+const ONLY_ONE_STARTED: &str = "the old version runs twice in the same folder, and only one of the \
+    two started. `start` can't be a command that also builds the app, such as a dev server. Building \
+    belongs in `build`";
 
 struct Comparison {
     changed: Vec<report::Changed>,
@@ -241,7 +254,7 @@ fn run_versions(
         (old, again.join().unwrap(), new.join().unwrap())
     });
     let old = old.context("old version")?;
-    let again = again.context("old version, second run")?;
+    let again = again.context(ONLY_ONE_STARTED)?;
     let new = new.context("new version")?;
     Ok([old, again, new])
 }

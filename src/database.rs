@@ -152,7 +152,9 @@ impl Drop for DatabaseCopy {
 }
 
 fn connect(server: &Config) -> Result<Client> {
-    server.connect(NoTls).context("can't connect to Postgres")
+    let port = server.get_ports().first().unwrap_or(&5432);
+    let client = server.connect(NoTls);
+    client.with_context(|| format!("can't connect to PostgreSQL on port {port}"))
 }
 
 fn quoted(name: &str) -> String {

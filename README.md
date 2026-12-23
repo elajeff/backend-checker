@@ -49,21 +49,29 @@ You need [Rust](https://rustup.rs) and Git.
 cargo install --git https://github.com/elajeff/backend-checker
 ```
 
-Add a `backend-checker.toml` to your project:
+In the folder of your backend, with its database running:
+
+```sh
+backend-checker init
+```
+
+It looks at how the project is built and started and which database it uses, and writes that to `backend-checker.toml`. Then it starts a copy, to see if that works. For a Node project the file looks like this:
 
 ```toml
 [app]
-share = ["node_modules"]
+share = ["node_modules", ".env"]
 build = "npm run build"
-start = "node dist/app.js"
-ready = "/health"
-env = { PORT = "{port}", DATABASE_URL = "postgresql://app:app@127.0.0.1:{db_port}/{db_name}" }
+start = "npm run start"
+
+[app.env]
+DATABASE_URL = "postgresql://app:app@127.0.0.1:{db_port}/{db_name}"
+PORT = "{port}"
 
 [database]
-url = "postgresql://app:app@127.0.0.1:5432/app"
+url = "postgresql://app:app@localhost:5432/app"
 ```
 
-`{port}`, `{db_port}` and `{db_name}` are filled in for each version. Every setting is in [docs/settings.md](docs/settings.md).
+`{port}`, `{db_port}` and `{db_name}` are filled in for each version. `init` knows Spring Boot with Maven, FastAPI, Flask and Node projects with a start script. For anything else, or if your project does it another way, write the file yourself. Every setting is in [docs/settings.md](docs/settings.md).
 
 Stop your dev server and record some requests on the port it normally uses:
 
@@ -218,6 +226,7 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 | `src/settings.rs` | The settings file |
 | `src/find.rs` | Going through the commits to find a change |
 | `src/auto.rs`, `src/switch.rs` | Checking after an AI edit, and turning that on and off |
+| `src/init.rs` | Writing the first settings file |
 | `src/checkout.rs`, `src/app.rs`, `src/database.rs` | Checking out a version, starting an app, copying the database |
 | `src/record.rs`, `src/recording.rs` | Recording requests, and writing them as settings |
 | `src/requests.rs`, `src/run.rs` | Sending the requests to one version |

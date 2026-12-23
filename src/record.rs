@@ -60,7 +60,7 @@ pub fn record(config: &Path, port: u16) -> Result<()> {
     let users = recording::find_users(&mut requests, &exchanges, &settings);
 
     println!("Sending them again to a new copy, to find tokens and ids that change.");
-    let (copy, app) = start(&settings, database, &folder)?;
+    let (copy, app) = start(&settings, database, &folder, "new")?;
     let mut session = send_existing(&settings, &app)?;
     session.users.extend(users.clone());
     let different = recording::save_changing(&mut requests, &exchanges, &mut session)?;
@@ -91,12 +91,13 @@ pub fn record(config: &Path, port: u16) -> Result<()> {
 }
 
 /// The copy has to be dropped after the app, which is connected to it.
-fn start(
+pub fn start(
     settings: &Settings,
     database: Option<&Source>,
     folder: &Path,
+    name: &str,
 ) -> Result<(Option<DatabaseCopy>, RunningApp)> {
-    let copy = database.map(|source| source.copy("new")).transpose()?;
+    let copy = database.map(|source| source.copy(name)).transpose()?;
     let database = copy.as_ref().map(|copy| (copy.port, copy.name.as_str()));
     let app = RunningApp::start(&settings.app, folder, database, &BTreeMap::new())?;
     Ok((copy, app))
@@ -124,7 +125,7 @@ fn listen(
     server: &Server,
     port: u16,
 ) -> Result<Vec<Exchange>> {
-    let (_copy, app) = start(settings, database, folder)?;
+    let (_copy, app) = start(settings, database, folder, "new")?;
     send_existing(settings, &app)?;
 
     println!("Recording on http://localhost:{port}. Press Enter to stop.");
