@@ -36,6 +36,8 @@ pub struct Difference {
 
 /// A request and what it did differently.
 pub struct Changed {
+    /// Which one it was. The first is 0.
+    pub index: usize,
     pub request: String,
     pub changes: Vec<Difference>,
     /// Values the request needs that only the new version's answers didn't have.
@@ -85,8 +87,9 @@ pub fn changed(settings: &Settings, old: &Run, new: &Run, unchanged: [&Run; 2]) 
         .collect();
     let mut changed = Vec::new();
     let answers = old.answers.iter().zip(&new.answers);
-    for (((request, mut changes), noise), (old, new)) in
-        settings.sent().zip(found).zip(noise).zip(answers)
+    let requests = settings.sent().enumerate();
+    for ((((index, request), mut changes), noise), (old, new)) in
+        requests.zip(found).zip(noise).zip(answers)
     {
         changes.retain(|change| {
             noise.iter().all(|other| other.place != change.place) && !random.contains(&change.place)
@@ -95,6 +98,7 @@ pub fn changed(settings: &Settings, old: &Run, new: &Run, unchanged: [&Run; 2]) 
             let mut missing = new.made_up.clone();
             missing.retain(|name| !old.made_up.contains(name));
             changed.push(Changed {
+                index,
                 request: request.label(),
                 changes,
                 missing,
@@ -102,6 +106,41 @@ pub fn changed(settings: &Settings, old: &Run, new: &Run, unchanged: [&Run; 2]) 
         }
     }
     changed
+}
+
+/// Whether a statement went from one request to the next. An edit can do that, but also a busy
+/// computer, if the app sends it so long after the answer that the next request is there already.
+pub fn has_moved(changed: &[Changed]) -> bool {
+    let counts = |request: &Changed, sign: i32| -> Vec<(String, i32)> {
+        let changes = request.changes.iter();
+        changes
+            .filter_map(|change| match change.kind {
+                Kind::Statements(count) => Some((change.place.clone(), count * sign)),
+                _ => None,
+            })
+            .collect()
+    };
+    changed.windows(2).any(|pair| {
+        let opposite = counts(&pair[1], -1);
+        pair[1].index == pair[0].index + 1
+            && counts(&pair[0], 1)
+                .iter()
+                .any(|count| opposite.contains(count))
+    })
+}
+
+/// Leaves out the statements that weren't sent more or less often in `again`, the same comparison
+/// from other runs.
+pub fn confirm(changed: &mut Vec<Changed>, again: &[Changed]) {
+    for request in &mut *changed {
+        let others = again.iter().filter(|other| other.index == request.index);
+        let others: Vec<_> = others.flat_map(|other| &other.changes).collect();
+        request.changes.retain(|change| {
+            !matches!(change.kind, Kind::Statements(_))
+                || others.iter().any(|other| other.place == change.place)
+        });
+    }
+    changed.retain(|request| !request.changes.is_empty());
 }
 
 /// The requests that took three times as long and 100 ms longer in every run of the new version
@@ -394,5 +433,21 @@ mod tests {
         let again = run(&[(FIRST, asked), (SECOND, asked), (SECOND, job)]);
         let background = background([&old, &again], &[]);
         assert_eq!(background, HashSet::from(["DELETE FROM sessions".into()]));
+    }
+
+    #[test]
+    fn confirms_a_statement_that_moved_to_the_next_request() {
+        let settings = "request = [{ send = 'GET /a' }, { send = 'GET /b' }]\n[app]\nstart = ''";
+        let settings: Settings = toml::from_str(settings).unwrap();
+        let sent = |moment| run(&[(moment, &["INSERT INTO visits"]), (SECOND, &["SELECT 'b'"])]);
+        let (old, late) = (sent(FIRST), sent(SECOND));
+        let changed = |new| changed(&settings, &old, new, [&old, &old]);
+
+        let mut moved = changed(&late);
+        assert!(has_moved(&moved));
+        confirm(&mut moved, &changed(&late));
+        assert_eq!(moved.len(), 2);
+        confirm(&mut moved, &changed(&old));
+        assert_eq!(moved.len(), 0);
     }
 }

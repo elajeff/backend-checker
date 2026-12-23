@@ -94,9 +94,9 @@ pub fn compare_versions(
     let database = settings.open_database(project)?;
     let [old, again, new] =
         run_versions(settings, database.as_ref(), old_folder, new_folder, edits)?;
-    let changed = compare::changed(settings, &old, &new, [&old, &again]);
+    let mut changed = compare::changed(settings, &old, &new, [&old, &again]);
     let mut slower = compare::slower(settings, &[&old, &again], &[&new]);
-    if !slower.is_empty() {
+    if !slower.is_empty() || compare::has_moved(&changed) {
         // Once can be a coincidence. Both run again, since the computer can be busier by now.
         let nothing = Lines::new();
         let run = |folder, name| Run::new(settings, database.as_ref(), folder, name, &nothing);
@@ -104,7 +104,10 @@ pub fn compare_versions(
             let second = scope.spawn(|| run(new_folder, "new"));
             (run(old_folder, "old"), second.join().unwrap())
         });
-        slower = compare::slower(settings, &[&old, &again, &third?], &[&new, &second?]);
+        let (third, second) = (third?, second?);
+        slower = compare::slower(settings, &[&old, &again, &third], &[&new, &second]);
+        let confirmed = compare::changed(settings, &third, &second, [&old, &again]);
+        compare::confirm(&mut changed, &confirmed);
     }
     let mut stopped = Vec::new();
     for (name, run) in [("old", &old), ("old", &again), ("new", &new)] {
