@@ -51,7 +51,8 @@ pub struct Session {
     seconds: u64,
     /// How many requests got no answer in that time.
     pub unanswered: usize,
-    cookies: HashMap<String, BTreeMap<String, String>>,
+    /// By user. Requests without one share theirs.
+    cookies: HashMap<Option<String>, BTreeMap<String, String>>,
 }
 
 impl Session {
@@ -86,71 +87,28 @@ impl Session {
             .send
             .split_once(' ')
             .with_context(|| format!("`{}` needs a method and a path", request.send))?;
-        let user = request.user.clone().unwrap_or_default();
         let mut builder = http::Request::builder().method(method).uri(format!(
             "{}{}",
             self.url,
             self.fill(path)?
         ));
-
-        if let Some(user) = self.users.get(&user) {
-            for (name, value) in &user.headers {
-                builder = builder.header(name, self.fill(value)?);
-            }
+        for (name, value) in self.headers(request)? {
+            builder = builder.header(name, value);
         }
-        for (name, value) in &request.headers {
-            builder = builder.header(name, self.fill(value)?);
-        }
-        if let Some(cookies) = self
-            .cookies
-            .get(&user)
-            .filter(|cookies| !cookies.is_empty())
-        {
-            let pairs: Vec<_> = cookies
-                .iter()
-                .map(|(name, value)| format!("{name}={value}"))
-                .collect();
-            builder = builder.header("cookie", pairs.join("; "));
-        }
-
-        let response = if let Some(body) = &request.body {
-            // A string is sent as it is, for JSON that TOML can't write, such as null.
-            let text = body.as_str().map_or_else(|| body.to_string(), String::from);
-            let body = self.fill(&text)?;
-            self.agent.run(
-                builder
-                    .header("content-type", "application/json")
-                    .body(body)?,
-            )
-        } else if let Some(form) = &request.form {
-            let fields: Vec<_> = form
-                .iter()
-                .map(|(name, value)| Ok((name, self.fill(value)?)))
-                .collect::<Result<_>>()?;
-            let body = form_encode(&fields);
-            self.agent.run(
-                builder
-                    .header("content-type", "application/x-www-form-urlencoded")
-                    .body(body)?,
-            )
-        } else if ["POST", "PUT", "PATCH"].contains(&method) {
-            // Without this ureq sends them chunked, which some servers don't read.
-            self.agent.run(builder.body("")?)
-        } else {
-            self.agent.run(builder.body(())?)
+        let response = match self.body(request, method)? {
+            Some(body) => self.agent.run(builder.body(body)?),
+            None => self.agent.run(builder.body(())?),
         };
-
         let mut answer = match response {
             Ok(mut response) => {
-                self.keep_cookies(&user, response.headers());
+                self.keep_cookies(request, response.headers());
                 let headers = compared(response.headers());
                 match response.body_mut().read_to_vec() {
                     Ok(body) => Answer {
                         status: Some(response.status().as_u16()),
                         headers,
                         body: String::from_utf8_lossy(&body).into(),
-                        not_saved: Vec::new(),
-                        made_up: Vec::new(),
+                        ..Answer::default()
                     },
                     Err(error) => broken(error.to_string()),
                 }
@@ -178,6 +136,48 @@ impl Session {
         hide(&mut answer.body);
         answer.headers.iter_mut().for_each(|(_, value)| hide(value));
         Ok(answer)
+    }
+
+    /// The ones of the user, of the request and what follows from its body, with saved values.
+    fn headers(&self, request: &Request) -> Result<Vec<(String, String)>> {
+        let user = request.user.as_ref().and_then(|name| self.users.get(name));
+        let own = user.iter().flat_map(|user| &user.headers);
+        let mut headers = own
+            .chain(&request.headers)
+            .map(|(name, value)| Ok((name.clone(), self.fill(value)?)))
+            .collect::<Result<Vec<_>>>()?;
+        let cookies = self.cookies.get(&request.user).into_iter().flatten();
+        let cookies: Vec<_> = cookies
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect();
+        if !cookies.is_empty() {
+            headers.push(("cookie".into(), cookies.join("; ")));
+        }
+        let kind = match (&request.body, &request.form) {
+            (Some(_), _) => Some("application/json"),
+            (None, Some(_)) => Some("application/x-www-form-urlencoded"),
+            (None, None) => None,
+        };
+        headers.extend(kind.map(|kind| ("content-type".into(), kind.into())));
+        Ok(headers)
+    }
+
+    fn body(&self, request: &Request, method: &str) -> Result<Option<String>> {
+        if let Some(body) = &request.body {
+            // A string is sent as it is, for JSON that TOML can't write, such as null.
+            let text = body.as_str().map_or_else(|| body.to_string(), String::from);
+            return self.fill(&text).map(Some);
+        }
+        if let Some(form) = &request.form {
+            let fields: Vec<_> = form
+                .iter()
+                .map(|(name, value)| Ok((name, self.fill(value)?)))
+                .collect::<Result<_>>()?;
+            return Ok(Some(form_encode(&fields)));
+        }
+        // Without an empty one ureq sends these chunked, which some servers don't read.
+        let needs_body = ["POST", "PUT", "PATCH"].contains(&method);
+        Ok(needs_body.then(String::new))
     }
 
     /// The names in the request that weren't in the answers so far.
@@ -219,8 +219,8 @@ impl Session {
         }
     }
 
-    fn keep_cookies(&mut self, user: &str, headers: &HeaderMap) {
-        let jar = self.cookies.entry(user.to_string()).or_default();
+    fn keep_cookies(&mut self, request: &Request, headers: &HeaderMap) {
+        let jar = self.cookies.entry(request.user.clone()).or_default();
         for header in headers.get_all("set-cookie") {
             let text = String::from_utf8_lossy(header.as_bytes());
             let pair = text.split(';').next().unwrap_or_default();
@@ -278,11 +278,8 @@ fn compared(headers: &HeaderMap) -> Vec<(String, String)> {
 
 fn broken(reason: String) -> Answer {
     Answer {
-        status: None,
-        headers: Vec::new(),
         body: reason,
-        not_saved: Vec::new(),
-        made_up: Vec::new(),
+        ..Answer::default()
     }
 }
 
