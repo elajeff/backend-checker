@@ -244,7 +244,7 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 | `src/settings.rs` | The settings file |
 | `src/find.rs` | Going through the commits to find a change |
 | `src/auto.rs`, `src/switch.rs` | Checking after an AI edit, and turning that on and off |
-| `src/init.rs` | Writing the first settings file |
+| `src/init.rs`, `src/init/database.rs` | Writing the first settings file, and finding the database for it |
 | `src/checkout.rs`, `src/app.rs`, `src/database.rs` | Checking out a version, starting an app, copying the database |
 | `src/record.rs`, `src/recording.rs` | Recording requests, and writing them as settings |
 | `src/requests.rs`, `src/run.rs` | Sending the requests to one version |

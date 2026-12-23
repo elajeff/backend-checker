@@ -1,4 +1,6 @@
-use std::collections::{BTreeMap, HashMap};
+mod database;
+
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, absolute};
 use std::thread;
@@ -10,7 +12,6 @@ use serde_json::Value;
 use crate::check::ONLY_ONE_STARTED;
 use crate::checkout::{self, git};
 use crate::edits::Lines;
-use crate::requests::percent_encode;
 use crate::run::Version;
 use crate::settings::Settings;
 
@@ -64,7 +65,10 @@ pub fn init(config: &Path) -> Result<()> {
         .filter(|path| folder.join(path).exists())
         .filter(|path| git(folder, &["ls-files", "--error-unmatch", path]).is_err())
         .collect();
-    find_database(folder, &above, &mut found)?;
+    if let Some(database) = database::find(folder, &above)? {
+        found.env.extend(database.env);
+        found.database = Some(database.url);
+    }
 
     println!("Found {}.", found.kind);
     match &found.database {
@@ -274,218 +278,6 @@ fn find_python(folder: &Path) -> Result<Option<(&'static str, String)>> {
     Ok(None)
 }
 
-/// Looks for the database in the files the app reads it from, and points the same variables to the
-/// copy.
-fn find_database(folder: &Path, above: &[String], found: &mut Found) -> Result<()> {
-    let mut variables = HashMap::new();
-    for above in above {
-        for name in [".env.local", ".env.development", ".env"] {
-            let file = folder.join(above).join(name);
-            for (name, value) in read_env(&fs::read_to_string(file).unwrap_or_default()) {
-                variables.entry(name).or_insert(value);
-            }
-        }
-    }
-    let mut names: Vec<_> = variables.keys().cloned().collect();
-    names.sort();
-    for name in &names {
-        if let Some(address) = Address::from_url(&variables[name]) {
-            let copy = "127.0.0.1:{db_port}/{db_name}";
-            let Address {
-                scheme,
-                user,
-                options,
-                ..
-            } = &address;
-            found
-                .env
-                .insert(name.clone(), format!("{scheme}{user}{copy}{options}"));
-            found.database = Some(address.url(name)?);
-            return Ok(());
-        }
-    }
-    // One variable for each part, such as DB_HOST and DB_PORT.
-    for start in ["DB_", "DATABASE_", "POSTGRES_", "PG"] {
-        let find = |ends: &[&str]| {
-            let mut names = ends.iter().map(|end| format!("{start}{end}"));
-            names.find_map(|name| Some((variables.get(&name)?.clone(), name)))
-        };
-        let (Some((port, port_name)), Some((database, database_name))) =
-            (find(&["PORT"]), find(&["NAME", "DATABASE", "DB"]))
-        else {
-            continue;
-        };
-        let part = |ends: &[&str]| find(ends).map(|(value, _)| value);
-        let user = part(&["USER", "USERNAME"]).unwrap_or("postgres".into());
-        let password = part(&["PASSWORD", "PASS"]).unwrap_or_default();
-        let address = Address {
-            scheme: "postgresql://".into(),
-            user: login(&user, &password),
-            host: part(&["HOST", "SERVER"]).unwrap_or("localhost".into()),
-            port: format!(":{port}"),
-            database,
-            options: String::new(),
-        };
-        // Other databases use the same names.
-        if port == "3306" {
-            continue;
-        }
-        found.database = Some(address.url(&port_name)?);
-        found.env.insert(port_name, "{db_port}".into());
-        found.env.insert(database_name, "{db_name}".into());
-        return Ok(());
-    }
-    let files = "src/main/resources/application*";
-    let files = git(folder, &["ls-files", "-co", files])?;
-    let texts: Vec<_> = files
-        .lines()
-        .map(|file| {
-            (
-                file,
-                fs::read_to_string(folder.join(file)).unwrap_or_default(),
-            )
-        })
-        .collect();
-    let active: String = texts
-        .iter()
-        .filter(|(file, _)| file.contains("/application."))
-        .flat_map(|(_, text)| text.lines())
-        .filter(|line| line.contains("active"))
-        .collect();
-    for (file, text) in &texts {
-        // `application-dev.yml` only counts if the profile `dev` is on.
-        let name = file.rsplit('/').next().unwrap_or_default();
-        let profile = name.split('.').next().unwrap_or_default();
-        let profile = profile.strip_prefix("application-");
-        if profile.is_some_and(|profile| !active.contains(profile)) {
-            continue;
-        }
-        if let Some(address) = spring_address(text, &variables) {
-            let name = "SPRING_DATASOURCE_URL";
-            let url = format!(
-                "jdbc:postgresql://127.0.0.1:{{db_port}}/{{db_name}}{}",
-                address.options
-            );
-            found.env.insert(name.into(), url);
-            found.database = Some(address.url(file)?);
-            return Ok(());
-        }
-    }
-    Ok(())
-}
-
-struct Address {
-    scheme: String,
-    /// With the password and the `@`.
-    user: String,
-    host: String,
-    /// With the colon.
-    port: String,
-    database: String,
-    /// With the question mark.
-    options: String,
-}
-
-impl Address {
-    fn from_url(url: &str) -> Option<Self> {
-        let parts = Regex::new(
-            r"^(postgres(?:ql)?(?:\+\w+)?://)([^@/]*@)?([^:/?@]*)(:\d+)?/([^?]+)(\?.*)?$",
-        );
-        let parts = parts.unwrap().captures(url)?;
-        let part = |index| {
-            parts
-                .get(index)
-                .map_or("", |part| part.as_str())
-                .to_string()
-        };
-        Some(Self {
-            scheme: part(1),
-            user: part(2),
-            host: part(3),
-            port: part(4),
-            database: part(5),
-            options: part(6),
-        })
-    }
-
-    /// `place` is where the address comes from.
-    fn url(&self, place: &str) -> Result<String> {
-        let Self {
-            user,
-            host,
-            port,
-            database,
-            ..
-        } = self;
-        if !["localhost", "127.0.0.1"].contains(&host.as_str()) {
-            bail!(
-                "the database in {place} runs on {host}, and backend-checker needs one on this machine"
-            );
-        }
-        Ok(format!("postgresql://{user}{host}{port}/{database}"))
-    }
-}
-
-fn login(user: &str, password: &str) -> String {
-    format!("{}:{}@", percent_encode(user), percent_encode(password))
-}
-
-/// Reads `.properties` and YAML, where a value is often `${NAME:default}`.
-fn spring_address(text: &str, variables: &HashMap<String, String>) -> Option<Address> {
-    let url = Regex::new(
-        r#"(?m)^[^#\n]*jdbc:postgresql://([^:/?\s]+)(:\d+)?/([^?\s"'}]+)(\?[^\s"'}]*)?"#,
-    );
-    let url = url.unwrap().captures(text)?;
-    let after = |name: &str| {
-        let line =
-            format!(r#"(?m)^\s*(?:spring\.datasource\.)?{name}\s*[=:]\s*["']?(.*?)["']?\s*$"#);
-        let line = Regex::new(&line).unwrap().captures(text)?;
-        let value = line[1].to_string();
-        let Some(inside) = value
-            .strip_prefix("${")
-            .and_then(|rest| rest.strip_suffix('}'))
-        else {
-            return Some(value);
-        };
-        let (name, default) = inside.split_once(':').unwrap_or((inside, ""));
-        Some(variables.get(name).cloned().unwrap_or(default.into()))
-    };
-    let part = |index| url.get(index).map_or("", |part| part.as_str()).to_string();
-    Some(Address {
-        scheme: "jdbc:postgresql://".into(),
-        user: login(&after("username")?, &after("password").unwrap_or_default()),
-        host: part(1),
-        port: part(2),
-        database: part(3),
-        options: part(4),
-    })
-}
-
-fn read_env(text: &str) -> HashMap<String, String> {
-    let line = Regex::new(r"^\s*(?:export\s+)?(\w+)\s*=\s*(.*?)\s*$").unwrap();
-    let reference = Regex::new(r"\$\{(\w+)\}").unwrap();
-    let mut variables = HashMap::<String, String>::new();
-    // Values can use others from further down.
-    let mut raw = Vec::new();
-    for line in text.lines().filter_map(|text| line.captures(text)) {
-        let value = &line[2];
-        let quote = value.chars().next().filter(|c| ['"', '\''].contains(c));
-        let value = match quote {
-            Some(quote) => value[1..].split(quote).next().unwrap_or_default(),
-            None => value.split(" #").next().unwrap_or_default().trim_end(),
-        };
-        variables.insert(line[1].into(), value.into());
-        raw.push((line[1].to_string(), value.to_string()));
-    }
-    for (name, value) in raw {
-        let value = reference.replace_all(&value, |found: &regex::Captures| {
-            variables.get(&found[1]).cloned().unwrap_or_default()
-        });
-        variables.insert(name, value.into());
-    }
-    variables
-}
-
 impl Found {
     fn to_toml(&self) -> String {
         let quoted = |text: &str| toml::Value::from(text).to_string();
@@ -510,35 +302,5 @@ impl Found {
             text += &format!("\n[database]\nurl = {}\n", quoted(url));
         }
         text
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reads_addresses_from_env_files() {
-        let text = "export PASSWORD='a#b' # local\nDATABASE_URL=\"postgresql+psycopg://app:${PASSWORD}@localhost/shop?schema=public\"\n";
-        let address = Address::from_url(&read_env(text)["DATABASE_URL"]).unwrap();
-        assert_eq!(
-            address.url(".env").unwrap(),
-            "postgresql://app:a#b@localhost/shop"
-        );
-        assert_eq!(address.options, "?schema=public");
-        let shared = Address::from_url("postgres://app@db.example.com:5432/shop").unwrap();
-        assert!(shared.url(".env").is_err());
-        assert!(Address::from_url("mysql://app@localhost/shop").is_none());
-    }
-
-    #[test]
-    fn reads_addresses_from_spring_settings() {
-        let properties = "spring.datasource.url=${DB_URL:jdbc:postgresql://localhost:5433/shop}\nspring.datasource.username=${DB_USER:app}\nspring.datasource.password=p@ss\n";
-        let yaml = "spring:\n  datasource:\n    url: \"jdbc:postgresql://localhost:5433/shop\"\n    username: app\n    password: p@ss\n";
-        for text in [properties, yaml] {
-            let address = spring_address(text, &HashMap::new()).unwrap();
-            let url = address.url("the settings").unwrap();
-            assert_eq!(url, "postgresql://app:p%40ss@localhost:5433/shop");
-        }
     }
 }
