@@ -355,6 +355,7 @@ mod tests {
 
     fn changed(request: &str, changes: &[Difference]) -> Changed {
         Changed {
+            index: 0,
             request: request.into(),
             changes: changes.to_vec(),
             missing: Vec::new(),
