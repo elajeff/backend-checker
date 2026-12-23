@@ -42,7 +42,7 @@ pub struct Changed {
     pub missing: Vec<String>,
 }
 
-/// A request that took longer than in both runs of the old version.
+/// A request that took longer than in every run of the old version.
 pub struct Slower {
     pub request: String,
     pub old: Duration,
@@ -105,8 +105,8 @@ pub fn changed(settings: &Settings, old: &Run, new: &Run, unchanged: [&Run; 2]) 
 }
 
 /// The requests that took three times as long and 100 ms longer in every run of the new version
-/// than in both runs of the old one. A busy computer can do less than that to unchanged code.
-pub fn slower(settings: &Settings, old: [&Run; 2], new: &[&Run]) -> Vec<Slower> {
+/// than in every run of the old one. A busy computer can do less than that to unchanged code.
+pub fn slower(settings: &Settings, old: &[&Run], new: &[&Run]) -> Vec<Slower> {
     let mut slower = Vec::<Slower>::new();
     for (index, request) in settings.sent().enumerate() {
         let time = |run: &&Run| run.times.get(index).copied();
