@@ -43,10 +43,6 @@ pub fn check_out(
         version.is_ok_and(|version| version == tree)
     };
     let copy = copies.iter().find(has_tree).unwrap_or(&copies[0]).clone();
-    if !copy.exists() {
-        fs::create_dir(&copy)?;
-        git(&copy, &["init", "--quiet"])?;
-    }
     // `clone --shared` sets this too, but copies the objects instead if the project is a shallow
     // clone, and then later commits are missing.
     let args = [
@@ -56,12 +52,14 @@ pub fn check_out(
         "objects",
     ];
     let objects = git(project, &args)?;
-    let alternates = copy.join(".git/objects/info/alternates");
-    fs::write(alternates, objects + "\n")?;
-    git(
-        &copy,
-        &["checkout", "--quiet", "--force", "--detach", &commit],
-    )?;
+    if fill(&copy, &objects, &commit).is_err() {
+        // Such as after a cleanup tool has deleted the empty folders in it.
+        if copy.exists() {
+            fs::remove_dir_all(&copy)
+                .with_context(|| format!("can't delete {}", copy.display()))?;
+        }
+        fill(&copy, &objects, &commit)?;
+    }
 
     let folder = copy.join(subfolder);
     for path in share {
@@ -69,6 +67,18 @@ pub fn check_out(
     }
     fs::write(copy.join(".git").join(VERSION), tree)?;
     Ok(folder)
+}
+
+fn fill(copy: &Path, objects: &str, commit: &str) -> Result<()> {
+    if !copy.exists() {
+        fs::create_dir(copy)?;
+        git(copy, &["init", "--quiet"])?;
+    }
+    let alternates = copy.join(".git/objects/info/alternates");
+    fs::write(alternates, format!("{objects}\n"))?;
+    let checkout = ["checkout", "--quiet", "--force", "--detach", commit];
+    git(copy, &checkout)?;
+    Ok(())
 }
 
 /// Builds the version in `folder`, unless it's a copy from `check_out` that's already built.
