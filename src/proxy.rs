@@ -18,7 +18,6 @@ pub enum Moment {
     Idle,
     /// Answering this one. The first is 0.
     Request(usize),
-    AfterLastRequest,
 }
 
 /// Statements between two points where the connection was outside a transaction.

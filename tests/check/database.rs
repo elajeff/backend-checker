@@ -179,6 +179,26 @@ fn shows_a_removed_query_that_came_late_before() {
 
 #[test]
 #[ignore = "needs TEST_DATABASE_URL"]
+fn waits_for_queries_after_the_last_answer() {
+    let routes = r#"{
+        "GET /health": { "status": 200 },
+        "POST /notes": { "status": 201, "late": true, "after": ["SELECT title FROM notes"] }
+    }"#;
+    let project = Project::new("last", "[[request]]\nsend = \"POST /notes\"\n", routes);
+    add_database(&project, "bc_last");
+    let edited = routes.replace(r#", "after": ["SELECT title FROM notes"]"#, "");
+    project.write("routes.json", &edited);
+
+    let output = project.check();
+    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    assert_eq!(
+        text,
+        "POST /notes\n  -1x SELECT title FROM notes\n\n1 of 1 requests changed\n"
+    );
+}
+
+#[test]
+#[ignore = "needs TEST_DATABASE_URL"]
 fn finds_no_changes_in_unchanged_code() {
     let routes = r#"{
         "background": "DELETE FROM notes WHERE title = 'old'",
