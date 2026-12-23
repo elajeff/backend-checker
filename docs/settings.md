@@ -33,6 +33,8 @@ The last commit is checked out in `.git/backend-checker`. Folders in `share` are
 
 A version that's still built from the last check isn't built again. It is if the `build` command or something in `share` has changed.
 
+Once the file is complete, change something a request returns and run a check. If it says 0 changed, the edit doesn't get into the build. In the RealWorld API, `nx build` took the old output from its cache, and `nx build --skip-nx-cache` fixed that.
+
 ## `[database]`
 
 | Key | Meaning |
