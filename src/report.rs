@@ -1,22 +1,6 @@
 use std::collections::BTreeSet;
-use std::time::Duration;
 
-use crate::compare::{Difference, Kind, cut_at};
-
-/// A request and what it did differently.
-pub struct Changed {
-    pub request: String,
-    pub changes: Vec<Difference>,
-    /// Values the request needs that only the new version's answers didn't have.
-    pub missing: Vec<String>,
-}
-
-/// A request that took longer than in both runs of the old version.
-pub struct Slower {
-    pub request: String,
-    pub old: Duration,
-    pub new: Duration,
-}
+use crate::compare::{Changed, Difference, Kind, Slower, cut_at};
 
 const MOST_ENTRIES: usize = 10;
 /// These get one line each.

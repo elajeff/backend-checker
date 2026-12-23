@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 
+use crate::check;
 use crate::checkout::{self, git};
 use crate::edits::Edits;
 use crate::report;
@@ -120,7 +121,7 @@ fn check(folder: &Path) -> Result<Option<String>> {
         let before = checkout::check_out(&project, &old, &settings.app.share, None)?;
         let after = checkout::check_out(&project, &new, &settings.app.share, Some(&before))?;
         let edits = Edits::between(&project, &old, &new, &settings.app.watch)?;
-        let result = crate::compare_versions(&settings, &project, &before, &after, &edits)?;
+        let result = check::compare_versions(&settings, &project, &before, &after, &edits)?;
         if result.is_different() {
             let text = |full| {
                 report::text(&result.changed, result.sent, full) + &report::slower(&result.slower)

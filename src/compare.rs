@@ -1,10 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::time::Duration;
 
 use serde_json::Value;
 
 use crate::proxy::{Statement, Transaction};
 use crate::requests::Answer;
 use crate::run::{IDLE, READY_CHECK, Run, STARTUP};
+use crate::settings::Settings;
 use crate::sql;
 use crate::values::{self, Values};
 
@@ -34,6 +36,21 @@ pub struct Difference {
     pub text: String,
 }
 
+/// A request and what it did differently.
+pub struct Changed {
+    pub request: String,
+    pub changes: Vec<Difference>,
+    /// Values the request needs that only the new version's answers didn't have.
+    pub missing: Vec<String>,
+}
+
+/// A request that took longer than in both runs of the old version.
+pub struct Slower {
+    pub request: String,
+    pub old: Duration,
+    pub new: Duration,
+}
+
 impl Difference {
     /// `change` is ` is new` or ` is gone`, or empty if only the value is different.
     fn new(place: &str, change: &str, text: String) -> Self {
@@ -50,8 +67,75 @@ impl Difference {
     }
 }
 
+/// What `new` did differently, without what also differs between the two runs in `unchanged`.
+pub fn changed(settings: &Settings, old: &Run, new: &Run, unchanged: [&Run; 2]) -> Vec<Changed> {
+    let [first, second] = unchanged;
+    let background = background(unchanged, &[first, second, old, new]);
+    let fixed = values::shared_ids(first, second);
+    let noise = runs(first, second, &fixed, &background);
+    let found = runs(old, new, &fixed, &background);
+    // What changes by itself, such as a password hash, the time an answer took or the order of a
+    // set, does so in every request, and it can still be the same twice in one of them.
+    let is_random = |change: &&Difference| {
+        matches!(change.kind, Kind::Value { .. } | Kind::Header | Kind::Order)
+    };
+    let random: HashSet<_> = noise
+        .iter()
+        .flatten()
+        .filter(is_random)
+        .map(|change| change.place.clone())
+        .collect();
+    let mut changed = Vec::new();
+    let answers = old.answers.iter().zip(&new.answers);
+    for (((request, mut changes), noise), (old, new)) in
+        settings.sent().zip(found).zip(noise).zip(answers)
+    {
+        changes.retain(|change| {
+            noise.iter().all(|other| other.place != change.place) && !random.contains(&change.place)
+        });
+        if !changes.is_empty() {
+            let mut missing = new.made_up.clone();
+            missing.retain(|name| !old.made_up.contains(name));
+            changed.push(Changed {
+                request: request.label(),
+                changes,
+                missing,
+            });
+        }
+    }
+    changed
+}
+
+/// The requests that took three times as long and 100 ms longer in every run of the new version
+/// than in both runs of the old one. A busy computer can do less than that to unchanged code.
+pub fn slower(settings: &Settings, old: [&Run; 2], new: &[&Run]) -> Vec<Slower> {
+    let mut slower = Vec::<Slower>::new();
+    for (index, request) in settings.sent().enumerate() {
+        let time = |run: &&Run| run.times.get(index).copied();
+        let old = old.iter().filter_map(time).max();
+        let new_time = new.iter().filter_map(time).min();
+        let (Some(old), Some(new_time)) = (old, new_time) else {
+            break;
+        };
+        let request = request.label();
+        let is_slower = new_time > old * 3 && new_time > old + Duration::from_millis(100);
+        // One without an answer is a change already, and one that's repeated is listed once.
+        if is_slower
+            && new[0].answers[index].status.is_some()
+            && slower.iter().all(|other| other.request != request)
+        {
+            slower.push(Slower {
+                request,
+                old,
+                new: new_time,
+            });
+        }
+    }
+    slower
+}
+
 /// What each request did differently in two runs. `fixed` are ids that have to stay the same.
-pub fn runs(
+fn runs(
     old: &Run,
     new: &Run,
     fixed: &HashSet<String>,
@@ -80,7 +164,7 @@ pub fn runs(
 
 /// First statements of the transactions that run while nothing is asked, at startup, or at another
 /// request each time. `unchanged` are two runs of the same version.
-pub fn background(unchanged: [&Run; 2], runs: &[&Run]) -> HashSet<String> {
+fn background(unchanged: [&Run; 2], runs: &[&Run]) -> HashSet<String> {
     let first_during = |request| -> HashSet<String> {
         runs.iter()
             .flat_map(|run| &run.transactions)

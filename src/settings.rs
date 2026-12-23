@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs;
+use std::iter;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -144,6 +145,12 @@ impl Settings {
             }
         }
         Ok(settings)
+    }
+
+    /// Every request as often as it's sent.
+    pub fn sent(&self) -> impl Iterator<Item = &Request> {
+        let requests = self.requests.iter();
+        requests.flat_map(|request| iter::repeat_n(request, request.repeat as usize))
     }
 
     /// The folder of the app, for settings loaded from `config`.

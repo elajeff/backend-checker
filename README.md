@@ -239,7 +239,8 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 
 | Path | Contents |
 | --- | --- |
-| `src/main.rs` | Options, and running the versions side by side |
+| `src/main.rs` | Options |
+| `src/check.rs` | Running the versions side by side, and printing what came out |
 | `src/settings.rs` | The settings file |
 | `src/find.rs` | Going through the commits to find a change |
 | `src/auto.rs`, `src/switch.rs` | Checking after an AI edit, and turning that on and off |
