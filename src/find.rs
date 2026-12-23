@@ -66,12 +66,11 @@ pub fn find(config: &Path, since: &str, full: bool) -> Result<bool> {
         broken: HashSet::new(),
         full,
     };
-    if search.changed(&old, &new).is_empty() {
+    let has_changed = search.between(since, &old, &commits, &new)?;
+    if !has_changed {
         println!("Nothing changed since {since}.");
-        return Ok(false);
     }
-    search.between(&old, &commits, &new)?;
-    Ok(true)
+    Ok(has_changed)
 }
 
 /// The commits after `since`, oldest first, and then the edits that aren't committed.
@@ -114,15 +113,26 @@ impl Search<'_> {
         compare::changed(self.settings, old, new, self.unchanged)
     }
 
-    /// `old` ran just before the first of `commits`, and `new` is the last of them.
-    fn between(&mut self, old: &Run, commits: &[Commit], new: &Run) -> Result<()> {
-        let changed = self.changed(old, new);
+    /// `old` is a run of `since`, the commit just before `commits`, and `new` is a run of the last
+    /// of them. Returns whether any of them changed something.
+    fn between(&mut self, since: &str, old: &Run, commits: &[Commit], new: &Run) -> Result<bool> {
+        let mut changed = self.changed(old, new);
         if changed.is_empty() {
-            return Ok(());
+            return Ok(false);
         }
         if let Some((index, middle)) = self.run_middle(&commits[..commits.len() - 1])? {
-            self.between(old, &commits[..=index], &middle)?;
-            return self.between(&middle, &commits[index + 1..], new);
+            let first = self.between(since, old, &commits[..=index], &middle)?;
+            let second = self.between(&commits[index].id, &middle, &commits[index + 1..], new)?;
+            return Ok(first || second);
+        }
+        if compare::has_moved(&changed) {
+            let last = &commits[commits.len() - 1];
+            eprintln!("Running {} and the one before it again", last.title);
+            let again = self.changed(&self.run(since)?, &self.run(&last.id)?);
+            compare::confirm(&mut changed, &again);
+            if changed.is_empty() {
+                return Ok(false);
+            }
         }
         if commits.len() > 1 {
             println!("One of these, since only the last one runs:");
@@ -132,7 +142,14 @@ impl Search<'_> {
         }
         let report = report::text(&changed, old.answers.len(), self.full);
         println!("\n{report}");
-        Ok(())
+        Ok(true)
+    }
+
+    fn run(&self, commit: &str) -> Result<Run> {
+        let app = &self.settings.app;
+        let folder = checkout::check_out(&self.project, commit, &app.share, None)?;
+        checkout::build(app, &folder)?;
+        Run::new(self.settings, self.database, &folder, "old", &Lines::new())
     }
 
     /// Runs the commit closest to the middle that works. Returns its index too.
@@ -145,13 +162,7 @@ impl Search<'_> {
                 continue;
             }
             eprintln!("Running {}", commit.title);
-            let app = &self.settings.app;
-            let folder = checkout::check_out(&self.project, &commit.id, &app.share, None)?;
-            let run = checkout::build(app, &folder).and_then(|()| {
-                let nothing = Lines::new();
-                Run::new(self.settings, self.database, &folder, "old", &nothing)
-            });
-            match run {
+            match self.run(&commit.id) {
                 Ok(run) => {
                     print_stopped(self.settings, &commit.title, &run);
                     return Ok(Some((index, run)));

@@ -70,6 +70,27 @@ GET /items
 }
 
 #[test]
+#[ignore = "needs TEST_DATABASE_URL"]
+fn does_not_blame_a_commit_for_a_query_that_came_late() {
+    let routes = r#"{
+        "GET /health": { "status": 200 },
+        "POST /notes": { "status": 201, "after": ["SELECT title FROM notes"] }
+    }"#;
+    let requests = "[[request]]\nsend = \"POST /notes\"\n[[request]]\nsend = \"GET /health\"\n";
+    let project = Project::new("late", requests, routes);
+    database::add_database(&project, "bc_late");
+    project.git("tag start");
+    let late = routes.replace("201, ", "201, \"late_once\": true, ");
+    project.write("routes.json", &late);
+    project.git("-c user.name=test -c user.email=test@example.com commit --quiet -a -m late");
+
+    let output = project.run(&["find", "start"]);
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(text, "Nothing changed since start.\n");
+    assert_eq!(output.status.code(), Some(0));
+}
+
+#[test]
 fn finds_new_commits_in_a_shallow_clone() {
     let project = Project::new("shallow", HEALTH, r#"{ "GET /health": { "status": 200 } }"#);
     // Git writes the commits a clone doesn't have the parents of into this file.
