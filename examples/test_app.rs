@@ -3,15 +3,17 @@
 //!
 //! { "GET /health": { "status": 200, "body": {} } }
 //!
-//! `sql` is a list of statements to run, and the rows a SELECT returns become the body.
-//! `background` is a statement to run all the time. The port goes into `port.txt`, and
-//! replaces `{port}` in the routes, for values that are different on every start. `{folder}` is
-//! replaced by the folder it runs in. `needs` is text the request has to contain, or it gets a 401.
-//! `cookie` sets a cookie. Status 0 closes the connection without an answer, and `hang` leaves it
-//! open. `wait` is how many milliseconds an answer takes.
+//! `sql` is a list of statements to run, and the rows a SELECT returns become the body. The ones in
+//! `after` run after the answer, and with `late_once` that takes 100 ms the first time.
+//! `background` is a statement to run all the time. The port goes into `port.txt`, and replaces
+//! `{port}` in the routes, for values that are different on every start. `{folder}` is replaced by
+//! the folder it runs in. `needs` is text the request has to contain, or it gets a 401. `cookie`
+//! sets a cookie. Status 0 closes the connection without an answer, and `hang` leaves it open.
+//! `wait` is how many milliseconds an answer takes.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::path::Path;
 use std::time::Duration;
 
 use postgres::{Client, NoTls, SimpleQueryMessage};
@@ -44,7 +46,7 @@ fn main() {
     }
 }
 
-fn answer(stream: TcpStream, routes: &Value, database: Option<&mut Client>) {
+fn answer(stream: TcpStream, routes: &Value, mut database: Option<&mut Client>) {
     let mut reader = BufReader::new(stream);
     let mut head = Vec::new();
     loop {
@@ -85,16 +87,20 @@ fn answer(stream: TcpStream, routes: &Value, database: Option<&mut Client>) {
         return;
     }
     let cookie = route["cookie"].as_str().unwrap_or("none=");
-    let body = match (database, route["sql"].as_array()) {
-        (Some(database), Some(statements)) => rows(database, statements).to_string(),
-        _ => route["body"].to_string(),
-    };
+    let mut run = |statements: &Value| Some(rows(database.as_deref_mut()?, statements.as_array()?));
+    let rows = run(&route["sql"]);
+    let body = rows.as_ref().unwrap_or(&route["body"]).to_string();
     write!(
         reader.into_inner(),
         "HTTP/1.1 {status} X\r\nset-cookie: {cookie}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
         body.len()
     )
     .unwrap();
+    if route["late_once"] == true && !Path::new("late.txt").exists() {
+        std::fs::write("late.txt", "").unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    run(&route["after"]);
 }
 
 /// Reads with a plain query and writes with a prepared statement, to cover both protocols.
