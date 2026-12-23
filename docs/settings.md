@@ -58,7 +58,7 @@ Requests are sent in the order they're written.
 | `save` | Values to keep from the JSON answer. `save = { note = "items.0.id" }` keeps the `id` of the first item as `{note}` |
 | `repeat` | How often to send it. Sending a write twice shows what happens to duplicates |
 
-A saved `{name}` works in `send`, `body`, `form` and headers. If the old version's answer doesn't contain a value to save, the requests that use it are sent with a made-up one. The report says so, and the exit code is 2 if nothing else changed.
+A saved `{name}` works in `send`, `body`, `form` and headers. If the old version's answer doesn't contain a value to save, the requests that use it are sent with a made-up one. The report says so, and the exit code is 2 if nothing else changed. If only the new version's answer doesn't contain it, those requests are listed at the end of the report without their changes.
 
 ## Recording
 

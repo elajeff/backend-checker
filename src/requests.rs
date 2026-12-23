@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
@@ -25,6 +25,8 @@ pub struct Answer {
     pub body: String,
     /// Names from `save` that weren't in the answer.
     pub not_saved: Vec<String>,
+    /// Names in the request that an earlier answer should have had.
+    pub made_up: Vec<String>,
 }
 
 impl Answer {
@@ -42,6 +44,7 @@ pub struct Session<'a> {
     pub users: BTreeMap<String, User>,
     agent: ureq::Agent,
     pub saved: HashMap<String, String>,
+    not_saved: BTreeSet<String>,
     cookies: HashMap<String, BTreeMap<String, String>>,
 }
 
@@ -59,6 +62,7 @@ impl<'a> Session<'a> {
             users,
             agent,
             saved: HashMap::new(),
+            not_saved: BTreeSet::new(),
             cookies: HashMap::new(),
         }
     }
@@ -137,6 +141,7 @@ impl<'a> Session<'a> {
                         headers,
                         body: String::from_utf8_lossy(&body).into(),
                         not_saved: Vec::new(),
+                        made_up: Vec::new(),
                     },
                     Err(error) => broken(error.to_string()),
                 }
@@ -147,6 +152,7 @@ impl<'a> Session<'a> {
                 return Err(error).with_context(|| format!("can't send {}", request.send));
             }
         };
+        answer.made_up = self.made_up(request);
         self.save(request, &mut answer);
         // Error messages and links can contain the port, which differs between the versions.
         let port = self.url.rsplit(':').next().unwrap_or_default();
@@ -159,15 +165,37 @@ impl<'a> Session<'a> {
         Ok(answer)
     }
 
+    /// The names in the request that weren't in the answers so far.
+    fn made_up(&self, request: &Request) -> Vec<String> {
+        let user = request.user.as_ref().and_then(|name| self.users.get(name));
+        let headers = user.iter().flat_map(|user| user.headers.values());
+        let form = request.form.iter().flat_map(|form| form.values());
+        let mut texts: Vec<_> = headers
+            .chain(form)
+            .chain(request.headers.values())
+            .cloned()
+            .collect();
+        texts.push(request.send.clone());
+        texts.extend(request.body.as_ref().map(|body| body.to_string()));
+        let is_used = |name: &&String| {
+            texts
+                .iter()
+                .any(|text| text.contains(&format!("{{{name}}}")))
+        };
+        self.not_saved.iter().filter(is_used).cloned().collect()
+    }
+
     fn save(&mut self, request: &Request, answer: &mut Answer) {
         let body: Value = serde_json::from_str(&answer.body).unwrap_or_default();
         for (name, path) in &request.save {
             let found = body.pointer(&format!("/{}", path.replace('.', "/")));
+            self.not_saved.remove(name);
             let value = match found {
                 Some(Value::String(text)) => text.clone(),
                 Some(value) if !value.is_null() => value.to_string(),
                 _ => {
                     answer.not_saved.push(name.clone());
+                    self.not_saved.insert(name.clone());
                     // Later requests still go out, so a changed version can be compared to the end.
                     format!("missing-{name}")
                 }
@@ -239,6 +267,7 @@ fn broken(reason: String) -> Answer {
         headers: Vec::new(),
         body: reason,
         not_saved: Vec::new(),
+        made_up: Vec::new(),
     }
 }
 

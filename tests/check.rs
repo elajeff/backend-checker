@@ -249,6 +249,37 @@ fn compares_with_the_last_commit() {
 }
 
 #[test]
+fn names_requests_that_miss_a_value_of_the_new_version() {
+    let requests = "[[request]]\nsend = \"POST /notes\"\nsave = { note = \"id\" }\n[[request]]\nsend = \"GET /notes/{note}\"\n";
+    let routes = r#"{
+        "GET /health": { "status": 200 },
+        "POST /notes": { "status": 201, "body": { "id": 7 } },
+        "GET /notes/7": { "status": 200 }
+    }"#;
+    let project = Project::new("missing-new-value", requests, routes);
+    project.write(
+        "routes.json",
+        &routes.replace(r#"201, "body": { "id": 7 }"#, r#"500, "body": "broken""#),
+    );
+    let text = String::from_utf8(project.check().stdout).unwrap();
+    assert_eq!(
+        text,
+        "\
+POST /notes
+  status 201 -> 500
+  answer: {\"id\":7} -> \"broken\"
+
+The new answers don't have note, so these couldn't be compared:
+  GET /notes/{note}
+
+2 of 2 requests changed
+
+Add --full to see every change.
+"
+    );
+}
+
+#[test]
 fn goes_on_when_a_value_is_missing() {
     let requests = "[[request]]\nsend = \"POST /notes\"\nsave = { note = \"id\" }\n[[request]]\nsend = \"GET /notes/{note}\"\n[[request]]\nsend = \"GET /items\"\n";
     let routes = r#"{

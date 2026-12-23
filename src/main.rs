@@ -267,14 +267,20 @@ fn changed_requests(
         .map(|change| change.place.clone())
         .collect();
     let mut changed = Vec::new();
-    for ((request, mut changes), noise) in sent(settings).zip(found).zip(noise) {
+    let answers = old.answers.iter().zip(&new.answers);
+    for (((request, mut changes), noise), (old, new)) in
+        sent(settings).zip(found).zip(noise).zip(answers)
+    {
         changes.retain(|change| {
             noise.iter().all(|other| other.place != change.place) && !random.contains(&change.place)
         });
         if !changes.is_empty() {
+            let mut missing = new.made_up.clone();
+            missing.retain(|name| !old.made_up.contains(name));
             changed.push(report::Changed {
                 request: request.label(),
                 changes,
+                missing,
             });
         }
     }
