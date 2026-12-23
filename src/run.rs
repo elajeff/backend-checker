@@ -112,6 +112,8 @@ impl Run {
                 let _ = stop.recv();
             }
         }
+        // Java tells which lines ran from another thread, so that can come after the answer.
+        sleep(AFTER_ANSWER);
         drop(app);
         let followed = follower.finish();
 
