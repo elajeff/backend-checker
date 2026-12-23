@@ -446,6 +446,21 @@ fn shares_files_that_are_not_in_git() {
 }
 
 #[test]
+fn makes_a_damaged_copy_again() {
+    let project = Project::new("damaged", "share = [\"packages\"]\n", &item_routes(200));
+    fs::create_dir(project.0.join("packages")).unwrap();
+    project.write("packages/one.txt", "1");
+    assert!(project.check().status.success());
+    let copy = project.0.join(".git/backend-checker/a");
+    fs::remove_dir_all(copy.join(".git/refs")).unwrap();
+    let output = project.check();
+    let text = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{text}");
+    // The copy has a link to it.
+    assert!(project.0.join("packages/one.txt").exists());
+}
+
+#[test]
 fn records_requests() {
     let routes = r#"{
         "GET /health": { "status": 200 },
