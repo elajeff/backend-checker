@@ -116,10 +116,10 @@ impl App {
 
 impl Settings {
     /// Has to live longer than the copies made from it.
-    pub fn open_database(&self) -> Result<Option<Source>> {
+    pub fn open_database(&self, project: &Path) -> Result<Option<Source>> {
         let database = self.database.as_ref();
         database
-            .map(|database| Source::open(&database.url))
+            .map(|database| Source::open(&database.url, project))
             .transpose()
     }
 

@@ -3,6 +3,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use postgres::{Client, NoTls};
@@ -1099,7 +1100,9 @@ fn gives_each_version_its_own_copy_of_the_database() {
     let requests =
         "[[request]]\nsend = \"POST /notes\"\nrepeat = 2\n\n[[request]]\nsend = \"GET /notes\"\n";
     let project = Project::new("copies", requests, routes);
-    let mut postgres = add_database(&project, "bc_copies");
+    // Postgres cuts names off at 63 bytes.
+    let name = "bc_copies_of_a_database_with_a_name_that_is_nearly_too_long";
+    let mut postgres = add_database(&project, name);
     project.write(
         "routes.json",
         &routes.replace("SELECT title FROM notes", "SELECT id FROM notes"),
@@ -1123,15 +1126,41 @@ Add --full to see every change.
 
     // Such as a dev server that's running.
     let server = std::env::var("TEST_DATABASE_URL").unwrap();
-    let mut connected = Client::connect(&format!("{server}/bc_copies"), NoTls).unwrap();
+    let mut connected = Client::connect(&format!("{server}/{name}"), NoTls).unwrap();
     let add = "INSERT INTO notes (title) VALUES ('b')";
     connected.batch_execute(add).unwrap();
     let output = project.check();
     let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
     assert!(text.contains("0.0: \"b\" -> \"1\""), "{text}");
 
-    let copies = "SELECT 1 FROM pg_database WHERE datname LIKE 'bc_copies_%'";
+    let copies = "SELECT 1 FROM pg_database WHERE datname LIKE 'bc_copies_%_backend_checker_%'";
     assert!(postgres.query(copies, &[]).unwrap().is_empty());
+}
+
+#[test]
+#[ignore = "needs TEST_DATABASE_URL"]
+fn checks_two_folders_with_the_same_database() {
+    let routes = r#"{
+        "GET /health": { "status": 200 },
+        "POST /notes": { "status": 201, "sql": ["INSERT INTO notes (title) VALUES ('a')"] },
+        "GET /notes": { "status": 200, "sql": ["SELECT id FROM notes"] }
+    }"#;
+    let requests =
+        "[[request]]\nsend = \"POST /notes\"\nrepeat = 20\n\n[[request]]\nsend = \"GET /notes\"\n";
+    let folders = ["one", "two"].map(|name| Project::new(name, requests, routes));
+    for project in &folders {
+        add_database(project, "bc_two_folders");
+    }
+    let outputs = thread::scope(|scope| {
+        let checks = folders
+            .each_ref()
+            .map(|project| scope.spawn(|| project.check()));
+        checks.map(|check| check.join().unwrap())
+    });
+    for output in outputs {
+        let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+        assert_eq!(text, "0 of 21 requests changed\n");
+    }
 }
 
 #[test]

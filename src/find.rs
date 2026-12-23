@@ -43,7 +43,7 @@ pub fn find(config: &Path, since: &str, full: bool) -> Result<bool> {
     let old_folder = checkout::check_out(&project, since, share, None)?;
     let new_folder = checkout::check_out(&project, &last.id, share, Some(&old_folder))?;
     eprintln!("Running {since} and {}", last.title);
-    let database = settings.open_database()?;
+    let database = settings.open_database(&project)?;
     let [old, again, new] = crate::run_versions(
         &settings,
         database.as_ref(),
