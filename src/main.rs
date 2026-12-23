@@ -41,8 +41,10 @@ Usage: backend-checker [options]
        backend-checker find <commit> [options]
        backend-checker auto [on|off] [--here]
        backend-checker init
+       backend-checker settings
 
   init                write a settings file for the backend in this folder
+  settings            print what can be in that file, and how to write requests
   record <port>       listen on the port your app normally uses and add the requests
                       it gets to the settings file
   find <commit>       go through the commits after this one and name the ones that
@@ -90,6 +92,10 @@ fn run() -> Result<u8> {
                 );
             }
             "init" => init = true,
+            "settings" => {
+                println!("{}", include_str!("../docs/settings.md"));
+                return Ok(0);
+            }
             "find" => find_since = Some(args.next().context("find needs a commit")?),
             "auto" => {
                 let (word, place) = (args.next(), args.next());
@@ -202,7 +208,7 @@ fn compare_versions(
     if settings.requests.is_empty() {
         bail!(
             "the settings file has no requests yet. Record some with `backend-checker record <port>`, \
-             or write them as in https://github.com/elajeff/backend-checker/blob/main/docs/settings.md#request"
+             or write them yourself. `backend-checker settings` says how"
         );
     }
     let database = settings.open_database()?;

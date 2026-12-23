@@ -93,6 +93,8 @@ app and press Enter:
 
   backend-checker record <port>
 
+Or ask your AI to write them. `backend-checker settings` tells it how.
+
 Then run `backend-checker` after an edit, or `backend-checker auto on` to have it run after every \
 AI edit.",
         config.display()
@@ -222,7 +224,7 @@ fn find_backend(folder: &Path, above: &[String]) -> Result<Found> {
     }
     bail!(
         "can't tell how the backend in {} starts. Run this in the backend's own folder, or write \
-         the settings yourself: https://github.com/elajeff/backend-checker#running-it",
+         the file yourself. `backend-checker settings` says how",
         folder.display()
     )
 }
