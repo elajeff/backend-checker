@@ -73,7 +73,7 @@ url = "postgresql://app:app@localhost:5432/app"
 
 `{port}`, `{db_port}` and `{db_name}` are filled in for each version. `init` knows Spring Boot with Maven, FastAPI, Flask and Node projects with a start script. For anything else, or if your project does it another way, write the file yourself. Every setting is in [docs/settings.md](docs/settings.md).
 
-Stop your dev server and record some requests on the port it normally uses:
+Then it needs some requests. Stop your dev server and record them on the port it normally uses:
 
 ```sh
 backend-checker record 8000
@@ -106,6 +106,12 @@ backend-checker
 It exits with 0 if nothing changed, 1 if something did and 2 on an error or if an answer lacks a value it has to save.
 
 A change that many requests have in common is printed once, with the values of the first one. If a request fails after the edit, the later ones that need its id or token are only named, since they'd fail whatever the edit did to them. `--full` prints every change of every request.
+
+### Letting an AI set it up
+
+I gave Claude the RealWorld API and this: "Set up backend-checker in this project. It's already installed, see backend-checker --help. The database is running." It ran `init`, corrected the build and start commands, and wrote 64 requests for two users from the code of the routes. Then it changed a status code to see if the check finds it. That took four minutes.
+
+`backend-checker settings` prints [docs/settings.md](docs/settings.md), so it doesn't need to look for the format.
 
 ### Lines your requests don't reach
 
