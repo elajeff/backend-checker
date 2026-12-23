@@ -12,12 +12,18 @@ use crate::edits::{Followed, Lines};
 use crate::follow::Follower;
 use crate::proxy::{Moment, Proxy, Transaction};
 use crate::requests::{Answer, Session};
-use crate::settings::Settings;
+use crate::settings::{Request, Settings};
 
-/// Some apps still send statements after they've answered. They belong to that request.
-const AFTER_ANSWER: Duration = Duration::from_millis(50);
-/// On a busy computer that can take longer. A check would need a minute more if it waited this long
-/// after every request, so it only does for the last one and where two runs differ.
+/// Some apps still send statements after they've answered. They belong to that request, so the next
+/// one waits until nothing was sent for this long.
+const QUIET: Duration = Duration::from_millis(20);
+/// The same after a request that isn't a GET, since an app that has more to do after the answer, such
+/// as sending an email, mostly does it after one of those.
+const QUIET_AFTER_WRITE: Duration = Duration::from_millis(50);
+/// How long it waits at most, since some apps send something all the time.
+const AFTER_ANSWER: Duration = Duration::from_millis(100);
+/// On a busy computer a statement can come later than that. A check would need a minute more if it
+/// waited this long after every request, so it only does for the last one and where two runs differ.
 const LONG_WAIT: Duration = Duration::from_millis(500);
 /// Where to stop, since an edit that makes one request hang often does it to all of them.
 pub const MOST_UNANSWERED: usize = 3;
@@ -147,11 +153,9 @@ impl<'a> Version<'a> {
             let sent = Instant::now();
             self.run.answers.push(self.session.send(request)?);
             self.run.times.push(sent.elapsed());
-            if self.proxy.is_some() {
-                sleep(match self.long_waits.contains(&index) {
-                    true => LONG_WAIT,
-                    false => AFTER_ANSWER,
-                });
+            match self.long_waits.contains(&index) {
+                true => sleep(LONG_WAIT),
+                false => self.wait_until_quiet(request),
             }
             if self.session.unanswered == MOST_UNANSWERED {
                 break;
@@ -163,6 +167,22 @@ impl<'a> Version<'a> {
         self.run.started = started.as_secs_f64();
         self.run.seconds = (ended - started).as_secs_f64();
         Ok(())
+    }
+
+    fn wait_until_quiet(&self, request: &Request) {
+        let Some(proxy) = &self.proxy else { return };
+        let quiet = match request.send.starts_with("GET ") {
+            true => QUIET,
+            false => QUIET_AFTER_WRITE,
+        };
+        let answered = Instant::now();
+        while answered.elapsed() < AFTER_ANSWER {
+            let last = proxy.last_message().unwrap_or(answered).max(answered);
+            if last.elapsed() >= quiet {
+                break;
+            }
+            sleep(Duration::from_millis(1));
+        }
     }
 
     pub fn stop(self) -> Result<Run> {

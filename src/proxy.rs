@@ -3,6 +3,7 @@ use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::net::{Ipv6Addr, Shutdown, TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
+use std::time::Instant;
 
 use anyhow::Result;
 
@@ -44,6 +45,8 @@ pub struct Proxy {
 #[derive(Default)]
 struct Log {
     moment: Moment,
+    /// When something was sent last, by the app or by Postgres.
+    last_message: Option<Instant>,
     transactions: Vec<Transaction>,
     connections: Vec<JoinHandle<()>>,
 }
@@ -74,6 +77,10 @@ impl Proxy {
 
     pub fn set_moment(&self, moment: Moment) {
         self.log.lock().unwrap().moment = moment;
+    }
+
+    pub fn last_message(&self) -> Option<Instant> {
+        self.log.lock().unwrap().last_message
     }
 
     /// Waits for the connections to end, so the app has to be stopped first. Returns `None` if
@@ -177,7 +184,11 @@ fn read_statements(
             rest = after.get(1..).unwrap_or_default();
             String::from_utf8_lossy(text).into_owned()
         };
-        let moment = log.lock().unwrap().moment;
+        let moment = {
+            let mut log = log.lock().unwrap();
+            log.last_message = Some(Instant::now());
+            log.moment
+        };
         match header[0] {
             // Query
             b'Q' => {
@@ -231,7 +242,9 @@ fn read_answers(
         // ReadyForQuery
         if header[0] == b'Z' {
             let finished = pending.lock().unwrap().ready_for_query(body[0]);
-            log.lock().unwrap().transactions.extend(finished);
+            let mut log = log.lock().unwrap();
+            log.last_message = Some(Instant::now());
+            log.transactions.extend(finished);
         }
         client.write_all(&header)?;
         client.write_all(&body)?;
