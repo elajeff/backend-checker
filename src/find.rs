@@ -24,11 +24,11 @@ struct Search<'a> {
     unchanged: [&'a Run; 2],
     /// Ids of commits that don't build or start.
     broken: HashSet<String>,
-    full_sql: bool,
+    full: bool,
 }
 
 /// Prints which commits after `since` changed something, and what. Returns whether any did.
-pub fn find(config: &Path, since: &str, full_sql: bool) -> Result<bool> {
+pub fn find(config: &Path, since: &str, full: bool) -> Result<bool> {
     let settings = Settings::load(config)?;
     let project = settings.folder(config)?;
     let _lock = checkout::lock(&project)?;
@@ -52,7 +52,7 @@ pub fn find(config: &Path, since: &str, full_sql: bool) -> Result<bool> {
         project,
         unchanged: [&old, &again],
         broken: HashSet::new(),
-        full_sql,
+        full,
     };
     if search.changed(&old, &new).is_empty() {
         println!("Nothing changed since {since}.");
@@ -118,7 +118,7 @@ impl Search<'_> {
         for commit in commits {
             println!("{}", commit.title);
         }
-        let report = report::text(changed, old.answers.len(), self.full_sql);
+        let report = report::text(&changed, old.answers.len(), self.full);
         println!("\n{report}");
         Ok(())
     }

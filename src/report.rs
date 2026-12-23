@@ -1,103 +1,265 @@
-use crate::compare::{Difference, Kind};
+use std::collections::BTreeSet;
+
+use crate::compare::{Difference, Kind, cut_at};
 
 /// A request and what it did differently.
-pub type Changed = (String, Vec<Difference>);
+pub struct Changed {
+    pub request: String,
+    pub changes: Vec<Difference>,
+}
 
-/// Changes that several requests have in common, printed once.
-struct Entry {
-    changes: Vec<Difference>,
-    requests: Vec<String>,
+const MOST_ENTRIES: usize = 10;
+/// These get one line each.
+const MOST_OTHERS: usize = 10;
+const MOST_LINES: usize = 6;
+const MOST_REQUESTS: usize = 5;
+const LONGEST_STATEMENT: usize = 160;
+
+/// Requests that changed in the same way, printed once.
+struct Entry<'a> {
+    lines: Lines,
+    rank: usize,
+    requests: Vec<&'a str>,
+}
+
+struct Lines {
+    /// The changes without values, so requests that only differ in those go together.
+    what: Vec<String>,
+    texts: Vec<String>,
 }
 
 /// Puts changed answers first, then writes, locks and transactions, then extra reads.
 ///
-/// Without `full_sql`, long column lists are cut, and next to a changed answer the statements are
-/// only counted.
-pub fn text(changed: Vec<Changed>, sent: usize, full_sql: bool) -> String {
-    let total = changed.len();
+/// Without `full`, a change that many requests have in common is printed with the values of the
+/// first one, and what doesn't fit is counted.
+pub fn text(changed: &[Changed], sent: usize, full: bool) -> String {
     let mut entries = Vec::<Entry>::new();
-    for (request, changes) in changed {
-        match entries.iter_mut().find(|entry| entry.changes == changes) {
+    for Changed { request, changes } in changed {
+        let lines = match full {
+            true => all_lines(changes),
+            false => short_lines(changes),
+        };
+        let mut entries_so_far = entries.iter_mut();
+        match entries_so_far.find(|entry| entry.lines.what == lines.what) {
             Some(entry) => entry.requests.push(request),
             None => entries.push(Entry {
-                changes,
+                lines,
+                rank: rank(changes),
                 requests: vec![request],
             }),
         }
     }
-    entries.sort_by_key(|entry| rank(&entry.changes));
+    entries.sort_by_key(|entry| entry.rank);
 
+    let shown = if full { entries.len() } else { MOST_ENTRIES };
     let mut text = String::new();
-    for entry in entries {
-        // The same request can be in the list more than once because of `repeat`.
-        let mut requests = Vec::<(String, usize)>::new();
-        for request in entry.requests {
-            match requests.iter_mut().find(|(name, _)| *name == request) {
-                Some((_, times)) => *times += 1,
-                None => requests.push((request, 1)),
-            }
+    for entry in entries.iter().take(shown) {
+        for name in names(&entry.requests, full) {
+            text += &format!("{name}\n");
         }
-        for (request, times) in requests {
-            text += &request;
-            if times > 1 {
-                text += &format!(" ({times} times)");
-            }
-            text += "\n";
-        }
-        for line in lines(&entry.changes, full_sql) {
+        for line in &entry.lines.texts {
             text += &format!("  {line}\n");
         }
         text += "\n";
     }
-    text + &format!("{total} of {sent} requests changed\n")
+    if entries.len() > shown {
+        text += "Other changes:\n";
+        for entry in entries.iter().skip(shown).take(MOST_OTHERS) {
+            text += &format!("  {}: {}\n", entry.requests[0], entry.lines.texts[0]);
+        }
+        let more = entries.iter().skip(shown + MOST_OTHERS);
+        let more: usize = more.map(|entry| entry.requests.len()).sum();
+        if more > 0 {
+            text += &format!("  and in {more} more requests\n");
+        }
+        text += "\n";
+    }
+    text + &format!("{} of {sent} requests changed\n", changed.len())
 }
 
-fn lines(changes: &[Difference], full_sql: bool) -> Vec<String> {
-    if full_sql {
-        return changes.iter().map(|change| change.text.clone()).collect();
-    }
-    let (answers, statements): (Vec<_>, Vec<_>) = changes
-        .iter()
-        .partition(|change| matches!(change.kind, Kind::Answer | Kind::Header | Kind::Order));
-    if !answers.is_empty() {
-        let mut lines: Vec<_> = answers.iter().map(|change| change.text.clone()).collect();
-        match statements.len() {
-            0 => {}
-            1 => lines.push("1 statement changed".into()),
-            count => lines.push(format!("{count} statements changed")),
+/// Whether the short text leaves something out.
+pub fn is_shortened(changed: &[Changed]) -> bool {
+    text(changed, 0, false) != text(changed, 0, true)
+}
+
+fn names(requests: &[&str], full: bool) -> Vec<String> {
+    // The same request can be in the list more than once because of `repeat`.
+    let mut names = Vec::<(&str, usize)>::new();
+    for request in requests {
+        match names.iter_mut().find(|(name, _)| name == request) {
+            Some((_, times)) => *times += 1,
+            None => names.push((request, 1)),
         }
-        return lines;
     }
-    let short: Vec<_> = statements
-        .iter()
-        .map(|change| without_columns(&change.place))
-        .collect();
-    statements
-        .iter()
-        .zip(&short)
-        .map(|(change, text)| {
-            // Two statements can differ only in their columns.
-            let same = short.iter().filter(|other| *other == text).count();
-            match &change.kind {
-                Kind::Statements(count) if same == 1 => format!("{count:+}x {text}"),
-                Kind::Value { change, statement } => {
-                    format!("{change} in {}", without_columns(statement))
-                }
-                _ => change.text.clone(),
+    if !full && names.len() > MOST_REQUESTS {
+        // Other endpoints and users say more than the same one with another query.
+        let mut endpoints = Vec::new();
+        names.retain(|(name, _)| {
+            let (send, user) = name.split_once(" as ").unwrap_or((name, ""));
+            let endpoint = (send.split('?').next(), user);
+            let is_new = endpoints.len() < MOST_REQUESTS && !endpoints.contains(&endpoint);
+            if is_new {
+                endpoints.push(endpoint);
             }
+            is_new
+        });
+    }
+    let left_out = requests.len() - names.iter().map(|(_, times)| times).sum::<usize>();
+    let mut names: Vec<_> = names
+        .into_iter()
+        .map(|(name, times)| match times {
+            1 => name.to_string(),
+            _ => format!("{name} ({times} times)"),
         })
-        .collect()
+        .collect();
+    if left_out > 0 {
+        let requests = if left_out == 1 { "request" } else { "requests" };
+        names.push(format!("and {left_out} more {requests}"));
+    }
+    names
+}
+
+fn all_lines(changes: &[Difference]) -> Lines {
+    let texts: Vec<_> = changes.iter().map(|change| change.text.clone()).collect();
+    Lines {
+        what: texts.clone(),
+        texts,
+    }
+}
+
+fn short_lines(changes: &[Difference]) -> Lines {
+    let of = |kinds: fn(&Kind) -> bool| changes.iter().filter(move |change| kinds(&change.kind));
+    let statements: Vec<_> =
+        of(|kind| matches!(kind, Kind::Statements(_) | Kind::Value { .. })).collect();
+    let answer = changes.len() - statements.len();
+    if answer == 0 {
+        return fitting(statement_lines(&statements), statements.len());
+    }
+
+    let mut shown: Vec<_> = of(|kind| *kind == Kind::Status).collect();
+    if shown.is_empty() {
+        shown.extend(of(|kind| matches!(kind, Kind::Answer | Kind::Order)));
+        shown.extend(of(|kind| *kind == Kind::Header));
+    } else {
+        // It's another kind of answer, so what the old one had says little.
+        let is_gone = |change: &&Difference| change.what.ends_with(" is gone");
+        shown.extend(of(|kind| *kind == Kind::Answer).filter(|change| !is_gone(change)));
+    }
+    let shown = shown
+        .iter()
+        .map(|change| (change.what.clone(), change.text.clone()));
+    let mut lines = fitting(shown.collect(), answer);
+    let statements = count(statements.len(), "statement changed", "statements changed");
+    lines.texts.extend(statements);
+    lines
+}
+
+/// `lines` are what's changed and the text to print, out of `total` changes.
+fn fitting(mut lines: Vec<(String, String)>, total: usize) -> Lines {
+    let mut what: Vec<String> = Vec::new();
+    // The same field of several items.
+    let mut is_new = |line: &(String, String)| {
+        let is_new = !what.contains(&line.0);
+        if is_new {
+            what.push(line.0.clone());
+        }
+        is_new
+    };
+    let first: Vec<_> = lines.iter().filter(|line| is_new(line)).cloned().collect();
+    if lines.len() > MOST_LINES {
+        lines = first;
+        lines.truncate(MOST_LINES);
+    }
+    what.truncate(MOST_LINES);
+    let more = count(total - lines.len(), "more change", "more changes");
+    let texts = lines.into_iter().map(|(_, text)| text);
+    Lines {
+        what,
+        texts: texts.chain(more).collect(),
+    }
+}
+
+fn count(changes: usize, one: &str, more: &str) -> Option<String> {
+    match changes {
+        0 => None,
+        1 => Some(format!("1 {one}")),
+        _ => Some(format!("{changes} {more}")),
+    }
+}
+
+fn statement_lines(statements: &[&Difference]) -> Vec<(String, String)> {
+    let line = |change: &&Difference| match &change.kind {
+        Kind::Statements(count) => {
+            // An edited query is a new statement in place of an old one.
+            let rewritten = statements.iter().find_map(|other| match other.kind {
+                Kind::Statements(other_count) if (other_count > 0) != (*count > 0) => {
+                    differing_part(&change.place, &other.place)
+                }
+                _ => None,
+            });
+            let sql = rewritten.unwrap_or_else(|| without_columns(&change.place));
+            let sign = if *count > 0 { "+" } else { "-" };
+            (format!("{sign} {sql}"), format!("{count:+}x {sql}"))
+        }
+        Kind::Value {
+            change: values,
+            statement,
+        } => (
+            change.what.clone(),
+            format!("{values} in {}", without_columns(statement)),
+        ),
+        _ => (change.what.clone(), change.text.clone()),
+    };
+    // A new id shows up in every statement that uses it.
+    let mut seen = BTreeSet::new();
+    let mut shown = statements.to_vec();
+    shown.retain(|change| match &change.kind {
+        Kind::Value { change, .. } => {
+            seen.insert(change.split_once(": ").map(|(_, values)| values))
+        }
+        _ => true,
+    });
+    shown.iter().map(line).collect()
+}
+
+/// What `other` doesn't have, with some words around it. None if they have little in common.
+fn differing_part(sql: &str, other: &str) -> Option<String> {
+    const AROUND: usize = 30;
+    let sql: Vec<_> = sql.chars().collect();
+    let other: Vec<_> = other.chars().collect();
+    let same = |(a, b): &(&char, &char)| a == b;
+    let start = sql.iter().zip(&other).take_while(same).count();
+    let (rest, other_rest) = (sql[start..].iter().rev(), other[start..].iter().rev());
+    let end = rest.zip(other_rest).take_while(same).count();
+    if (start + end) * 2 < sql.len().max(other.len()) {
+        return None;
+    }
+    let mut from = start.saturating_sub(AROUND);
+    while from > 0 && sql[from - 1] != ' ' {
+        from -= 1;
+    }
+    let mut to = (sql.len() - end + AROUND).min(sql.len());
+    while to < sql.len() && sql[to] != ' ' {
+        to += 1;
+    }
+    let part: String = sql[from..to].iter().collect();
+    let (before, after) = (
+        if from > 0 { "... " } else { "" },
+        if to < sql.len() { " ..." } else { "" },
+    );
+    Some(cut_at(&format!("{before}{part}{after}"), LONGEST_STATEMENT))
 }
 
 fn without_columns(statement: &str) -> String {
     const LONG: usize = 40;
     let upper = statement.to_ascii_uppercase();
-    match upper.find(" FROM ") {
+    let short = match upper.find(" FROM ") {
         Some(from) if upper.starts_with("SELECT ") && from > LONG => {
             format!("SELECT ...{}", &statement[from..])
         }
         _ => statement.into(),
-    }
+    };
+    cut_at(&short, LONGEST_STATEMENT)
 }
 
 fn rank(changes: &[Difference]) -> usize {
@@ -112,7 +274,7 @@ fn rank(changes: &[Difference]) -> usize {
     let mut more = 0;
     for change in changes {
         match change.kind {
-            Kind::Answer | Kind::Header | Kind::Order => return 0,
+            Kind::Status | Kind::Answer | Kind::Header | Kind::Order => return 0,
             Kind::Statements(count) => more += count,
             Kind::Value { .. } => more += 1,
         }
@@ -130,75 +292,132 @@ fn rank(changes: &[Difference]) -> usize {
 mod tests {
     use super::*;
 
-    #[test]
-    fn groups_equal_changes_and_puts_answers_first() {
-        let change = |kind, text: &str| Difference {
+    fn change(kind: Kind, what: &str, text: &str) -> Difference {
+        let place = what.trim_start_matches(['+', '-', ' ']).into();
+        Difference {
             kind,
-            place: text.split_once("x ").map_or(text, |(_, sql)| sql).into(),
+            place,
+            what: what.into(),
             text: text.into(),
-        };
-        let rewritten = vec![
-            change(Kind::Statements(1), "+1x SELECT a, b"),
-            change(Kind::Statements(-1), "-1x SELECT *"),
-        ];
-        let more = vec![change(Kind::Statements(3), "+3x SELECT c")];
-        let lock = vec![change(Kind::Statements(-1), "-1x SELECT a FOR UPDATE")];
-        let status = vec![change(Kind::Answer, "status 404 -> 200")];
-        let changed = vec![
-            ("GET /a".to_string(), rewritten),
-            ("GET /b".to_string(), more.clone()),
-            ("GET /b".to_string(), more.clone()),
-            ("GET /c".to_string(), more),
-            ("PUT /e".to_string(), lock),
-            ("DELETE /d".to_string(), status),
+        }
+    }
+
+    fn query(count: i32, sql: &str) -> Difference {
+        let sign = if count > 0 { "+" } else { "-" };
+        change(
+            Kind::Statements(count),
+            &format!("{sign} {sql}"),
+            &format!("{count:+}x {sql}"),
+        )
+    }
+
+    fn status(text: &str) -> Difference {
+        change(Kind::Status, text, text)
+    }
+
+    fn changed(request: &str, changes: &[Difference]) -> Changed {
+        Changed {
+            request: request.into(),
+            changes: changes.to_vec(),
+        }
+    }
+
+    #[test]
+    fn puts_answers_first_then_writes_then_reads() {
+        let changed = [
+            changed("GET /a", &[query(1, "SELECT a, b"), query(-1, "INSERT")]),
+            changed("GET /b", &[query(3, "SELECT c")]),
+            changed("GET /b", &[query(3, "SELECT c")]),
+            changed("GET /c", &[query(2, "SELECT c")]),
+            changed("DELETE /d", &[status("status 404 -> 200")]),
         ];
         assert_eq!(
-            text(changed, 9, false),
+            text(&changed, 9, false),
             "\
 DELETE /d
   status 404 -> 200
 
-PUT /e
-  -1x SELECT a FOR UPDATE
+GET /a
+  +1x SELECT a, b
+  -1x INSERT
 
 GET /b (2 times)
 GET /c
   +3x SELECT c
 
-GET /a
-  +1x SELECT a, b
-  -1x SELECT *
+5 of 9 requests changed
+"
+        );
+    }
 
-6 of 9 requests changed
+    #[test]
+    fn prints_similar_changes_once() {
+        let total = |values: &str| change(Kind::Answer, "total", &format!("total: {values}"));
+        let changed = [
+            changed("GET /notes?page=1 as ria", &[total("3 -> 2")]),
+            changed("GET /notes?page=2 as ria", &[total("9 -> 8")]),
+            changed("GET /notes?page=3 as ria", &[total("9 -> 8")]),
+            changed("GET /notes?page=1 as ola", &[total("5 -> 4")]),
+            changed("GET /notes?page=2 as ola", &[total("5 -> 4")]),
+            changed("GET /notes?page=3 as ola", &[total("5 -> 4")]),
+        ];
+        assert_eq!(
+            text(&changed, 6, false),
+            "\
+GET /notes?page=1 as ria
+GET /notes?page=1 as ola
+and 4 more requests
+  total: 3 -> 2
+
+6 of 6 requests changed
+"
+        );
+        assert_eq!(text(&changed, 6, true).matches("total: ").count(), 3);
+    }
+
+    #[test]
+    fn shows_what_a_failed_answer_says() {
+        let failed = [
+            status("status 201 -> 500"),
+            change(
+                Kind::Header,
+                "header location is gone",
+                "header location is gone",
+            ),
+            change(Kind::Answer, "id is gone", "id is gone, was 7"),
+            change(Kind::Answer, "error is new", "error is new: \"No title\""),
+            query(-1, "INSERT"),
+        ];
+        let changed = [changed("POST /notes", &failed)];
+        assert_eq!(
+            text(&changed, 2, false),
+            "\
+POST /notes
+  status 201 -> 500
+  error is new: \"No title\"
+  2 more changes
+  1 statement changed
+
+1 of 2 requests changed
 "
         );
     }
 
     #[test]
     fn shortens_statements() {
+        let lines = |changes: &[Difference]| short_lines(changes).texts;
         let columns = "note.id, note.title, note.body, note.owner_id";
-        let query = |count, columns: &str, table: &str| Difference {
-            kind: Kind::Statements(count),
-            place: format!("SELECT {columns} FROM {table}"),
-            text: format!("{count:+}x SELECT {columns} FROM {table}"),
-        };
-        let more = [query(2, columns, "note")];
-        assert_eq!(lines(&more, false), ["+2x SELECT ... FROM note"]);
-        let other_columns = [
-            query(-1, columns, "note"),
-            query(1, &format!("{columns}, note.pin"), "note"),
-        ];
-        assert_eq!(lines(&other_columns, false), lines(&other_columns, true));
-
-        let status = Difference {
-            kind: Kind::Answer,
-            place: "status".into(),
-            text: "status 404 -> 200".into(),
-        };
-        let [first, second] = other_columns;
+        let select = format!("SELECT {columns} FROM note WHERE note.owner_id = ? ORDER BY note.id");
         assert_eq!(
-            lines(&[status, first, second], false),
-            ["status 404 -> 200", "2 statements changed"]
+            lines(&[query(2, &select)]),
+            ["+2x SELECT ... FROM note WHERE note.owner_id = ? ORDER BY note.id"]
+        );
+        assert_eq!(
+            lines(&[query(-1, &select), query(1, &format!("{select} LIMIT ?"))]),
+            [
+                "-1x ... note.owner_id = ? ORDER BY note.id",
+                "+1x ... note.owner_id = ? ORDER BY note.id LIMIT ?"
+            ]
         );
     }
 }

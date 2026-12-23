@@ -95,7 +95,9 @@ Then, after an edit:
 backend-checker
 ```
 
-It exits with 0 if nothing changed, 1 if something did and 2 on an error or if an answer lacks a value it has to save. `--sql` prints every changed statement in full.
+It exits with 0 if nothing changed, 1 if something did and 2 on an error or if an answer lacks a value it has to save.
+
+A change that many requests have in common is printed once, with the values of the first one. `--full` prints every change of every request.
 
 ### Lines your requests don't reach
 

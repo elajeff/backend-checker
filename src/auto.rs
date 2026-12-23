@@ -7,15 +7,13 @@ use serde_json::{Value, json};
 
 use crate::checkout::{self, git};
 use crate::edits::Edits;
+use crate::report;
 use crate::settings::Settings;
 use crate::switch;
 
 /// The files as they were at the last automatic check. `refs/worktree` isn't shared between
 /// worktrees and isn't pushed.
 const CHECKED: &str = "refs/worktree/backend-checker";
-
-/// Claude Code cuts long hook output, so the whole report goes into a file.
-const LONGEST_REPORT: usize = 6000;
 
 /// After pulling or switching branches there can be hundreds.
 const MOST_LINES: usize = 20;
@@ -103,6 +101,7 @@ fn check(folder: &Path) -> Result<Option<String>> {
         .all(|file| file.ends_with("backend-checker.toml"));
 
     let mut reports = Vec::new();
+    let mut full_reports = Vec::new();
     let mut not_saved = Vec::new();
     let mut messages = Vec::new();
     for config in configs {
@@ -121,9 +120,11 @@ fn check(folder: &Path) -> Result<Option<String>> {
         let before = checkout::check_out(&project, &old, &settings.app.share, "old")?;
         let after = checkout::check_out(&project, &new, &settings.app.share, "new")?;
         let edits = Edits::between(&project, &old, &new, &settings.app.watch)?;
-        let result = crate::compare_versions(&settings, &before, &after, &edits, false)?;
-        if result.changed {
-            reports.push(result.report);
+        let result = crate::compare_versions(&settings, &before, &after, &edits)?;
+        if !result.changed.is_empty() {
+            let text = |full| report::text(&result.changed, result.sent, full);
+            reports.push(text(false));
+            full_reports.push(text(true));
         }
         not_saved.extend(result.not_saved);
         if !result.not_run.is_empty() {
@@ -140,7 +141,7 @@ fn check(folder: &Path) -> Result<Option<String>> {
     if !reports.is_empty() {
         let report = reports.join("\n");
         let file = checkout::data_folder(folder)?.join("report.txt");
-        fs::write(&file, &report)?;
+        fs::write(&file, full_reports.join("\n"))?;
         messages.insert(0, message(&report, &file));
     }
     Ok((!messages.is_empty()).then(|| messages.join("\n\n")))
@@ -180,21 +181,13 @@ untested."
 }
 
 fn message(report: &str, file: &Path) -> String {
-    let mut end = report.len().min(LONGEST_REPORT);
-    while !report.is_char_boundary(end) {
-        end -= 1;
-    }
-    let rest = match end < report.len() {
-        true => format!("\n... the rest is in {}\n", file.display()),
-        false => String::new(),
-    };
+    let file = file.display();
     format!(
         "backend-checker ran by itself after the last edit. It sent the same requests to the \
          backend from before and after the edit, and these got another answer or ran other \
          database queries. The user turned this on to hear in a few plain sentences what \
          changed, and above all what they didn't ask for. They decide what to do about it, so \
-         leave the code as it is.\n\n{}{rest}",
-        &report[..end]
+         leave the code as it is. If you need more than this, every change is in {file}.\n\n{report}"
     )
 }
 

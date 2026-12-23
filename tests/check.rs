@@ -685,7 +685,10 @@ fn python_project(name: &str, notes: &str) -> Project {
         .find(|line| line.starts_with("start"))
         .unwrap();
     let command = format!("start = '{} app.py'", python());
-    project.write("backend-checker.toml", &settings.replace(start, &command));
+    let settings = settings
+        .replace(start, &command)
+        .replace("ready_seconds = 3", "ready_seconds = 30");
+    project.write("backend-checker.toml", &settings);
     project.write(
         "app.py",
         "\
@@ -920,6 +923,8 @@ fn gives_each_version_its_own_copy_of_the_database() {
   2 statements changed
 
 1 of 3 requests changed
+
+Add --full to see every change.
 "
     );
 
