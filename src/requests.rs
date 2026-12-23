@@ -45,6 +45,8 @@ pub struct Session<'a> {
     agent: ureq::Agent,
     pub saved: HashMap<String, String>,
     not_saved: BTreeSet<String>,
+    /// Folders to leave out of the answers, since each version runs in another one.
+    pub folders: Vec<String>,
     seconds: u64,
     /// How many requests got no answer in that time.
     pub unanswered: usize,
@@ -66,6 +68,7 @@ impl<'a> Session<'a> {
             agent,
             saved: HashMap::new(),
             not_saved: BTreeSet::new(),
+            folders: Vec::new(),
             seconds,
             unanswered: 0,
             cookies: HashMap::new(),
@@ -162,14 +165,17 @@ impl<'a> Session<'a> {
         };
         answer.made_up = self.made_up(request);
         self.save(request, &mut answer);
-        // Error messages and links can contain the port, which differs between the versions.
+        // Error messages and links can contain the port and the folder, which differ between the
+        // versions.
         let port = self.url.rsplit(':').next().unwrap_or_default();
-        let hide_port = |text: &mut String| *text = text.replace(&format!(":{port}"), ":{port}");
-        hide_port(&mut answer.body);
-        answer
-            .headers
-            .iter_mut()
-            .for_each(|(_, value)| hide_port(value));
+        let hide = |text: &mut String| {
+            *text = text.replace(&format!(":{port}"), ":{port}");
+            for folder in &self.folders {
+                *text = text.replace(folder, "{folder}");
+            }
+        };
+        hide(&mut answer.body);
+        answer.headers.iter_mut().for_each(|(_, value)| hide(value));
         Ok(answer)
     }
 

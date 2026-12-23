@@ -157,6 +157,23 @@ pub fn snapshot(project: &Path) -> Result<String> {
     git(&[&user[..], &commit[..]].concat())
 }
 
+/// How an app that runs in `folder` can write the path of its checkout, and of the project it's a
+/// copy of. Linked folders such as `node_modules` are still in the project.
+pub fn own_folders(folder: &Path) -> Result<Vec<String>> {
+    let root = git(folder, &["rev-parse", "--show-toplevel"])?;
+    let mut folders = vec![root.clone()];
+    if let Some((project, _)) = root.split_once("/.git/backend-checker/") {
+        folders.push(project.into());
+    }
+    let spellings = |folder: String| {
+        let windows = folder.replace('/', "\\");
+        let in_json = windows.replace('\\', "\\\\");
+        let in_url = folder.replace(' ', "%20");
+        [in_json, windows, folder, in_url]
+    };
+    Ok(folders.into_iter().flat_map(spellings).collect())
+}
+
 /// Where this project's checkouts are kept.
 pub fn data_folder(project: &Path) -> Result<PathBuf> {
     let git_folder = git(project, &["rev-parse", "--absolute-git-dir"])?;

@@ -5,6 +5,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result};
 
 use crate::app::RunningApp;
+use crate::checkout;
 use crate::database::Source;
 use crate::edits::{Followed, Lines};
 use crate::follow::Follower;
@@ -67,6 +68,7 @@ impl Run {
             settings.users.clone(),
             settings.app.answer_seconds,
         );
+        session.folders = checkout::own_folders(folder)?;
         if let Some(proxy) = &proxy {
             proxy.set_request(READY_CHECK);
             session.get(settings.app.ready_path())?;

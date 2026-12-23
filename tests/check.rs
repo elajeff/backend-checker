@@ -507,6 +507,18 @@ url = "{url}"
 }
 
 #[test]
+fn ignores_the_folder_a_version_runs_in() {
+    let routes = r#"{
+        "GET /health": { "status": 200 },
+        "GET /items": { "status": 500, "body": "can't open {folder}/items.txt" }
+    }"#;
+    let request = "[[request]]\nsend = \"GET /items\"\n";
+    let output = Project::new("folder", request, routes).check();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(text, "0 of 1 requests changed\n");
+}
+
+#[test]
 fn does_not_wait_for_what_a_build_leaves_running() {
     let build = match cfg!(windows) {
         true => "start /b ping -n 30 127.0.0.1",
