@@ -170,7 +170,7 @@ fn compare_headers(
     for place in places {
         let (change, value) = match (old.get(place), new.get(place)) {
             (Some(old), Some(new)) if values.same(old, new) => continue,
-            (Some(old), Some(new)) => ("", format!(": {} -> {}", cut(old), cut(new))),
+            (Some(old), Some(new)) => ("", format!(": {}", change(old, new))),
             (Some(old), None) if old.is_empty() => (" is gone", String::new()),
             (Some(old), None) => (" is gone", format!(", was {}", cut(old))),
             (None, Some(new)) if !new.is_empty() => (" is new", format!(": {}", cut(new))),
@@ -261,7 +261,7 @@ fn other_values(
                 continue;
             }
             let name = format!("value {}", index + 1);
-            let change = format!("{name}: {} -> {}", cut(&old), cut(&new)).replace('\n', "\\n");
+            let change = format!("{name}: {}", change(&old, &new)).replace('\n', "\\n");
             let difference = Difference {
                 text: format!("{change} in {shape}"),
                 place: format!("{name} in {shape}"),
@@ -310,7 +310,7 @@ fn compare_json(
         }
         (Value::Array(old), Value::Array(new)) => compare_lists(path, old, new, values, found),
         _ if !values.same(&old.to_string(), &new.to_string()) => {
-            let text = format!("{name}: {} -> {}", short(old), short(new));
+            let text = format!("{name}: {}", change(&old.to_string(), &new.to_string()));
             found.push(Difference::new(name, "", text));
         }
         _ => {}
@@ -458,6 +458,17 @@ fn without_nested(item: &Value) -> Value {
     )
 }
 
+fn change(old: &str, new: &str) -> String {
+    if cut(old) != cut(new) {
+        return format!("{} -> {}", cut(old), cut(new));
+    }
+    // They only differ further on, such as an error message that quotes a line of code.
+    let pairs = old.chars().zip(new.chars());
+    let same = pairs.take_while(|(old, new)| old == new).count();
+    let part = |text: &str| cut(&text.chars().skip(same - 20).collect::<String>());
+    format!("...{} -> ...{}", part(old), part(new))
+}
+
 fn short(value: &Value) -> String {
     cut(&value.to_string())
 }
@@ -538,6 +549,11 @@ mod tests {
         assert_eq!(
             differences("<p>old</p>", "<p>new</p>"),
             [r#"answer: "<p>old</p>" -> "<p>new</p>""#]
+        );
+        let long = "a line of code, ".repeat(10);
+        assert_eq!(
+            differences(&format!("{long}cost 10"), &format!("{long}cost 13")),
+            [r#"answer: ...line of code, cost 10" -> ...line of code, cost 13""#]
         );
     }
 
