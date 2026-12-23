@@ -39,8 +39,8 @@ impl Answer {
 }
 
 /// Sends the requests of one run and remembers cookies and saved values between them.
-pub struct Session<'a> {
-    url: &'a str,
+pub struct Session {
+    url: String,
     pub users: BTreeMap<String, User>,
     agent: ureq::Agent,
     pub saved: HashMap<String, String>,
@@ -53,8 +53,8 @@ pub struct Session<'a> {
     cookies: HashMap<String, BTreeMap<String, String>>,
 }
 
-impl<'a> Session<'a> {
-    pub fn new(url: &'a str, users: BTreeMap<String, User>, seconds: u64) -> Self {
+impl Session {
+    pub fn new(url: String, users: BTreeMap<String, User>, seconds: u64) -> Self {
         let agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .max_redirects(0)
@@ -310,7 +310,7 @@ mod tests {
 
     #[test]
     fn fills_saved_values_and_leaves_json_alone() {
-        let mut session = Session::new("", BTreeMap::new(), 30);
+        let mut session = Session::new(String::new(), BTreeMap::new(), 30);
         session.saved.insert("item".into(), "7".into());
         assert_eq!(session.fill("/items/{item}/x").unwrap(), "/items/7/x");
         assert_eq!(

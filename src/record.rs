@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::fs;
 use std::io::{self, Read};
 use std::path::Path;
@@ -12,9 +12,10 @@ use ureq::http;
 
 use crate::app::RunningApp;
 use crate::checkout;
-use crate::database::{DatabaseCopy, Source};
+use crate::database::Source;
+use crate::edits::Lines;
 use crate::recording::{self, Exchange};
-use crate::requests::Session;
+use crate::run::Version;
 use crate::settings::Settings;
 
 /// Headers about one connection. The two sides of the recorder have their own.
@@ -60,17 +61,18 @@ pub fn record(config: &Path, port: u16) -> Result<()> {
     let users = recording::find_users(&mut requests, &exchanges, &settings);
 
     println!("Sending them again to a new copy, to find tokens and ids that change.");
-    let (copy, app) = start(&settings, database, &folder, "new")?;
-    let mut session = send_existing(&settings, &app)?;
+    let mut version = Version::start(&settings, database, &folder, "new", &Lines::new())?;
+    // The recording goes after the requests that are already there, so it needs what they create.
+    version.send_requests()?;
+    let session = &mut version.session;
     session.users.extend(users.clone());
-    let different = recording::save_changing(&mut requests, &exchanges, &mut session)?;
+    let different = recording::save_changing(&mut requests, &exchanges, session)?;
     let users = users.into_keys().map(|name| {
         let user = session.users[&name].clone();
         (name, user)
     });
     let added = recording::to_toml(&users.collect(), &requests);
-    drop(app);
-    drop(copy);
+    drop(version);
     let text = format!("{}\n{added}", fs::read_to_string(config)?);
     if let Err(error) = toml::from_str::<Settings>(&text) {
         return Err(anyhow!(
@@ -90,34 +92,6 @@ pub fn record(config: &Path, port: u16) -> Result<()> {
     Ok(())
 }
 
-/// The copy has to be dropped after the app, which is connected to it.
-pub fn start(
-    settings: &Settings,
-    database: Option<&Source>,
-    folder: &Path,
-    name: &str,
-) -> Result<(Option<DatabaseCopy>, RunningApp)> {
-    let copy = database.map(|source| source.copy(name)).transpose()?;
-    let database = copy.as_ref().map(|copy| (copy.port, copy.name.as_str()));
-    let app = RunningApp::start(&settings.app, folder, database, &BTreeMap::new())?;
-    Ok((copy, app))
-}
-
-/// The recording goes after the requests that are already there, so it needs what they create.
-fn send_existing<'a>(settings: &Settings, app: &'a RunningApp) -> Result<Session<'a>> {
-    let mut session = Session::new(
-        &app.url,
-        settings.users.clone(),
-        settings.app.answer_seconds,
-    );
-    for request in &settings.requests {
-        for _ in 0..request.repeat {
-            session.send(request)?;
-        }
-    }
-    Ok(session)
-}
-
 fn listen(
     settings: &Settings,
     database: Option<&Source>,
@@ -125,8 +99,8 @@ fn listen(
     server: &Server,
     port: u16,
 ) -> Result<Vec<Exchange>> {
-    let (_copy, app) = start(settings, database, folder, "new")?;
-    send_existing(settings, &app)?;
+    let mut version = Version::start(settings, database, folder, "new", &Lines::new())?;
+    version.send_requests()?;
 
     println!("Recording on http://localhost:{port}. Press Enter to stop.");
     println!("If you're signed in, sign out first, so the recording has the login.");
@@ -148,7 +122,7 @@ fn listen(
                     exchanges.push(None);
                     exchanges.len() - 1
                 };
-                let (exchanges, agent, url) = (&exchanges, &agent, &app.url);
+                let (exchanges, agent, url) = (&exchanges, &agent, version.url());
                 scope.spawn(move || match pass_on(request, agent, url) {
                     Ok(exchange) => exchanges.lock().unwrap()[index] = Some(exchange),
                     Err(error) => eprintln!("not recorded: {error:#}"),
