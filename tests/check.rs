@@ -550,6 +550,17 @@ fn needs_no_ready_path_but_a_request() {
 }
 
 #[test]
+fn runs_after_a_check_that_was_stopped() {
+    let project = Project::new("stopped", HEALTH, &item_routes(200));
+    assert!(project.check().status.success());
+    project.write(".git/backend-checker/index.lock", "");
+    project.write(".git/backend-checker/a/.git/index.lock", "");
+    let output = project.check();
+    let text = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{text}");
+}
+
+#[test]
 fn makes_a_damaged_copy_again() {
     let settings = format!("share = [\"packages\"]\n{HEALTH}");
     let project = Project::new("damaged", &settings, &item_routes(200));
