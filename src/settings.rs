@@ -44,8 +44,9 @@ pub struct App {
     pub watch: Vec<String>,
     pub build: Option<String>,
     pub start: String,
-    /// Path that answers with a 2xx status once the app is up.
-    pub ready: String,
+    /// Path that answers with a 2xx status once the app is up. Without one, any answer to `/` that
+    /// isn't a server error will do.
+    pub ready: Option<String>,
     /// Path of the app's OpenAPI description in JSON, to list endpoints without a request.
     pub openapi: Option<String>,
     #[serde(default = "default_ready_seconds")]
@@ -105,6 +106,12 @@ fn default_ready_seconds() -> u64 {
 
 fn default_answer_seconds() -> u64 {
     30
+}
+
+impl App {
+    pub fn ready_path(&self) -> &str {
+        self.ready.as_deref().unwrap_or("/")
+    }
 }
 
 impl Settings {

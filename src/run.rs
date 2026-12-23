@@ -69,7 +69,7 @@ impl Run {
         );
         if let Some(proxy) = &proxy {
             proxy.set_request(READY_CHECK);
-            session.get(&settings.app.ready)?;
+            session.get(settings.app.ready_path())?;
             sleep(AFTER_ANSWER);
             proxy.set_request(IDLE);
             sleep(idle);

@@ -184,6 +184,12 @@ fn compare_versions(
     new_folder: &Path,
     edits: &Edits,
 ) -> Result<Comparison> {
+    if settings.requests.is_empty() {
+        bail!(
+            "the settings file has no requests yet. Record some with `backend-checker record <port>`, \
+             or write them as in https://github.com/elajeff/backend-checker/blob/main/docs/settings.md#request"
+        );
+    }
     let database = settings.open_database()?;
     let [old, again, new] =
         run_versions(settings, database.as_ref(), old_folder, new_folder, edits)?;

@@ -7,7 +7,7 @@ Everything is in `backend-checker.toml`, or the file given with `--config`. A ke
 | Key | Meaning |
 | --- | --- |
 | `start` | Command that starts the backend. Runs in `cmd` on Windows and `sh` elsewhere |
-| `ready` | Path that answers with a 2xx status once the app is up |
+| `ready` | Path that answers with a 2xx status once the app is up. Without it, any answer to `/` below 500 counts |
 | `build` | Command to run before starting. Optional |
 | `folder` | Folder the commands run in, relative to the settings file |
 | `share` | Files and folders that aren't in Git but are needed to run, such as `node_modules`, `.venv` or `.env`. Relative to `folder` |

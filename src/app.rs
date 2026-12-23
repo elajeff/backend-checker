@@ -77,23 +77,29 @@ impl RunningApp {
 
     fn wait_until_ready(&mut self, app: &App) -> Result<()> {
         let started = Instant::now();
-        let url = format!("{}{}", self.url, app.ready);
+        let path = app.ready_path();
+        let url = format!("{}{path}", self.url);
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(5)))
+            // `/` often leads to a frontend that isn't running.
+            .max_redirects(if app.ready.is_some() { 10 } else { 0 })
             .build()
             .into();
         while started.elapsed() < Duration::from_secs(app.ready_seconds) {
             if let Some(status) = self.child.try_wait()? {
                 bail!("the app stopped early ({status})\n{}", self.last_output());
             }
-            if agent.get(&url).call().is_ok() {
-                return Ok(());
+            match agent.get(&url).call() {
+                Ok(_) => return Ok(()),
+                Err(ureq::Error::StatusCode(status)) if app.ready.is_none() && status < 500 => {
+                    return Ok(());
+                }
+                Err(_) => {}
             }
             sleep(Duration::from_millis(100));
         }
         bail!(
-            "{} didn't answer within {} seconds\n{}",
-            app.ready,
+            "{path} didn't answer within {} seconds\n{}",
             app.ready_seconds,
             self.last_output()
         );
