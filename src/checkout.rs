@@ -142,6 +142,8 @@ pub fn snapshot(project: &Path) -> Result<String> {
     let root = git(project, &["rev-parse", "--show-toplevel"])?;
     let root = Path::new(&root);
     let data = data_folder(project)?;
+    // Git leaves this behind if it's stopped halfway. No other check can be using it, see `lock`.
+    let _ = fs::remove_file(data.join("index.lock"));
     let index = data.join("index");
     let index = index
         .to_str()
