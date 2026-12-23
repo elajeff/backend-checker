@@ -29,9 +29,9 @@ A version that's still built from the last check isn't built again. It is if the
 
 | Key | Meaning |
 | --- | --- |
-| `url` | The PostgreSQL database to copy, such as `postgresql://app:app@127.0.0.1:5432/app_check` |
+| `url` | The PostgreSQL database to copy, such as `postgresql://app:app@127.0.0.1:5432/app` |
 
-The user in `url` has to be allowed to create databases, and there has to be a database called `postgres` on the server. Each version's copy is dropped after the run. The server has to be on this machine.
+The user in `url` has to be allowed to create databases, and there has to be a database called `postgres` on the server. The copies are dropped after the run. If something is connected to the database, `pg_dump` and `psql` have to be on your `PATH`, unless PostgreSQL runs in Docker. The server has to be on this machine.
 
 The app has to connect with `{db_port}`, which goes through the proxy. Encryption has to be off or optional. If the driver insists on it, add `sslmode=disable` to its URL.
 

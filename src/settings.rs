@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
+use crate::database::Source;
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Settings {
@@ -106,6 +108,14 @@ fn default_answer_seconds() -> u64 {
 }
 
 impl Settings {
+    /// Has to live longer than the copies made from it.
+    pub fn open_database(&self) -> Result<Option<Source>> {
+        let database = self.database.as_ref();
+        database
+            .map(|database| Source::open(&database.url))
+            .transpose()
+    }
+
     pub fn load(path: &Path) -> Result<Self> {
         let text =
             fs::read_to_string(path).with_context(|| format!("can't read {}", path.display()))?;

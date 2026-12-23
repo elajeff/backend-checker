@@ -60,7 +60,7 @@ ready = "/health"
 env = { PORT = "{port}", DATABASE_URL = "postgresql://app:app@127.0.0.1:{db_port}/{db_name}" }
 
 [database]
-url = "postgresql://app:app@127.0.0.1:5432/app_check"
+url = "postgresql://app:app@127.0.0.1:5432/app"
 ```
 
 `{port}`, `{db_port}` and `{db_name}` are filled in for each version. Every setting is in [docs/settings.md](docs/settings.md).
@@ -162,7 +162,7 @@ With it off, run `backend-checker` yourself or ask the AI to.
 
 `auto on` adds it to the ones you've used on this machine. The last three are built from their documentation. If you use one of them, tell me how it went.
 
-PostgreSQL can only copy a database that nothing else is connected to. If your dev server is usually running, make a second database for the checks, such as `app_check` above.
+Your dev server can keep running. If something is connected to the database, it's copied with `pg_dump` from PostgreSQL's container, or from your machine if it doesn't run in Docker.
 
 ## How well it works
 

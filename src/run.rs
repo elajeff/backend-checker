@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result};
 
 use crate::app::RunningApp;
-use crate::database::DatabaseCopy;
+use crate::database::Source;
 use crate::edits::{Followed, Lines};
 use crate::follow::Follower;
 use crate::proxy::{Proxy, Transaction};
@@ -42,16 +42,13 @@ impl Run {
     /// follow.
     pub fn start(
         settings: &Settings,
+        database: Option<&Source>,
         folder: &Path,
         name: &str,
         idle: Duration,
         edited: &Lines,
     ) -> Result<Self> {
-        let copy = settings
-            .database
-            .as_ref()
-            .map(|database| DatabaseCopy::create(&database.url, name))
-            .transpose()?;
+        let copy = database.map(|source| source.copy(name)).transpose()?;
         let proxy = copy
             .as_ref()
             .map(|copy| Proxy::start(copy.port))
