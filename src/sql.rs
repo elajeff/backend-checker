@@ -18,7 +18,8 @@ static VALUES: LazyLock<Regex> = LazyLock::new(|| {
 static LISTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\(\s*\?(\s*,\s*\?)+\s*\)").unwrap());
 
 /// The statement without its values, so the same query with another id counts as the same.
-/// `None` for an empty statement or a driver tidying up its prepared statements.
+/// `None` for what a driver sends by itself: an empty statement, tidying up its prepared ones, or
+/// `SELECT 1` to see if a connection still works after a pause.
 pub fn shape(sql: &str) -> Option<String> {
     let shape = VALUES.replace_all(sql, |found: &Captures| {
         if let Some(name) = found.name("name") {
@@ -32,7 +33,8 @@ pub fn shape(sql: &str) -> Option<String> {
     let shape = LISTS.replace_all(&shape, "(?)");
     let shape = shape.split_whitespace().collect::<Vec<_>>().join(" ");
     let shape = shape.trim_end_matches([';', ' ']);
-    (!shape.is_empty() && !shape.starts_with("DEALLOCATE")).then(|| shape.to_string())
+    let by_driver = ["", "SELECT ?"].contains(&shape) || shape.starts_with("DEALLOCATE");
+    (!by_driver).then(|| shape.to_string())
 }
 
 /// The values that `shape` takes out, in the same order.
@@ -72,13 +74,14 @@ mod tests {
             "SELECT t1_0.id\n  FROM \"Tag 2\" t1_0 WHERE id = $1 AND n > 3.5;",
             "SELECT t1_0.id FROM \"Tag 2\" t1_0 WHERE id = ? AND n > ?",
         );
-        same("SELECT 'it''s -- 5' -- note 7", "SELECT ?");
-        same("SELECT 1 /*traceparent='00-ab'*/", "SELECT ?");
+        same("SELECT id, 'it''s -- 5' -- note 7", "SELECT id, ?");
+        same("SELECT id, 1 /*traceparent='00-ab'*/", "SELECT id, ?");
         same(
             "DELETE FROM a WHERE id IN (1, 2,$3)",
             "DELETE FROM a WHERE id IN (?)",
         );
         assert_eq!(shape(" ; "), None);
         assert_eq!(shape("DEALLOCATE ALL"), None);
+        assert_eq!(shape("SELECT 1"), None);
     }
 }
