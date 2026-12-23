@@ -28,7 +28,6 @@ use std::{iter, thread};
 
 use anyhow::{Context, Result, anyhow, bail};
 
-use app::RunningApp;
 use compare::{Difference, Kind};
 use edits::{Edits, Lines};
 use run::Run;
@@ -131,7 +130,7 @@ fn check(config: &Path, against: &str, full: bool) -> Result<u8> {
     let settings = Settings::load(config)?;
     let new_folder = settings.folder(config)?;
     let _lock = checkout::lock(&new_folder)?;
-    let old_folder = checkout::check_out(&new_folder, against, &settings.app.share, "old")?;
+    let old_folder = checkout::check_out(&new_folder, against, &settings.app.share, None)?;
     let files = checkout::snapshot(&new_folder)?;
     let edits = Edits::between(&new_folder, against, &files, &settings.app.watch)?;
     let result = compare_versions(&settings, &old_folder, &new_folder, &edits)?;
@@ -203,7 +202,7 @@ fn run_versions(
     new_folder: &Path,
     edits: &Edits,
 ) -> Result<[Run; 3]> {
-    let build = |folder| RunningApp::build(&settings.app, folder);
+    let build = |folder| checkout::build(&settings.app, folder);
     let idle = Duration::from_secs(settings.idle_seconds);
     let nothing = Lines::new();
     let run = |folder, name, idle, lines| Run::start(settings, folder, name, idle, lines);

@@ -241,7 +241,7 @@ fn compares_with_the_last_commit() {
         "GET /items\n  status 200 -> 500\n\n1 of 1 requests changed\n"
     );
 
-    for folder in ["", ".git/backend-checker/old"] {
+    for folder in ["", ".git/backend-checker/a"] {
         let port = fs::read_to_string(project.0.join(folder).join("port.txt")).unwrap();
         let connection = TcpStream::connect(format!("127.0.0.1:{port}"));
         assert!(connection.is_err(), "the app is still running");
@@ -423,7 +423,7 @@ fn shares_files_that_are_not_in_git() {
         let text = String::from_utf8(output.stderr).unwrap();
         assert!(output.status.success(), "{text}");
     }
-    let old = project.0.join(".git/backend-checker/old");
+    let old = project.0.join(".git/backend-checker/a");
     assert_eq!(
         fs::read_to_string(old.join("packages/one.txt")).unwrap(),
         "1"
@@ -585,6 +585,22 @@ fn automatic_checks_see_edits_committed_in_the_same_answer() {
     project.write("routes.json", &item_routes(500));
     project.git("-c user.name=test -c user.email=test@example.com commit --quiet -a -m second");
     assert_eq!(auto_check(&project).0, Some(2));
+}
+
+#[test]
+fn automatic_checks_build_only_the_new_version() {
+    let request = "build = \"echo built>> builds\"\n[[request]]\nsend = \"GET /items\"\n";
+    let project = Project::new("builds", request, &item_routes(200));
+    auto(&project, "on");
+    for (status, expected) in [(500, 2), (404, 3), (403, 4)] {
+        project.write("routes.json", &item_routes(status));
+        assert_eq!(auto_check(&project).0, Some(2));
+        let builds = ["a", "b"].map(|copy| {
+            let file = format!(".git/backend-checker/{copy}/builds");
+            fs::read_to_string(project.0.join(file)).unwrap()
+        });
+        assert_eq!(builds.concat().lines().count(), expected, "{status}");
+    }
 }
 
 #[test]

@@ -22,6 +22,8 @@ In `cmd` a program path needs backslashes: `start = '.venv\Scripts\python.exe -m
 
 The last commit is checked out in `.git/backend-checker`. Folders in `share` are linked into it, so both versions use the same ones. That's fine for dependencies, but not for build output.
 
+A version that's still built from the last check isn't built again. It is if the `build` command or something in `share` has changed.
+
 ## `[database]`
 
 | Key | Meaning |

@@ -4,7 +4,6 @@ use std::time::Duration;
 
 use anyhow::{Result, bail};
 
-use crate::app::RunningApp;
 use crate::checkout::{self, git};
 use crate::edits::{Edits, Lines};
 use crate::report;
@@ -39,8 +38,8 @@ pub fn find(config: &Path, since: &str, full: bool) -> Result<bool> {
     };
 
     let share = &settings.app.share;
-    let old_folder = checkout::check_out(&project, since, share, "old")?;
-    let new_folder = checkout::check_out(&project, &last.id, share, "new")?;
+    let old_folder = checkout::check_out(&project, since, share, None)?;
+    let new_folder = checkout::check_out(&project, &last.id, share, Some(&old_folder))?;
     eprintln!("Running {since} and {}", last.title);
     let [old, again, new] =
         crate::run_versions(&settings, &old_folder, &new_folder, &Edits::default())?;
@@ -134,8 +133,8 @@ impl Search<'_> {
             }
             eprintln!("Running {}", commit.title);
             let app = &self.settings.app;
-            let folder = checkout::check_out(&self.project, &commit.id, &app.share, "old")?;
-            let run = RunningApp::build(app, &folder).and_then(|()| {
+            let folder = checkout::check_out(&self.project, &commit.id, &app.share, None)?;
+            let run = checkout::build(app, &folder).and_then(|()| {
                 Run::start(self.settings, &folder, "old", Duration::ZERO, &Lines::new())
             });
             match run {
