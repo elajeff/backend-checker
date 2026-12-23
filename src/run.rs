@@ -129,12 +129,8 @@ impl<'a> Version<'a> {
     /// then shows up here too, and not only in a version that takes longer.
     pub fn watch_until(&self, is_over: impl Fn() -> bool) {
         let Some(proxy) = &self.proxy else { return };
-        let started = Instant::now();
-        proxy.set_moment(Moment::AfterLastRequest);
+        proxy.set_moment(Moment::Idle);
         while !is_over() {
-            if started.elapsed() > LONG_WAIT {
-                proxy.set_moment(Moment::Idle);
-            }
             sleep(Duration::from_millis(10));
         }
     }
@@ -161,6 +157,8 @@ impl<'a> Version<'a> {
                 break;
             }
         }
+        // Java also tells from another thread which lines ran, so that comes later too.
+        sleep(LONG_WAIT);
         let ended = SystemTime::now().duration_since(UNIX_EPOCH)?;
         self.run.started = started.as_secs_f64();
         self.run.seconds = (ended - started).as_secs_f64();
@@ -169,8 +167,6 @@ impl<'a> Version<'a> {
 
     pub fn stop(self) -> Result<Run> {
         let mut run = self.run;
-        // Java tells which lines ran from another thread, so that can come after the answer.
-        sleep(AFTER_ANSWER);
         drop(self.app);
         run.followed = self.follower.finish();
         if let Some(proxy) = self.proxy {
