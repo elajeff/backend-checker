@@ -2,11 +2,19 @@
 
 Everything is in `backend-checker.toml`, or the file given with `--config`. A key that isn't listed here is an error.
 
+`backend-checker init` writes the first version of it.
+
+- The commands come from `pom.xml`, `package.json`, or the Python file with the app in it.
+- The database comes from a PostgreSQL address in `.env`, from variables such as `DB_HOST` and `DB_PORT`, or from Spring's `application` files.
+- Folders and files such as `node_modules`, `.venv` and `.env` go into `share` if they aren't in Git.
+
+If the app doesn't start, it says why and leaves the file for you to correct. A folder that's built by another project and isn't in Git is a common reason, and it belongs in `share`.
+
 ## `[app]`
 
 | Key | Meaning |
 | --- | --- |
-| `start` | Command that starts the backend. Runs in `cmd` on Windows and `sh` elsewhere |
+| `start` | Command that starts the backend. Runs in `cmd` on Windows and `sh` elsewhere. It shouldn't build the app, since the old version is started twice in the same folder |
 | `ready` | Path that answers with a 2xx status once the app is up. Without it, any answer to `/` below 500 counts |
 | `build` | Command to run before starting. Optional |
 | `folder` | Folder the commands run in, relative to the settings file |
