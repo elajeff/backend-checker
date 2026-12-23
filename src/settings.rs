@@ -125,6 +125,12 @@ impl Settings {
     }
 
     pub fn load(path: &Path) -> Result<Self> {
+        if !path.exists() {
+            bail!(
+                "there's no {} here. `backend-checker init` writes one, in the folder of your backend",
+                path.display()
+            );
+        }
         let text =
             fs::read_to_string(path).with_context(|| format!("can't read {}", path.display()))?;
         let settings: Self =
