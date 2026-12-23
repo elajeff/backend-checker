@@ -8,6 +8,7 @@ use crate::checkout::{self, git};
 use crate::compare::{self, Changed};
 use crate::database::Source;
 use crate::edits::{Edits, Lines};
+use crate::progress::Progress;
 use crate::report;
 use crate::run::Run;
 use crate::settings::Settings;
@@ -45,6 +46,7 @@ pub fn find(config: &Path, since: &str, full: bool) -> Result<bool> {
     let new_folder = checkout::check_out(&project, &last.id, share, Some(&old_folder))?;
     eprintln!("Running {since} and {}", last.title);
     let database = settings.open_database(&project)?;
+    let progress = Progress::new("");
     let [mut old, again, mut new] = check::run_versions(
         &settings,
         database.as_ref(),
@@ -52,6 +54,7 @@ pub fn find(config: &Path, since: &str, full: bool) -> Result<bool> {
         &new_folder,
         &Edits::default(),
     )?;
+    drop(progress);
     for text in check::not_saved(&settings, &old) {
         eprintln!("{text}");
     }
