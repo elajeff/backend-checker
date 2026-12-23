@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::{self, File};
-use std::net::TcpListener;
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -125,7 +125,10 @@ fn free_port() -> Result<u16> {
     for _ in PORTS {
         let next = start.wrapping_add(USED.fetch_add(1, Ordering::Relaxed));
         let port = (PORTS.start + next % PORTS.len() as u32) as u16;
-        if TcpListener::bind(("127.0.0.1", port)).is_ok() {
+        // On Windows a port can still be bound while a program listens on it for all addresses.
+        let address = SocketAddr::from(([127, 0, 0, 1], port));
+        let used = TcpStream::connect_timeout(&address, Duration::from_millis(50)).is_ok();
+        if !used && TcpListener::bind(address).is_ok() {
             return Ok(port);
         }
     }
