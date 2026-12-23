@@ -84,11 +84,11 @@ impl RunningApp {
             log,
             url: format!("http://127.0.0.1:{port}"),
         };
-        running.wait_until_ready(app)?;
+        running.wait_until_ready(app, port)?;
         Ok(running)
     }
 
-    fn wait_until_ready(&mut self, app: &App) -> Result<()> {
+    fn wait_until_ready(&mut self, app: &App, port: u16) -> Result<()> {
         let started = Instant::now();
         let path = app.ready_path();
         let url = format!("{}{path}", self.url);
@@ -102,12 +102,14 @@ impl RunningApp {
             if let Some(status) = self.child.try_wait()? {
                 bail!("the app stopped early ({status})\n{}", self.last_output());
             }
-            match agent.get(&url).call() {
-                Ok(_) => return Ok(()),
-                Err(ureq::Error::StatusCode(status)) if app.ready.is_none() && status < 500 => {
-                    return Ok(());
+            if is_used(port) {
+                match agent.get(&url).call() {
+                    Ok(_) => return Ok(()),
+                    Err(ureq::Error::StatusCode(status)) if app.ready.is_none() && status < 500 => {
+                        return Ok(());
+                    }
+                    Err(_) => {}
                 }
-                Err(_) => {}
             }
             sleep(Duration::from_millis(100));
         }
@@ -200,13 +202,17 @@ fn free_port() -> Result<u16> {
     for _ in 0..BLOCK_SIZE {
         let port = first + USED.fetch_add(1, Ordering::Relaxed) % BLOCK_SIZE;
         // On Windows a port can still be bound while a program listens on it for all addresses.
-        let address = SocketAddr::from(([127, 0, 0, 1], port));
-        let used = TcpStream::connect_timeout(&address, Duration::from_millis(50)).is_ok();
-        if !used && TcpListener::bind(address).is_ok() {
+        if !is_used(port) && TcpListener::bind(("127.0.0.1", port)).is_ok() {
             return Ok(port);
         }
     }
     bail!("no free port from {first} on")
+}
+
+/// Whether something listens on it. Without the timeout, Windows only says no after two seconds.
+fn is_used(port: u16) -> bool {
+    let address = SocketAddr::from(([127, 0, 0, 1], port));
+    TcpStream::connect_timeout(&address, Duration::from_millis(50)).is_ok()
 }
 
 fn last_lines(text: &str) -> String {
