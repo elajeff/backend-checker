@@ -1,4 +1,5 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::net::Ipv4Addr;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -39,6 +40,9 @@ impl Source {
         project.hash(&mut id);
         let mut server = config.clone();
         server.dbname("postgres");
+        // For `localhost` it would try IPv6 first, and on Windows that takes two seconds if the
+        // server only listens on IPv4, as one in Docker often does.
+        server.hostaddr(Ipv4Addr::LOCALHOST.into());
         let mut source = Self {
             server,
             name: name.into(),
