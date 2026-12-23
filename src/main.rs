@@ -76,6 +76,7 @@ fn main() -> ExitCode {
 
 /// Returns the exit code.
 fn run() -> Result<u8> {
+    app::stop_all_on_ctrl_c()?;
     let mut config = PathBuf::from("backend-checker.toml");
     let mut full = false;
     let mut against = String::from("HEAD");

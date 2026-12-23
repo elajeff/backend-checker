@@ -547,6 +547,34 @@ fn does_not_wait_for_what_a_build_leaves_running() {
 }
 
 #[test]
+#[cfg(unix)]
+fn stops_the_app_on_ctrl_c() {
+    let routes = r#"{ "GET /health": { "status": 200 }, "GET /slow": { "hang": true } }"#;
+    let request = "[[request]]\nsend = \"GET /slow\"\n";
+    let project = Project::new("ctrl-c", request, routes);
+    let mut check = Command::new(env!("CARGO_BIN_EXE_backend-checker"))
+        .current_dir(&project.0)
+        .spawn()
+        .unwrap();
+    let is_running = || {
+        let port = fs::read_to_string(project.0.join("port.txt")).unwrap_or_default();
+        TcpStream::connect(format!("127.0.0.1:{port}")).is_ok()
+    };
+    while !is_running() {
+        assert!(check.try_wait().unwrap().is_none());
+        thread::sleep(Duration::from_millis(20));
+    }
+    // Only to the check, as if from a terminal. The app is in another process group.
+    let id = check.id().to_string();
+    let kill = Command::new("kill").args(["-INT", &id]).status();
+    assert!(kill.unwrap().success());
+    let status = check.wait().unwrap();
+    thread::sleep(Duration::from_millis(500));
+    assert!(!is_running());
+    assert_eq!(status.code(), Some(130));
+}
+
+#[test]
 fn needs_no_ready_path_but_a_request() {
     let project = Project::new("short", "", &item_routes(200));
     let file = project.0.join("backend-checker.toml");

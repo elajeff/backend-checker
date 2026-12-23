@@ -10,6 +10,7 @@ categories = ["command-line-utilities", "development-tools::testing"]
 
 [dependencies]
 anyhow = "1"
+ctrlc = { version = "3.5.4", features = ["termination"] }
 postgres = "0.19.15"
 regex = "1.13.2"
 serde = { version = "1.0.230", features = ["derive"] }
