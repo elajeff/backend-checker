@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 use crate::compare::{Difference, Kind, cut_at};
 
@@ -8,6 +9,13 @@ pub struct Changed {
     pub changes: Vec<Difference>,
     /// Values the request needs that only the new version's answers didn't have.
     pub missing: Vec<String>,
+}
+
+/// A request that took longer than in both runs of the old version.
+pub struct Slower {
+    pub request: String,
+    pub old: Duration,
+    pub new: Duration,
 }
 
 const MOST_ENTRIES: usize = 10;
@@ -103,6 +111,24 @@ pub fn text(changed: &[Changed], sent: usize, full: bool) -> String {
         text += "\n";
     }
     text + &format!("{} of {sent} requests changed\n", changed.len())
+}
+
+/// The ones that got slower the most, or an empty text.
+pub fn slower(requests: &[Slower]) -> String {
+    let mut requests: Vec<_> = requests.iter().collect();
+    requests.sort_by_key(|slower| slower.old.saturating_sub(slower.new));
+    let mut lines = Vec::new();
+    for Slower { request, old, new } in requests.iter().take(MOST_REQUESTS) {
+        let (old, new) = (old.as_millis(), new.as_millis());
+        lines.push(format!("  {request}: {old} ms -> {new} ms\n"));
+    }
+    if requests.len() > MOST_REQUESTS {
+        lines.push(format!("  and {} more\n", requests.len() - MOST_REQUESTS));
+    }
+    match lines.is_empty() {
+        true => String::new(),
+        false => format!("\nSlower than before:\n{}", lines.concat()),
+    }
 }
 
 /// Whether the short text leaves something out.

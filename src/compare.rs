@@ -619,6 +619,7 @@ mod tests {
         };
         Run {
             answers: vec![answer(), answer()],
+            times: Vec::new(),
             transactions: transactions.iter().map(transaction).collect(),
             openapi: None,
             followed: Default::default(),

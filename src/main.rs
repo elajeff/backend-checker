@@ -157,6 +157,7 @@ fn check(config: &Path, against: &str, full: bool) -> Result<u8> {
     if !full && report::is_shortened(&result.changed) {
         println!("\nAdd --full to see every change.");
     }
+    print!("{}", report::slower(&result.slower));
     if !result.not_run.is_empty() {
         println!("\nNo request ran these edited lines:");
         for line in &result.not_run {
@@ -176,7 +177,7 @@ fn check(config: &Path, against: &str, full: bool) -> Result<u8> {
         println!("\n{text}");
     }
     Ok(
-        match (!result.changed.is_empty(), result.not_checked.is_empty()) {
+        match (result.is_different(), result.not_checked.is_empty()) {
             (true, _) => 1,
             (false, true) => 0,
             // Some requests couldn't do their job, so "nothing changed" would say too much.
@@ -191,6 +192,7 @@ const ONLY_ONE_STARTED: &str = "the old version runs twice in the same folder, a
 
 struct Comparison {
     changed: Vec<report::Changed>,
+    slower: Vec<report::Slower>,
     /// How many requests there were.
     sent: usize,
     /// Why some requests couldn't be compared.
@@ -198,6 +200,12 @@ struct Comparison {
     /// Edited lines that nothing ran, so the comparison says nothing about them.
     not_run: Vec<String>,
     openapi: Option<String>,
+}
+
+impl Comparison {
+    fn is_different(&self) -> bool {
+        !self.changed.is_empty() || !self.slower.is_empty()
+    }
 }
 
 fn compare_versions(
@@ -217,6 +225,21 @@ fn compare_versions(
     let [old, again, new] =
         run_versions(settings, database.as_ref(), old_folder, new_folder, edits)?;
     let changed = changed_requests(settings, &old, &new, [&old, &again]);
+    let mut slower = slower_requests(settings, [&old, &again], &[&new]);
+    if !slower.is_empty() {
+        // Once can be a coincidence.
+        let (none, lines) = (Duration::ZERO, Lines::new());
+        let second = Run::start(
+            settings,
+            database.as_ref(),
+            new_folder,
+            "new",
+            none,
+            &lines,
+            None,
+        )?;
+        slower = slower_requests(settings, [&old, &again], &[&new, &second]);
+    }
     let mut stopped = Vec::new();
     for (name, run) in [("old", &old), ("old", &again), ("new", &new)] {
         stopped.extend(stopped_early(settings, &format!("The {name} version"), run));
@@ -229,6 +252,7 @@ fn compare_versions(
     };
     Ok(Comparison {
         changed,
+        slower,
         sent: old.answers.len(),
         not_checked: [stopped, not_saved(settings, &old)].concat(),
         not_run,
@@ -342,6 +366,34 @@ fn changed_requests(
         }
     }
     changed
+}
+
+/// The requests that took three times as long and 100 ms longer in every run of the new version
+/// than in both runs of the old one. A busy computer can do less than that to unchanged code.
+fn slower_requests(settings: &Settings, old: [&Run; 2], new: &[&Run]) -> Vec<report::Slower> {
+    let mut slower = Vec::<report::Slower>::new();
+    for (index, request) in sent(settings).enumerate() {
+        let time = |run: &&Run| run.times.get(index).copied();
+        let old = old.iter().filter_map(time).max();
+        let new_time = new.iter().filter_map(time).min();
+        let (Some(old), Some(new_time)) = (old, new_time) else {
+            break;
+        };
+        let request = request.label();
+        let is_slower = new_time > old * 3 && new_time > old + Duration::from_millis(100);
+        // One without an answer is a change already, and one that's repeated is listed once.
+        if is_slower
+            && new[0].answers[index].status.is_some()
+            && slower.iter().all(|other| other.request != request)
+        {
+            slower.push(report::Slower {
+                request,
+                old,
+                new: new_time,
+            });
+        }
+    }
+    slower
 }
 
 fn sent(settings: &Settings) -> impl Iterator<Item = &Request> {

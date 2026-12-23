@@ -121,8 +121,10 @@ fn check(folder: &Path) -> Result<Option<String>> {
         let after = checkout::check_out(&project, &new, &settings.app.share, Some(&before))?;
         let edits = Edits::between(&project, &old, &new, &settings.app.watch)?;
         let result = crate::compare_versions(&settings, &project, &before, &after, &edits)?;
-        if !result.changed.is_empty() {
-            let text = |full| report::text(&result.changed, result.sent, full);
+        if result.is_different() {
+            let text = |full| {
+                report::text(&result.changed, result.sent, full) + &report::slower(&result.slower)
+            };
             reports.push(text(false));
             full_reports.push(text(true));
         }
@@ -184,8 +186,8 @@ fn message(report: &str, file: &Path) -> String {
     let file = file.display();
     format!(
         "backend-checker ran by itself after the last edit. It sent the same requests to the \
-         backend from before and after the edit, and these got another answer or ran other \
-         database queries. The user turned this on to hear in a few plain sentences what \
+         backend from before and after the edit, and these got another answer, ran other \
+         database queries or took longer. The user turned this on to hear in a few plain sentences what \
          changed, and above all what they didn't ask for. They decide what to do about it, so \
          leave the code as it is. If you need more than this, every change is in {file}.\n\n{report}"
     )
