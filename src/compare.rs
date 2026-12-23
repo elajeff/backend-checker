@@ -10,6 +10,7 @@ use crate::values::{self, Values};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
+    Status,
     Answer,
     Header,
     /// A list has the same items in another order.
@@ -28,17 +29,22 @@ pub struct Difference {
     pub kind: Kind,
     /// The status, field or statement that differs, without positions in lists.
     pub place: String,
+    /// The text without values, and without positions in lists.
+    pub what: String,
     pub text: String,
 }
 
 impl Difference {
-    fn new(place: &str, text: String) -> Self {
+    /// `change` is ` is new` or ` is gone`, or empty if only the value is different.
+    fn new(place: &str, change: &str, text: String) -> Self {
         let names = place
             .split('.')
             .filter(|part| part.parse::<usize>().is_err());
+        let place = values::masked(&names.collect::<Vec<_>>().join("."));
         Self {
             kind: Kind::Answer,
-            place: values::masked(&names.collect::<Vec<_>>().join(".")),
+            what: format!("{place}{change}"),
+            place,
             text,
         }
     }
@@ -103,7 +109,11 @@ fn compare_answers(old: &Answer, new: &Answer, values: &mut Values) -> Vec<Diffe
     let mut found = Vec::new();
     if old.status != new.status {
         let text = format!("status {} -> {}", old.status(), new.status());
-        found.push(Difference::new("status", text));
+        found.push(Difference {
+            kind: Kind::Status,
+            what: text.clone(),
+            ..Difference::new("status", "", text)
+        });
     }
     if old.status.is_none() || new.status.is_none() {
         return found;
@@ -140,17 +150,17 @@ fn compare_headers(
     let (old, new) = (by_place(old), by_place(new));
     let places: BTreeSet<_> = old.keys().chain(new.keys()).collect();
     for place in places {
-        let text = match (old.get(place), new.get(place)) {
+        let (change, value) = match (old.get(place), new.get(place)) {
             (Some(old), Some(new)) if values.same(old, new) => continue,
-            (Some(old), Some(new)) => format!("{place}: {} -> {}", cut(old), cut(new)),
-            (Some(old), None) if old.is_empty() => format!("{place} is gone"),
-            (Some(old), None) => format!("{place} is gone, was {}", cut(old)),
-            (None, Some(new)) if !new.is_empty() => format!("{place} is new: {}", cut(new)),
-            (None, _) => format!("{place} is new"),
+            (Some(old), Some(new)) => ("", format!(": {} -> {}", cut(old), cut(new))),
+            (Some(old), None) if old.is_empty() => (" is gone", String::new()),
+            (Some(old), None) => (" is gone", format!(", was {}", cut(old))),
+            (None, Some(new)) if !new.is_empty() => (" is new", format!(": {}", cut(new))),
+            (None, _) => (" is new", String::new()),
         };
         found.push(Difference {
             kind: Kind::Header,
-            ..Difference::new(place, text)
+            ..Difference::new(place, change, format!("{place}{change}{value}"))
         });
     }
 }
@@ -196,6 +206,7 @@ fn statements(old: &[Statement], new: &[Statement], values: &mut Values) -> Vec<
         if count != 0 {
             found.push(Difference {
                 kind: Kind::Statements(count),
+                what: format!("{} {shape}", if count > 0 { "+" } else { "-" }),
                 text: format!("{count:+}x {shape}"),
                 place: shape,
             });
@@ -232,10 +243,11 @@ fn other_values(
                 continue;
             }
             let name = format!("value {}", index + 1);
-            let change = format!("{name}: {} -> {}", cut(&old), cut(&new));
+            let change = format!("{name}: {} -> {}", cut(&old), cut(&new)).replace('\n', "\\n");
             let difference = Difference {
                 text: format!("{change} in {shape}"),
                 place: format!("{name} in {shape}"),
+                what: format!("{name} in {shape}"),
                 kind: Kind::Value {
                     change,
                     statement: shape.into(),
@@ -268,19 +280,20 @@ fn compare_json(
                     Some(other) => compare_json(&inside(key), value, other, values, found),
                     None => found.push(Difference::new(
                         &inside(key),
+                        " is gone",
                         format!("{} is gone, was {}", inside(key), short(value)),
                     )),
                 }
             }
             for (key, value) in new.iter().filter(|(key, _)| !old.contains_key(*key)) {
                 let text = format!("{} is new: {}", inside(key), short(value));
-                found.push(Difference::new(&inside(key), text));
+                found.push(Difference::new(&inside(key), " is new", text));
             }
         }
         (Value::Array(old), Value::Array(new)) => compare_lists(path, old, new, values, found),
         _ if !values.same(&old.to_string(), &new.to_string()) => {
             let text = format!("{name}: {} -> {}", short(old), short(new));
-            found.push(Difference::new(name, text));
+            found.push(Difference::new(name, "", text));
         }
         _ => {}
     }
@@ -334,6 +347,7 @@ fn compare_lists(
             kind: Kind::Order,
             ..Difference::new(
                 &format!("order of {name}"),
+                "",
                 format!("{name}: the items are in another order"),
             )
         });
@@ -345,7 +359,7 @@ fn compare_lists(
             text += &format!(", {what}: {}", first_items(&items));
         }
     }
-    found.push(Difference::new(name, text));
+    found.push(Difference::new(name, "", text));
 }
 
 /// The items of both lists that aren't anywhere in the other one.
@@ -431,7 +445,11 @@ fn short(value: &Value) -> String {
 }
 
 pub fn cut(text: &str) -> String {
-    match text.char_indices().nth(80) {
+    cut_at(text, 80)
+}
+
+pub fn cut_at(text: &str, longest: usize) -> String {
+    match text.char_indices().nth(longest) {
         Some((end, _)) => format!("{}...", &text[..end]),
         None => text.into(),
     }

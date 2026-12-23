@@ -49,7 +49,7 @@ Usage: backend-checker [options]
   --here              turn it on or off in this project only
   --against <commit>  what to compare your files with (default: HEAD)
   --config <file>     settings file (default: backend-checker.toml)
-  --sql               print every changed statement in full
+  --full              print every change of every request
   --version           print the version
   --help              print this text
 
@@ -69,7 +69,7 @@ fn main() -> ExitCode {
 /// Returns the exit code.
 fn run() -> Result<u8> {
     let mut config = PathBuf::from("backend-checker.toml");
-    let mut full_sql = false;
+    let mut full = false;
     let mut against = String::from("HEAD");
     let mut record_port = None;
     let mut find_since = None;
@@ -104,7 +104,7 @@ fn run() -> Result<u8> {
             "auto-check" => return auto::run(args.next().as_deref() == Some("--json")),
             "--against" => against = args.next().context("--against needs a commit")?,
             "--config" => config = args.next().context("--config needs a file")?.into(),
-            "--sql" => full_sql = true,
+            "--full" => full = true,
             "--version" => {
                 println!("backend-checker {}", env!("CARGO_PKG_VERSION"));
                 return Ok(0);
@@ -121,21 +121,24 @@ fn run() -> Result<u8> {
         return Ok(0);
     }
     if let Some(since) = find_since {
-        return Ok(find::find(&config, &since, full_sql)?.into());
+        return Ok(find::find(&config, &since, full)?.into());
     }
-    check(&config, &against, full_sql)
+    check(&config, &against, full)
 }
 
 /// Returns the exit code.
-fn check(config: &Path, against: &str, full_sql: bool) -> Result<u8> {
+fn check(config: &Path, against: &str, full: bool) -> Result<u8> {
     let settings = Settings::load(config)?;
     let new_folder = settings.folder(config)?;
     let _lock = checkout::lock(&new_folder)?;
     let old_folder = checkout::check_out(&new_folder, against, &settings.app.share, "old")?;
     let files = checkout::snapshot(&new_folder)?;
     let edits = Edits::between(&new_folder, against, &files, &settings.app.watch)?;
-    let result = compare_versions(&settings, &old_folder, &new_folder, &edits, full_sql)?;
-    print!("{}", result.report);
+    let result = compare_versions(&settings, &old_folder, &new_folder, &edits)?;
+    print!("{}", report::text(&result.changed, result.sent, full));
+    if !full && report::is_shortened(&result.changed) {
+        println!("\nAdd --full to see every change.");
+    }
     if !result.not_run.is_empty() {
         println!("\nNo request ran these edited lines:");
         for line in &result.not_run {
@@ -154,17 +157,20 @@ fn check(config: &Path, against: &str, full_sql: bool) -> Result<u8> {
     for text in &result.not_saved {
         println!("\n{text}");
     }
-    Ok(match (result.changed, result.not_saved.is_empty()) {
-        (true, _) => 1,
-        (false, true) => 0,
-        // Some requests couldn't do their job, so "nothing changed" would say too much.
-        (false, false) => 2,
-    })
+    Ok(
+        match (!result.changed.is_empty(), result.not_saved.is_empty()) {
+            (true, _) => 1,
+            (false, true) => 0,
+            // Some requests couldn't do their job, so "nothing changed" would say too much.
+            (false, false) => 2,
+        },
+    )
 }
 
 struct Comparison {
-    changed: bool,
-    report: String,
+    changed: Vec<report::Changed>,
+    /// How many requests there were.
+    sent: usize,
     /// Answers of the old version without a value that later requests need.
     not_saved: Vec<String>,
     /// Edited lines that nothing ran, so the comparison says nothing about them.
@@ -177,13 +183,12 @@ fn compare_versions(
     old_folder: &Path,
     new_folder: &Path,
     edits: &Edits,
-    full_sql: bool,
 ) -> Result<Comparison> {
     let [old, again, new] = run_versions(settings, old_folder, new_folder, edits)?;
     let changed = changed_requests(settings, &old, &new, [&old, &again]);
     Ok(Comparison {
-        changed: !changed.is_empty(),
-        report: report::text(changed, old.answers.len(), full_sql),
+        changed,
+        sent: old.answers.len(),
         not_saved: not_saved(settings, &old),
         not_run: edits::not_run(edits, &old.followed, &new.followed),
         openapi: new.openapi,
@@ -267,7 +272,10 @@ fn changed_requests(
             noise.iter().all(|other| other.place != change.place) && !random.contains(&change.place)
         });
         if !changes.is_empty() {
-            changed.push((request.label(), changes));
+            changed.push(report::Changed {
+                request: request.label(),
+                changes,
+            });
         }
     }
     changed
