@@ -9,8 +9,9 @@ use serde_json::Value;
 
 use crate::check::ONLY_ONE_STARTED;
 use crate::checkout::{self, git};
-use crate::record;
+use crate::edits::Lines;
 use crate::requests::percent_encode;
+use crate::run::Version;
 use crate::settings::Settings;
 
 /// Dependencies and settings that are usually not in Git.
@@ -116,26 +117,23 @@ fn try_out(folder: &Path, found: &mut Found) -> Result<()> {
         settings.app.start = found.start.clone();
     }
     let database = settings.open_database(folder)?;
-    let start = |name| record::start(&settings, database.as_ref(), &copy, name);
+    let nothing = Lines::new();
+    let start = |name| Version::start(&settings, database.as_ref(), &copy, name, &nothing);
     // A check starts the old version twice at once.
     let (first, second) = thread::scope(|scope| {
         let second = scope.spawn(|| start("again"));
         (start("old"), second.join().unwrap())
     });
-    let (_copy, app) = match (first, second) {
-        (Ok(app), Ok(_)) => app,
+    let version = match (first, second) {
+        (Ok(version), Ok(_)) => version,
         (Err(error), Err(_)) => return Err(error),
         (Err(error), Ok(_)) | (Ok(_), Err(error)) => {
             return Err(error.context(ONLY_ONE_STARTED));
         }
     };
     found.openapi = OPENAPI.into_iter().find(|path| {
-        let answer = ureq::get(format!("{}{path}", app.url)).call();
-        let text = answer.map(|mut answer| answer.body_mut().read_to_string());
-        let description = text.ok().and_then(Result::ok);
-        description
-            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-            .is_some_and(|value| value["paths"].is_object())
+        let text = version.session.get(path).unwrap_or_default();
+        serde_json::from_str::<Value>(&text).is_ok_and(|value| value["paths"].is_object())
     });
     Ok(())
 }

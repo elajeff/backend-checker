@@ -1,6 +1,5 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use anyhow::{Result, bail};
 
@@ -149,15 +148,8 @@ impl Search<'_> {
             let app = &self.settings.app;
             let folder = checkout::check_out(&self.project, &commit.id, &app.share, None)?;
             let run = checkout::build(app, &folder).and_then(|()| {
-                Run::start(
-                    self.settings,
-                    self.database,
-                    &folder,
-                    "old",
-                    Duration::ZERO,
-                    &Lines::new(),
-                    None,
-                )
+                let nothing = Lines::new();
+                Run::new(self.settings, self.database, &folder, "old", &nothing)
             });
             match run {
                 Ok(run) => {

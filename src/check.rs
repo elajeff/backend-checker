@@ -1,14 +1,12 @@
 use std::path::Path;
-use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 
 use crate::compare::{self, Changed, Slower};
 use crate::database::Source;
 use crate::edits::{self, Edits, Lines};
-use crate::run::{self, Run};
+use crate::run::{self, Run, Version};
 use crate::settings::Settings;
 use crate::{checkout, endpoints, report};
 
@@ -96,16 +94,8 @@ pub fn compare_versions(
     let mut slower = compare::slower(settings, [&old, &again], &[&new]);
     if !slower.is_empty() {
         // Once can be a coincidence.
-        let (none, lines) = (Duration::ZERO, Lines::new());
-        let second = Run::start(
-            settings,
-            database.as_ref(),
-            new_folder,
-            "new",
-            none,
-            &lines,
-            None,
-        )?;
+        let nothing = Lines::new();
+        let second = Run::new(settings, database.as_ref(), new_folder, "new", &nothing)?;
         slower = compare::slower(settings, [&old, &again], &[&new, &second]);
     }
     let mut stopped = Vec::new();
@@ -138,23 +128,26 @@ pub fn run_versions(
     edits: &Edits,
 ) -> Result<[Run; 3]> {
     let build = |folder| checkout::build(&settings.app, folder);
-    let idle = Duration::from_secs(settings.idle_seconds);
-    let nothing = Lines::new();
-    let run = |folder, name, idle, lines, stop| {
-        Run::start(settings, database, folder, name, idle, lines, stop)
+    let start_old = || {
+        let mut old = Version::start(settings, database, old_folder, "old", &edits.removed)?;
+        old.watch();
+        old.send_requests()?;
+        Ok(old)
     };
-    let (new_is_running, stop) = mpsc::channel();
     let (old, again, new) = thread::scope(|scope| {
-        let new = scope.spawn(move || {
-            let _new_is_running = new_is_running;
+        let new = scope.spawn(|| {
             build(new_folder)?;
-            run(new_folder, "new", Duration::ZERO, &edits.new, None)
+            Run::new(settings, database, new_folder, "new", &edits.new)
         });
         if let Err(error) = build(old_folder) {
             return (Err(error), Err(anyhow!("not started")), new.join().unwrap());
         }
-        let again = scope.spawn(|| run(old_folder, "again", Duration::ZERO, &nothing, None));
-        let old = run(old_folder, "old", idle, &edits.removed, Some(stop));
+        let again =
+            scope.spawn(|| Run::new(settings, database, old_folder, "again", &Lines::new()));
+        let old = start_old().and_then(|old: Version| {
+            old.watch_until(|| new.is_finished());
+            old.stop()
+        });
         (old, again.join().unwrap(), new.join().unwrap())
     });
     let old = old.context("old version")?;
