@@ -1,6 +1,6 @@
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, Read, Write};
-use std::net::{Shutdown, TcpListener, TcpStream};
+use std::net::{Ipv6Addr, Shutdown, TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
@@ -40,18 +40,23 @@ impl Proxy {
     pub fn start(database_port: u16) -> Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let port = listener.local_addr()?.port();
+        // An app that connects to `localhost` tries this one first, and on Windows it takes two
+        // seconds to give up.
+        let ipv6 = TcpListener::bind((Ipv6Addr::LOCALHOST, port)).ok();
         let log = Arc::new(Mutex::new(Log::default()));
-        let shared = Arc::clone(&log);
-        thread::spawn(move || {
-            for client in listener.incoming().flatten() {
-                let log = Arc::clone(&shared);
-                // A dropped connection ends in an error here, and the app sees it too.
-                let connection = thread::spawn(move || {
-                    let _ = pass_on(client, database_port, &log);
-                });
-                shared.lock().unwrap().connections.push(connection);
-            }
-        });
+        for listener in [Some(listener), ipv6].into_iter().flatten() {
+            let shared = Arc::clone(&log);
+            thread::spawn(move || {
+                for client in listener.incoming().flatten() {
+                    let log = Arc::clone(&shared);
+                    // A dropped connection ends in an error here, and the app sees it too.
+                    let connection = thread::spawn(move || {
+                        let _ = pass_on(client, database_port, &log);
+                    });
+                    shared.lock().unwrap().connections.push(connection);
+                }
+            });
+        }
         Ok(Self { port, log })
     }
 
