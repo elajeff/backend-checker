@@ -249,7 +249,8 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 | `src/record.rs`, `src/recording.rs` | Recording requests, and writing them as settings |
 | `src/requests.rs`, `src/run.rs` | Sending the requests to one version |
 | `src/proxy.rs`, `src/parameters.rs`, `src/sql.rs` | Noting the SQL statements and the values in them |
-| `src/compare.rs`, `src/values.rs` | Finding the differences, and telling new ids and times from wrong ones |
+| `src/compare.rs`, `src/answers.rs` | Finding the requests that changed, and what's different in their answers |
+| `src/values.rs` | Telling new ids and times from wrong ones |
 | `src/edits.rs`, `src/follow.rs` | Finding the edited lines, and which of them ran |
 | `src/follow.py`, `src/jvm.rs` | Following the lines in Python and Java |
 | `src/endpoints.rs`, `src/report.rs` | Endpoints without a request, and printing the report |
