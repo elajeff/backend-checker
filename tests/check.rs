@@ -1153,6 +1153,36 @@ Add --full to see every change.
 
 #[test]
 #[ignore = "needs TEST_DATABASE_URL"]
+fn copies_the_database_before_a_dev_server_is_back() {
+    let routes = r#"{
+        "GET /health": { "status": 200 },
+        "GET /notes": { "status": 200, "sql": ["SELECT id FROM notes"] }
+    }"#;
+    let wait = match cfg!(windows) {
+        true => "echo 1 > building.txt & ping -n 4 127.0.0.1 > nul",
+        false => "echo 1 > building.txt; sleep 3",
+    };
+    let settings = format!("build = '{wait}'\n[[request]]\nsend = \"GET /notes\"\n");
+    let project = Project::new("restart", &settings, routes);
+    add_database(&project, "bc_restart");
+    let output = thread::scope(|scope| {
+        let check = scope.spawn(|| project.check());
+        while !project.0.join("building.txt").exists() {
+            assert!(!check.is_finished());
+            thread::sleep(Duration::from_millis(20));
+        }
+        let server = std::env::var("TEST_DATABASE_URL").unwrap();
+        let mut dev_server = Client::connect(&format!("{server}/bc_restart"), NoTls).unwrap();
+        let add = "INSERT INTO notes (title) VALUES ('a')";
+        dev_server.batch_execute(add).unwrap();
+        check.join().unwrap()
+    });
+    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    assert_eq!(text, "0 of 1 requests changed\n");
+}
+
+#[test]
+#[ignore = "needs TEST_DATABASE_URL"]
 fn checks_two_folders_with_the_same_database() {
     let routes = r#"{
         "GET /health": { "status": 200 },
