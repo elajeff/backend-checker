@@ -1,0 +1,194 @@
+use std::path::Path;
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
+
+use anyhow::{Context, Result, anyhow, bail};
+
+use crate::compare::{self, Changed, Slower};
+use crate::database::Source;
+use crate::edits::{self, Edits, Lines};
+use crate::run::{self, Run};
+use crate::settings::Settings;
+use crate::{checkout, endpoints, report};
+
+/// Returns the exit code.
+pub fn check(config: &Path, against: &str, full: bool) -> Result<u8> {
+    let settings = Settings::load(config)?;
+    let new_folder = settings.folder(config)?;
+    let _lock = checkout::lock(&new_folder)?;
+    let old_folder = checkout::check_out(&new_folder, against, &settings.app.share, None)?;
+    let files = checkout::snapshot(&new_folder)?;
+    let edits = Edits::between(&new_folder, against, &files, &settings.app.watch)?;
+    let result = compare_versions(&settings, &new_folder, &old_folder, &new_folder, &edits)?;
+    print!("{}", report::text(&result.changed, result.sent, full));
+    if !full && report::is_shortened(&result.changed) {
+        println!("\nAdd --full to see every change.");
+    }
+    print!("{}", report::slower(&result.slower));
+    if !result.not_run.is_empty() {
+        println!("\nNo request ran these edited lines:");
+        for line in &result.not_run {
+            println!("  {line}");
+        }
+    }
+    if let Some(openapi) = &result.openapi {
+        let (names, total) = endpoints::unchecked(openapi, &settings.requests)?;
+        if !names.is_empty() {
+            println!("\nNo request for {} of {total} endpoints:", names.len());
+            for name in names {
+                println!("  {name}");
+            }
+        }
+    }
+    for text in &result.not_checked {
+        println!("\n{text}");
+    }
+    Ok(
+        match (result.is_different(), result.not_checked.is_empty()) {
+            (true, _) => 1,
+            (false, true) => 0,
+            // Some requests couldn't do their job, so "nothing changed" would say too much.
+            (false, false) => 2,
+        },
+    )
+}
+
+pub const ONLY_ONE_STARTED: &str = "the old version runs twice in the same folder, and only one of the \
+    two started. `start` can't be a command that also builds the app, such as a dev server. Building \
+    belongs in `build`";
+
+pub struct Comparison {
+    pub changed: Vec<Changed>,
+    pub slower: Vec<Slower>,
+    /// How many requests there were.
+    pub sent: usize,
+    /// Why some requests couldn't be compared.
+    pub not_checked: Vec<String>,
+    /// Edited lines that nothing ran, so the comparison says nothing about them.
+    pub not_run: Vec<String>,
+    openapi: Option<String>,
+}
+
+impl Comparison {
+    pub fn is_different(&self) -> bool {
+        !self.changed.is_empty() || !self.slower.is_empty()
+    }
+}
+
+pub fn compare_versions(
+    settings: &Settings,
+    project: &Path,
+    old_folder: &Path,
+    new_folder: &Path,
+    edits: &Edits,
+) -> Result<Comparison> {
+    if settings.requests.is_empty() {
+        bail!(
+            "the settings file has no requests yet. Record some with `backend-checker record <port>`, \
+             or write them yourself. `backend-checker settings` says how"
+        );
+    }
+    let database = settings.open_database(project)?;
+    let [old, again, new] =
+        run_versions(settings, database.as_ref(), old_folder, new_folder, edits)?;
+    let changed = compare::changed(settings, &old, &new, [&old, &again]);
+    let mut slower = compare::slower(settings, [&old, &again], &[&new]);
+    if !slower.is_empty() {
+        // Once can be a coincidence.
+        let (none, lines) = (Duration::ZERO, Lines::new());
+        let second = Run::start(
+            settings,
+            database.as_ref(),
+            new_folder,
+            "new",
+            none,
+            &lines,
+            None,
+        )?;
+        slower = compare::slower(settings, [&old, &again], &[&new, &second]);
+    }
+    let mut stopped = Vec::new();
+    for (name, run) in [("old", &old), ("old", &again), ("new", &new)] {
+        stopped.extend(stopped_early(settings, &format!("The {name} version"), run));
+    }
+    stopped.dedup();
+    // The requests that weren't sent could have run them.
+    let not_run = match stopped.is_empty() {
+        true => edits::not_run(edits, &old.followed, &new.followed),
+        false => Vec::new(),
+    };
+    Ok(Comparison {
+        changed,
+        slower,
+        sent: old.answers.len(),
+        not_checked: [stopped, not_saved(settings, &old)].concat(),
+        not_run,
+        openapi: new.openapi,
+    })
+}
+
+/// Runs the old version twice, since what differs between those two runs isn't a change, and the
+/// new one once.
+pub fn run_versions(
+    settings: &Settings,
+    database: Option<&Source>,
+    old_folder: &Path,
+    new_folder: &Path,
+    edits: &Edits,
+) -> Result<[Run; 3]> {
+    let build = |folder| checkout::build(&settings.app, folder);
+    let idle = Duration::from_secs(settings.idle_seconds);
+    let nothing = Lines::new();
+    let run = |folder, name, idle, lines, stop| {
+        Run::start(settings, database, folder, name, idle, lines, stop)
+    };
+    let (new_is_running, stop) = mpsc::channel();
+    let (old, again, new) = thread::scope(|scope| {
+        let new = scope.spawn(move || {
+            let _new_is_running = new_is_running;
+            build(new_folder)?;
+            run(new_folder, "new", Duration::ZERO, &edits.new, None)
+        });
+        if let Err(error) = build(old_folder) {
+            return (Err(error), Err(anyhow!("not started")), new.join().unwrap());
+        }
+        let again = scope.spawn(|| run(old_folder, "again", Duration::ZERO, &nothing, None));
+        let old = run(old_folder, "old", idle, &edits.removed, Some(stop));
+        (old, again.join().unwrap(), new.join().unwrap())
+    });
+    let old = old.context("old version")?;
+    let again = again.context(ONLY_ONE_STARTED)?;
+    let new = new.context("new version")?;
+    Ok([old, again, new])
+}
+
+/// What to print if a version hung so often that the last requests weren't sent.
+pub fn stopped_early(settings: &Settings, name: &str, run: &Run) -> Option<String> {
+    let left = settings.sent().count() - run.answers.len();
+    (left > 0).then(|| {
+        format!(
+            "{name} left {} requests without an answer for {} seconds, so the last {left} weren't sent.",
+            run::MOST_UNANSWERED, settings.app.answer_seconds
+        )
+    })
+}
+
+pub fn not_saved(settings: &Settings, old: &Run) -> Vec<String> {
+    let mut texts: Vec<_> = settings
+        .sent()
+        .zip(&old.answers)
+        .filter(|(_, answer)| !answer.not_saved.is_empty())
+        .map(|(request, answer)| {
+            format!(
+                "No {} in the answer to `{}`, so the requests that use it couldn't be checked:\n  {} {}",
+                answer.not_saved.join(", "),
+                request.send,
+                answer.status(),
+                compare::cut(&answer.body)
+            )
+        })
+        .collect();
+    texts.dedup();
+    texts
+}

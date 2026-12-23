@@ -4,7 +4,9 @@ use std::time::Duration;
 
 use anyhow::{Result, bail};
 
+use crate::check;
 use crate::checkout::{self, git};
+use crate::compare::{self, Changed};
 use crate::database::Source;
 use crate::edits::{Edits, Lines};
 use crate::report;
@@ -44,14 +46,14 @@ pub fn find(config: &Path, since: &str, full: bool) -> Result<bool> {
     let new_folder = checkout::check_out(&project, &last.id, share, Some(&old_folder))?;
     eprintln!("Running {since} and {}", last.title);
     let database = settings.open_database(&project)?;
-    let [old, again, new] = crate::run_versions(
+    let [old, again, new] = check::run_versions(
         &settings,
         database.as_ref(),
         &old_folder,
         &new_folder,
         &Edits::default(),
     )?;
-    for text in crate::not_saved(&settings, &old) {
+    for text in check::not_saved(&settings, &old) {
         eprintln!("{text}");
     }
     for (name, run) in [(since, &old), (since, &again), (&last.title, &new)] {
@@ -109,8 +111,8 @@ fn commits(project: &Path, since: &str, watch: &[String]) -> Result<Vec<Commit>>
 }
 
 impl Search<'_> {
-    fn changed(&self, old: &Run, new: &Run) -> Vec<report::Changed> {
-        crate::changed_requests(self.settings, old, new, self.unchanged)
+    fn changed(&self, old: &Run, new: &Run) -> Vec<Changed> {
+        compare::changed(self.settings, old, new, self.unchanged)
     }
 
     /// `old` ran just before the first of `commits`, and `new` is the last of them.
@@ -173,7 +175,7 @@ impl Search<'_> {
 }
 
 fn print_stopped(settings: &Settings, name: &str, run: &Run) {
-    if let Some(text) = crate::stopped_early(settings, name, run) {
+    if let Some(text) = check::stopped_early(settings, name, run) {
         eprintln!("{text}");
     }
 }

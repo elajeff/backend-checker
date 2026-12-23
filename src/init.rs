@@ -7,6 +7,7 @@ use anyhow::{Context, Result, bail};
 use regex::Regex;
 use serde_json::Value;
 
+use crate::check::ONLY_ONE_STARTED;
 use crate::checkout::{self, git};
 use crate::record;
 use crate::requests::percent_encode;
@@ -125,7 +126,7 @@ fn try_out(folder: &Path, found: &mut Found) -> Result<()> {
         (Ok(app), Ok(_)) => app,
         (Err(error), Err(_)) => return Err(error),
         (Err(error), Ok(_)) | (Ok(_), Err(error)) => {
-            return Err(error.context(crate::ONLY_ONE_STARTED));
+            return Err(error.context(ONLY_ONE_STARTED));
         }
     };
     found.openapi = OPENAPI.into_iter().find(|path| {
