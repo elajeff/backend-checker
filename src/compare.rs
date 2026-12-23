@@ -317,7 +317,43 @@ fn compare_json(
     }
 }
 
-type Items<'a> = Vec<(usize, &'a Value)>;
+/// Comparing two lists goes through many pairs of items, so their texts are only made once.
+struct Item<'a> {
+    index: usize,
+    value: &'a Value,
+    text: Text,
+    id: Option<Text>,
+}
+
+struct Text {
+    whole: String,
+    /// The same for two texts that only differ in what changes by itself.
+    masked: String,
+}
+
+impl Text {
+    fn new(value: &Value) -> Self {
+        let whole = value.to_string();
+        let masked = values::masked(&whole);
+        Self { whole, masked }
+    }
+
+    fn same(&self, other: &Self, values: &mut Values) -> bool {
+        self.masked == other.masked && values.same(&self.whole, &other.whole)
+    }
+}
+
+fn items(list: &[Value]) -> Vec<Item<'_>> {
+    let items = list.iter().enumerate();
+    items
+        .map(|(index, value)| Item {
+            index,
+            value,
+            text: Text::new(value),
+            id: value.get("id").map(Text::new),
+        })
+        .collect()
+}
 
 fn compare_lists(
     path: &str,
@@ -334,29 +370,28 @@ fn compare_lists(
     let same_length = old.len() == new.len();
     let mut moved = false;
     let (mut gone, mut added) = match same_length {
-        true => not_in_both(old, new, values, &mut moved),
+        true => not_in_both(items(old), items(new), values, &mut moved),
         // The items don't line up, so comparing them one by one would report every item after the
         // first missing one.
-        false => unmatched(old, new, values),
+        false => unmatched(items(old), items(new), values),
     };
     // An item that's in both but has changed is compared field by field.
-    gone.retain(|(index, old)| {
-        let id = old.get("id");
-        let same_id = |(_, new): &(usize, &Value)| match (id, new.get("id")) {
-            (Some(old), Some(new)) => values.same(&old.to_string(), &new.to_string()),
+    gone.retain(|old| {
+        let same_id = |new: &Item| match (&old.id, &new.id) {
+            (Some(old), Some(new)) => old.same(new, values),
             _ => false,
         };
         let Some(position) = added.iter().position(same_id) else {
             return true;
         };
-        let (new_index, new) = added.remove(position);
-        moved |= same_length && new_index != *index;
-        compare_json(&inside(*index), old, new, values, found);
+        let new = added.remove(position);
+        moved |= same_length && new.index != old.index;
+        compare_json(&inside(old.index), old.value, new.value, values, found);
         false
     });
     if same_length && !moved {
-        for ((index, old), (_, new)) in gone.iter().zip(added) {
-            compare_json(&inside(*index), old, new, values, found);
+        for (old, new) in gone.iter().zip(added) {
+            compare_json(&inside(old.index), old.value, new.value, values, found);
         }
         return;
     }
@@ -382,22 +417,19 @@ fn compare_lists(
 
 /// The items of both lists that aren't anywhere in the other one.
 fn not_in_both<'a>(
-    old: &'a [Value],
-    new: &'a [Value],
+    old: Vec<Item<'a>>,
+    new: Vec<Item<'a>>,
     values: &mut Values,
     moved: &mut bool,
-) -> (Items<'a>, Items<'a>) {
-    let pairs = old.iter().zip(new).enumerate();
-    let (mut gone, mut added): (Items, Items) = pairs
-        .filter(|(_, (old, new))| !values.same(&old.to_string(), &new.to_string()))
-        .map(|(index, (old, new))| ((index, old), (index, new)))
+) -> (Vec<Item<'a>>, Vec<Item<'a>>) {
+    let pairs = old.into_iter().zip(new);
+    let (mut gone, mut added): (Vec<_>, Vec<_>) = pairs
+        .filter(|(old, new)| !old.text.same(&new.text, values))
         .unzip();
-    let mut texts: Vec<_> = added.iter().map(|(_, item)| item.to_string()).collect();
-    gone.retain(|(_, item)| {
-        let item = item.to_string();
-        let position = texts.iter().position(|other| values.same(&item, other));
+    gone.retain(|item| {
+        let same = |other: &Item| item.text.same(&other.text, values);
+        let position = added.iter().position(same);
         if let Some(position) = position {
-            texts.remove(position);
             added.remove(position);
             *moved = true;
         }
@@ -408,33 +440,31 @@ fn not_in_both<'a>(
 
 /// The items of both lists that aren't in the other one, going through them in order.
 fn unmatched<'a>(
-    old: &'a [Value],
-    new: &'a [Value],
+    old: Vec<Item<'a>>,
+    mut added: Vec<Item<'a>>,
     values: &mut Values,
-) -> (Items<'a>, Items<'a>) {
+) -> (Vec<Item<'a>>, Vec<Item<'a>>) {
     let mut gone = Vec::new();
-    let mut added: Vec<_> = new.iter().enumerate().collect();
     let mut next = 0;
-    for (index, item) in old.iter().enumerate() {
-        let same =
-            |(_, other): &(usize, &Value)| values.same(&item.to_string(), &other.to_string());
+    for item in old {
+        let same = |other: &Item| item.text.same(&other.text, values);
         match added[next..].iter().position(same) {
             Some(skipped) => {
                 next += skipped;
                 added.remove(next);
             }
-            None => gone.push((index, item)),
+            None => gone.push(item),
         }
     }
     (gone, added)
 }
 
-fn first_items(items: &Items) -> String {
+fn first_items(items: &[Item]) -> String {
     const SHOWN: usize = 2;
     let shown: Vec<_> = items
         .iter()
         .take(SHOWN)
-        .map(|(_, item)| short(&without_nested(item)))
+        .map(|item| short(&without_nested(item.value)))
         .collect();
     match items.len() - shown.len() {
         0 => shown.join(", "),
