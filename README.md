@@ -44,7 +44,9 @@ Ria and Ola can now delete each other's comments. None of that project's own tes
 
 ## Running it
 
-You need [Rust](https://rustup.rs) and Git.
+Download the file for Windows, Linux or macOS (Apple silicon) from [GitHub Releases](../../releases/latest) and extract it to a folder in your `PATH`. The files aren't signed, so your system may warn you the first time. You also need Git.
+
+Or build it yourself with [Rust](https://rustup.rs):
 
 ```sh
 cargo install --git https://github.com/elajeff/backend-checker
@@ -271,10 +273,19 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 - A list that the app returns in random order, such as a Java `Set`, isn't reported if any request got it in two orders from the old version. If that list is in only one or two answers, it can still show up as a change.
 - `find` runs the versions one after another, so a scheduled job can land in only one of them and show up as a change.
 
-## What's next
+## To do
 
-- Trying the automatic checks in Gemini CLI, Cursor and Copilot
-- Naming the part of the edit that caused each change
+- [ ] Shorter waits during a check
+- [ ] Show progress while it runs
+- [ ] Warn about requests that already failed before the edit
+- [ ] Django and Gradle in `init`
+- [ ] Notice every start command that also builds
+- [ ] Stop the apps if the check itself is killed
+- [ ] Try the automatic checks in Gemini CLI, Cursor and Copilot
+- [ ] Post the result on GitHub pull requests
+- [ ] Compare queries in SQLite and MySQL, not only PostgreSQL
+- [ ] Name the part of an edit that caused each change
+- [ ] Downloads for Intel Macs and ARM Linux
 
 ## License
 
