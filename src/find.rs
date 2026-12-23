@@ -23,7 +23,7 @@ struct Search<'a> {
     database: Option<&'a Source>,
     project: PathBuf,
     /// Two runs of the first commit. What differs between them isn't a change.
-    unchanged: [&'a Run; 2],
+    unchanged: [Run; 2],
     /// Ids of commits that don't build or start.
     broken: HashSet<String>,
     full: bool,
@@ -45,7 +45,7 @@ pub fn find(config: &Path, since: &str, full: bool) -> Result<bool> {
     let new_folder = checkout::check_out(&project, &last.id, share, Some(&old_folder))?;
     eprintln!("Running {since} and {}", last.title);
     let database = settings.open_database(&project)?;
-    let [old, again, new] = check::run_versions(
+    let [mut old, again, mut new] = check::run_versions(
         &settings,
         database.as_ref(),
         &old_folder,
@@ -62,11 +62,11 @@ pub fn find(config: &Path, since: &str, full: bool) -> Result<bool> {
         settings: &settings,
         database: database.as_ref(),
         project,
-        unchanged: [&old, &again],
+        unchanged: [old.clone(), again],
         broken: HashSet::new(),
         full,
     };
-    let has_changed = search.between(since, &old, &commits, &new)?;
+    let has_changed = search.between(since, &mut old, &commits, &mut new)?;
     if !has_changed {
         println!("Nothing changed since {since}.");
     }
@@ -110,29 +110,46 @@ fn commits(project: &Path, since: &str, watch: &[String]) -> Result<Vec<Commit>>
 
 impl Search<'_> {
     fn changed(&self, old: &Run, new: &Run) -> Vec<Changed> {
-        compare::changed(self.settings, old, new, self.unchanged)
+        compare::changed(self.settings, old, new, self.unchanged.each_ref())
     }
 
     /// `old` is a run of `since`, the commit just before `commits`, and `new` is a run of the last
     /// of them. Returns whether any of them changed something.
-    fn between(&mut self, since: &str, old: &Run, commits: &[Commit], new: &Run) -> Result<bool> {
-        let mut changed = self.changed(old, new);
-        if changed.is_empty() {
+    fn between(
+        &mut self,
+        since: &str,
+        old: &mut Run,
+        commits: &[Commit],
+        new: &mut Run,
+    ) -> Result<bool> {
+        if self.changed(old, new).is_empty() {
             return Ok(false);
         }
-        if let Some((index, middle)) = self.run_middle(&commits[..commits.len() - 1])? {
-            let first = self.between(since, old, &commits[..=index], &middle)?;
-            let second = self.between(&commits[index].id, &middle, &commits[index + 1..], new)?;
+        if let Some((index, mut middle)) = self.run_middle(&commits[..commits.len() - 1])? {
+            let first = self.between(since, old, &commits[..=index], &mut middle)?;
+            let since = &commits[index].id;
+            let second = self.between(since, &mut middle, &commits[index + 1..], new)?;
             return Ok(first || second);
         }
-        if compare::has_moved(&changed) {
+        let moved = compare::moved(&self.changed(old, new));
+        if !moved.is_empty() {
             let last = &commits[commits.len() - 1];
             eprintln!("Running {} and the one before it again", last.title);
-            let again = self.changed(&self.run(since)?, &self.run(&last.id)?);
-            compare::confirm(&mut changed, &again);
-            if changed.is_empty() {
-                return Ok(false);
-            }
+            let old_folder = self.build(since, None)?;
+            let new_folder = self.build(&last.id, Some(&old_folder))?;
+            let [third, second] = check::run_again(
+                self.settings,
+                self.database,
+                &old_folder,
+                &new_folder,
+                &moved,
+            )?;
+            compare::align(old, &third, &moved);
+            compare::align(new, &second, &moved);
+        }
+        let changed = self.changed(old, new);
+        if changed.is_empty() {
+            return Ok(false);
         }
         if commits.len() > 1 {
             println!("One of these, since only the last one runs:");
@@ -145,11 +162,11 @@ impl Search<'_> {
         Ok(true)
     }
 
-    fn run(&self, commit: &str) -> Result<Run> {
+    fn build(&self, commit: &str, in_use: Option<&Path>) -> Result<PathBuf> {
         let app = &self.settings.app;
-        let folder = checkout::check_out(&self.project, commit, &app.share, None)?;
+        let folder = checkout::check_out(&self.project, commit, &app.share, in_use)?;
         checkout::build(app, &folder)?;
-        Run::new(self.settings, self.database, &folder, "old", &Lines::new())
+        Ok(folder)
     }
 
     /// Runs the commit closest to the middle that works. Returns its index too.
@@ -162,7 +179,10 @@ impl Search<'_> {
                 continue;
             }
             eprintln!("Running {}", commit.title);
-            match self.run(&commit.id) {
+            let run = self.build(&commit.id, None).and_then(|folder| {
+                Run::new(self.settings, self.database, &folder, "old", &Lines::new())
+            });
+            match run {
                 Ok(run) => {
                     print_stopped(self.settings, &commit.title, &run);
                     return Ok(Some((index, run)));

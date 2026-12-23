@@ -80,7 +80,7 @@ fn does_not_blame_a_commit_for_a_query_that_came_late() {
     let project = Project::new("late", requests, routes);
     database::add_database(&project, "bc_late");
     project.git("tag start");
-    let late = routes.replace("201, ", "201, \"late_once\": true, ");
+    let late = routes.replace("201, ", "201, \"late\": true, ");
     project.write("routes.json", &late);
     project.git("-c user.name=test -c user.email=test@example.com commit --quiet -a -m late");
 

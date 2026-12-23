@@ -4,7 +4,7 @@
 //! { "GET /health": { "status": 200, "body": {} } }
 //!
 //! `sql` is a list of statements to run, and the rows a SELECT returns become the body. The ones in
-//! `after` run after the answer, and with `late_once` that takes 100 ms the first time.
+//! `after` run after the answer, and with `late` that takes 300 ms every other time.
 //! `background` is a statement to run all the time. The port goes into `port.txt`, and replaces
 //! `{port}` in the routes, for values that are different on every start. `{folder}` is replaced by
 //! the folder it runs in. `needs` is text the request has to contain, or it gets a 401. `cookie`
@@ -13,7 +13,6 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::Path;
 use std::time::Duration;
 
 use postgres::{Client, NoTls, SimpleQueryMessage};
@@ -96,9 +95,9 @@ fn answer(stream: TcpStream, routes: &Value, mut database: Option<&mut Client>) 
         body.len()
     )
     .unwrap();
-    if route["late_once"] == true && !Path::new("late.txt").exists() {
+    if route["late"] == true && std::fs::remove_file("late.txt").is_err() {
         std::fs::write("late.txt", "").unwrap();
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(Duration::from_millis(300));
     }
     run(&route["after"]);
 }

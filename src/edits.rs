@@ -17,7 +17,7 @@ pub struct Edits {
 }
 
 /// What an app did with the edited lines of its version.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Followed {
     /// Endings of the languages that could be followed.
     pub started: HashSet<&'static str>,
