@@ -224,7 +224,7 @@ In the Python and Java backends, no request ran the line of 47 breaks. The list 
 
 I also gave Claude the lines of the 88 breaks that only needed another request, without saying what was broken. The requests it wrote showed 57 of them.
 
-I ran it 50 times on unchanged code, 12 or 13 times per backend. It reported nothing in all 50.
+I ran it 52 times on unchanged code, 13 times per backend and two at a time. It reported nothing in all 52.
 
 ## Tests
 
