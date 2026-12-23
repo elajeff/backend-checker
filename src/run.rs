@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::thread::sleep;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 
@@ -32,6 +32,8 @@ pub const IDLE: usize = usize::MAX - 1;
 pub struct Run {
     /// Fewer than there are requests if it hung too often.
     pub answers: Vec<Answer>,
+    /// How long each answer took.
+    pub times: Vec<Duration>,
     pub transactions: Vec<Transaction>,
     pub openapi: Option<String>,
     pub followed: Followed,
@@ -90,12 +92,15 @@ impl Run {
             .transpose()?;
         let started = SystemTime::now().duration_since(UNIX_EPOCH)?;
         let mut answers = Vec::new();
+        let mut times = Vec::new();
         'requests: for request in &settings.requests {
             for _ in 0..request.repeat {
                 if let Some(proxy) = &proxy {
                     proxy.set_request(answers.len() + 1);
                 }
+                let sent = Instant::now();
                 answers.push(session.send(request)?);
+                times.push(sent.elapsed());
                 if proxy.is_some() {
                     sleep(AFTER_ANSWER);
                 }
@@ -125,6 +130,7 @@ impl Run {
         };
         Ok(Self {
             answers,
+            times,
             transactions,
             openapi,
             followed,

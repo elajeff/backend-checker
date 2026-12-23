@@ -8,7 +8,7 @@
 //! replaces `{port}` in the routes, for values that are different on every start. `{folder}` is
 //! replaced by the folder it runs in. `needs` is text the request has to contain, or it gets a 401.
 //! `cookie` sets a cookie. Status 0 closes the connection without an answer, and `hang` leaves it
-//! open.
+//! open. `wait` is how many milliseconds an answer takes.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -76,6 +76,7 @@ fn answer(stream: TcpStream, routes: &Value, database: Option<&mut Client>) {
         std::mem::forget(reader);
         return;
     }
+    std::thread::sleep(Duration::from_millis(route["wait"].as_u64().unwrap_or(0)));
     let status = match allowed {
         true => route["status"].as_u64().unwrap_or(404),
         false => 401,

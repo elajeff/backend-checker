@@ -285,6 +285,20 @@ Add --full to see every change.
 }
 
 #[test]
+fn lists_requests_that_got_slower() {
+    let request = "[[request]]\nsend = \"GET /items\"\n";
+    let project = Project::new("slower", request, &item_routes(200));
+    let slow =
+        item_routes(200).replace("\"status\": 200 } }", "\"status\": 200, \"wait\": 1000 } }");
+    project.write("routes.json", &slow);
+    let output = project.check();
+    let text = String::from_utf8(output.stdout).unwrap();
+    let start = "0 of 1 requests changed\n\nSlower than before:\n  GET /items: ";
+    assert!(text.starts_with(start), "{text}");
+    assert_eq!(output.status.code(), Some(1));
+}
+
+#[test]
 fn stops_when_a_version_keeps_hanging() {
     let request = "[[request]]\nsend = \"GET /items\"\n";
     let requests = format!("answer_seconds = 1\n{request}repeat = 5\n");
