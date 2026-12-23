@@ -1,0 +1,412 @@
+mod automatic;
+mod database;
+mod find;
+mod init;
+mod lines;
+mod record;
+
+use std::fs;
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::time::{Duration, Instant};
+
+/// For tests that need any request.
+const HEALTH: &str = "[[request]]\nsend = \"GET /health\"\n";
+
+/// A Git repository with a settings file and the test app's routes, all committed.
+struct Project(PathBuf);
+
+impl Project {
+    fn new(name: &str, requests: &str, routes: &str) -> Self {
+        let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder).unwrap();
+        let settings = format!(
+            "idle_seconds = 1\n[app]\nstart = '\"{}\"'\nready = \"/health\"\nready_seconds = 30\nenv = {{ PORT = \"{{port}}\" }}\n{requests}",
+            test_app().display()
+        );
+        fs::write(folder.join("backend-checker.toml"), settings).unwrap();
+        fs::write(folder.join("routes.json"), routes).unwrap();
+        let project = Self(folder);
+        project.git("init --quiet");
+        project.git("add .");
+        project.git("-c user.name=test -c user.email=test@example.com commit --quiet -m first");
+        project
+    }
+
+    fn git(&self, args: &str) {
+        let mut git = Command::new("git");
+        git.args(args.split(' ')).current_dir(&self.0);
+        assert!(git.status().unwrap().success(), "git {args}");
+    }
+
+    fn write(&self, file: &str, text: &str) {
+        fs::write(self.0.join(file), text).unwrap();
+    }
+
+    fn check(&self) -> Output {
+        self.run(&[])
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        let output = Command::new(env!("CARGO_BIN_EXE_backend-checker"))
+            .args(args)
+            .current_dir(&self.0)
+            .output()
+            .unwrap();
+        // Only shown if the test fails.
+        eprint!("{}", String::from_utf8_lossy(&output.stderr));
+        output
+    }
+}
+
+/// `cargo test` builds the examples into a folder next to the command.
+fn test_app() -> PathBuf {
+    let command = Path::new(env!("CARGO_BIN_EXE_backend-checker"));
+    let name = format!("test_app{}", std::env::consts::EXE_SUFFIX);
+    command.with_file_name("examples").join(name)
+}
+
+#[test]
+fn shows_the_output_of_an_app_that_stops_early() {
+    let project = Project::new("stops-early", HEALTH, "not json");
+    let output = project.check();
+    let text = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(text.contains("the app stopped early"), "{text}");
+    assert!(text.contains("panicked"), "{text}");
+}
+
+#[test]
+fn signs_in_and_reuses_what_the_answers_gave() {
+    // Every status is different in the new version, so each one shows up in the output. A request
+    // that went out wrong gets a 401 from both.
+    let routes = r#"{
+            "GET /health": { "status": 200 },
+            "POST /login": {
+                "status": 200, "needs": "name=ria%20%26%20co", "cookie": "session=s1; HttpOnly",
+                "body": { "user": { "token": "abc" }, "items": [{ "id": 7 }] }
+            },
+            "DELETE /items/7": { "status": 204, "needs": "{\"reason\":\"old\"}" },
+            "GET /me": { "status": 200, "needs": "session=s1" },
+            "GET /items": { "status": 200, "needs": "Token abc" },
+            "GET /crash": { "status": 0 }
+        }"#;
+    let project = Project::new(
+        "signs-in",
+        r#"
+        [users.ria]
+        headers = { Authorization = "Token {token}" }
+
+        [[request]]
+        send = "POST /login"
+        as = "ria-signing-in"
+        form = { name = "ria & co" }
+        save = { token = "user.token", first = "items.0.id" }
+
+        [users.ria-signing-in]
+        headers = {}
+
+        [[request]]
+        send = "DELETE /items/{first}"
+        as = "ria"
+        body = { reason = "old" }
+        repeat = 2
+
+        [[request]]
+        send = "GET /me"
+        as = "ria-signing-in"
+
+        [[request]]
+        send = "GET /items"
+        as = "ria"
+
+        [[request]]
+        send = "GET /crash"
+        "#,
+        routes,
+    );
+    project.write(
+        "routes.json",
+        &routes
+            .replace("status\": 200", "status\": 203")
+            .replace("status\": 204", "status\": 202")
+            .replace("status\": 0", "status\": 500"),
+    );
+    let output = project.check();
+    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    let lines: Vec<_> = text
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with("  answer:"))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "POST /login as ria-signing-in",
+            "GET /me as ria-signing-in",
+            "GET /items as ria",
+            "  status 200 -> 203",
+            "DELETE /items/{first} as ria (2 times)",
+            "  status 204 -> 202",
+            "GET /crash",
+            "  status no answer -> 500",
+            "6 of 6 requests changed",
+        ]
+    );
+}
+
+#[test]
+fn compares_with_the_last_commit() {
+    let request = "[[request]]\nsend = \"GET /items\"\n";
+    let project = Project::new(
+        "last-commit",
+        request,
+        r#"{ "GET /health": { "status": 200 }, "GET /items": { "status": 200 } }"#,
+    );
+    project.write(
+        "routes.json",
+        r#"{ "GET /health": { "status": 200 }, "GET /items": { "status": 500 } }"#,
+    );
+    let output = project.check();
+    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        text,
+        "GET /items\n  status 200 -> 500\n\n1 of 1 requests changed\n"
+    );
+
+    for folder in ["", ".git/backend-checker/a"] {
+        let port = fs::read_to_string(project.0.join(folder).join("port.txt")).unwrap();
+        let connection = TcpStream::connect(format!("127.0.0.1:{port}"));
+        assert!(connection.is_err(), "the app is still running");
+    }
+}
+
+#[test]
+fn names_requests_that_miss_a_value_of_the_new_version() {
+    let requests = "[[request]]\nsend = \"POST /notes\"\nsave = { note = \"id\" }\n[[request]]\nsend = \"GET /notes/{note}\"\n";
+    let routes = r#"{
+        "GET /health": { "status": 200 },
+        "POST /notes": { "status": 201, "body": { "id": 7 } },
+        "GET /notes/7": { "status": 200 }
+    }"#;
+    let project = Project::new("missing-new-value", requests, routes);
+    project.write(
+        "routes.json",
+        &routes.replace(r#"201, "body": { "id": 7 }"#, r#"500, "body": "broken""#),
+    );
+    let text = String::from_utf8(project.check().stdout).unwrap();
+    assert_eq!(
+        text,
+        "\
+POST /notes
+  status 201 -> 500
+  answer: {\"id\":7} -> \"broken\"
+
+The new answers don't have note, so these couldn't be compared:
+  GET /notes/{note}
+
+2 of 2 requests changed
+
+Add --full to see every change.
+"
+    );
+}
+
+#[test]
+fn lists_requests_that_got_slower() {
+    let request = "[[request]]\nsend = \"GET /items\"\n";
+    let project = Project::new("slower", request, &item_routes(200));
+    let slow =
+        item_routes(200).replace("\"status\": 200 } }", "\"status\": 200, \"wait\": 1000 } }");
+    project.write("routes.json", &slow);
+    let output = project.check();
+    let text = String::from_utf8(output.stdout).unwrap();
+    let start = "0 of 1 requests changed\n\nSlower than before:\n  GET /items: ";
+    assert!(text.starts_with(start), "{text}");
+    assert_eq!(output.status.code(), Some(1));
+}
+
+#[test]
+fn stops_when_a_version_keeps_hanging() {
+    let request = "[[request]]\nsend = \"GET /items\"\n";
+    let requests = format!("answer_seconds = 1\n{request}repeat = 5\n");
+    let project = Project::new("hanging", &requests, &item_routes(200));
+    let hanging = item_routes(200).replace("\"status\": 200 } }", "\"hang\": true } }");
+    project.write("routes.json", &hanging);
+    let output = project.check();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(1), "{text}");
+    let end = "The new version left 3 requests without an answer for 1 seconds, so the last 2 weren't sent.\n";
+    assert!(text.contains("status 200 -> no answer"), "{text}");
+    assert!(text.ends_with(end), "{text}");
+}
+
+#[test]
+fn goes_on_when_a_value_is_missing() {
+    let requests = "[[request]]\nsend = \"POST /notes\"\nsave = { note = \"id\" }\n[[request]]\nsend = \"GET /notes/{note}\"\n[[request]]\nsend = \"GET /items\"\n";
+    let routes = r#"{
+        "GET /health": { "status": 200 },
+        "POST /notes": { "status": 500, "body": "broken" },
+        "GET /items": { "status": 200 }
+    }"#;
+    let project = Project::new("missing-value", requests, routes);
+    let missing = "No note in the answer to `POST /notes`, so the requests that use it couldn't be checked:\n  500 \"broken\"\n";
+    let output = project.check();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(text, format!("0 of 3 requests changed\n\n{missing}"));
+    assert_eq!(output.status.code(), Some(2));
+
+    project.write(
+        "routes.json",
+        &routes.replace(r#"items": { "status": 200"#, r#"items": { "status": 404"#),
+    );
+    let output = project.check();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.starts_with("GET /items\n  status 200 -> 404\n"));
+    assert!(text.ends_with(missing), "{text}");
+    assert_eq!(output.status.code(), Some(1));
+}
+
+#[test]
+fn reports_an_id_from_the_data_that_changed() {
+    let routes = r#"{
+        "GET /health": { "status": 200 },
+        "GET /me": { "status": 200, "body": { "id": "11111111-1f7e-4c8e-9d43-0c9a5b8f2a11" } }
+    }"#;
+    let project = Project::new("wrong-id", "[[request]]\nsend = \"GET /me\"\n", routes);
+    project.write("routes.json", &routes.replace("11111111", "22222222"));
+    let output = project.check();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.starts_with("GET /me\n  id: \"11111111-"), "{text}");
+}
+
+#[test]
+fn shares_files_that_are_not_in_git() {
+    let project = Project::new("shares", HEALTH, "{}");
+    project.git("rm --quiet --cached routes.json");
+    project.git("-c user.name=test -c user.email=test@example.com commit --quiet -m second");
+    project.write("routes.json", r#"{ "GET /health": { "status": 200 } }"#);
+    fs::create_dir(project.0.join("packages")).unwrap();
+    project.write("packages/one.txt", "1");
+    let settings = fs::read_to_string(project.0.join("backend-checker.toml")).unwrap();
+    let share = "[app]\nshare = [\"routes.json\", \"packages\"]";
+    project.write("backend-checker.toml", &settings.replace("[app]", share));
+
+    // The second run finds the copy and the link from the first one.
+    for _ in 0..2 {
+        let output = project.check();
+        let text = String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success(), "{text}");
+    }
+    let old = project.0.join(".git/backend-checker/a");
+    assert_eq!(
+        fs::read_to_string(old.join("packages/one.txt")).unwrap(),
+        "1"
+    );
+}
+
+#[test]
+fn ignores_the_folder_a_version_runs_in() {
+    let routes = r#"{
+        "GET /health": { "status": 200 },
+        "GET /items": { "status": 500, "body": "can't open {folder}/items.txt" }
+    }"#;
+    let request = "[[request]]\nsend = \"GET /items\"\n";
+    let output = Project::new("folder", request, routes).check();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(text, "0 of 1 requests changed\n");
+}
+
+#[test]
+fn does_not_wait_for_what_a_build_leaves_running() {
+    let build = match cfg!(windows) {
+        // In another folder, or the next `cargo test` can't delete this one.
+        true => "start /b /d %SystemRoot% ping -n 30 127.0.0.1",
+        false => "sleep 30 &",
+    };
+    let settings = format!("build = \"{build}\"\n{HEALTH}");
+    let project = Project::new("daemon", &settings, &item_routes(200));
+    let started = Instant::now();
+    assert!(project.check().status.success());
+    assert!(started.elapsed() < Duration::from_secs(25));
+}
+
+#[test]
+#[cfg(unix)]
+fn stops_the_app_on_ctrl_c() {
+    let routes = r#"{ "GET /health": { "status": 200 }, "GET /slow": { "hang": true } }"#;
+    let request = "[[request]]\nsend = \"GET /slow\"\n";
+    let project = Project::new("ctrl-c", request, routes);
+    let mut check = Command::new(env!("CARGO_BIN_EXE_backend-checker"))
+        .current_dir(&project.0)
+        .spawn()
+        .unwrap();
+    let is_running = || {
+        let port = fs::read_to_string(project.0.join("port.txt")).unwrap_or_default();
+        TcpStream::connect(format!("127.0.0.1:{port}")).is_ok()
+    };
+    while !is_running() {
+        assert!(check.try_wait().unwrap().is_none());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Only to the check, as if from a terminal. The app is in another process group.
+    let id = check.id().to_string();
+    let kill = Command::new("kill").args(["-INT", &id]).status();
+    assert!(kill.unwrap().success());
+    let status = check.wait().unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!is_running());
+    assert_eq!(status.code(), Some(130));
+}
+
+#[test]
+fn needs_no_ready_path_but_a_request() {
+    let project = Project::new("short", "", &item_routes(200));
+    let file = project.0.join("backend-checker.toml");
+    let settings = fs::read_to_string(file).unwrap();
+    let settings = settings.replace("ready = \"/health\"\n", "");
+    project.write("backend-checker.toml", &settings);
+    let output = project.check();
+    let text = String::from_utf8(output.stderr).unwrap();
+    assert!(text.contains("has no requests yet"), "{text}");
+
+    let request = "[[request]]\nsend = \"GET /items\"\n";
+    project.write("backend-checker.toml", &(settings + request));
+    let output = project.check();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(text, "0 of 1 requests changed\n");
+}
+
+#[test]
+fn runs_after_a_check_that_was_stopped() {
+    let project = Project::new("stopped", HEALTH, &item_routes(200));
+    assert!(project.check().status.success());
+    project.write(".git/backend-checker/index.lock", "");
+    project.write(".git/backend-checker/a/.git/index.lock", "");
+    let output = project.check();
+    let text = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{text}");
+}
+
+#[test]
+fn makes_a_damaged_copy_again() {
+    let settings = format!("share = [\"packages\"]\n{HEALTH}");
+    let project = Project::new("damaged", &settings, &item_routes(200));
+    fs::create_dir(project.0.join("packages")).unwrap();
+    project.write("packages/one.txt", "1");
+    assert!(project.check().status.success());
+    let copy = project.0.join(".git/backend-checker/a");
+    fs::remove_dir_all(copy.join(".git/refs")).unwrap();
+    let output = project.check();
+    let text = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{text}");
+    // The copy has a link to it.
+    assert!(project.0.join("packages/one.txt").exists());
+}
+
+/// The health check and a list that answers with `status`.
+fn item_routes(status: u16) -> String {
+    format!(r#"{{ "GET /health": {{ "status": 200 }}, "GET /items": {{ "status": {status} }} }}"#)
+}
