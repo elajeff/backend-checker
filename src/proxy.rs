@@ -1,5 +1,5 @@
 use std::collections::{HashMap, VecDeque};
-use std::io::{self, Read, Write};
+use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::net::{Ipv6Addr, Shutdown, TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -149,14 +149,15 @@ fn pass_startup(client: &mut TcpStream, server: &mut TcpStream) -> io::Result<()
 }
 
 fn read_statements(
-    mut client: &TcpStream,
-    mut server: &TcpStream,
+    client: &TcpStream,
+    server: &TcpStream,
     pending: &Mutex<Pending>,
     log: &Mutex<Log>,
 ) -> io::Result<()> {
+    let (mut client, mut server) = buffered(client, server);
     let mut prepared = HashMap::new();
     loop {
-        let (header, body) = read_message(&mut client)?;
+        let (header, body) = read_message(&mut client, &mut server)?;
         let mut rest = &body[..];
         let mut text = || {
             let end = rest.iter().position(|byte| *byte == 0);
@@ -201,29 +202,48 @@ fn read_statements(
             }
             _ => {}
         }
-        server.write_all(&[&header[..], &body].concat())?;
+        server.write_all(&header)?;
+        server.write_all(&body)?;
     }
 }
 
 fn read_answers(
     server: &TcpStream,
-    mut client: &TcpStream,
+    client: &TcpStream,
     pending: &Mutex<Pending>,
     log: &Mutex<Log>,
 ) -> io::Result<()> {
-    let mut server = io::BufReader::with_capacity(64 * 1024, server);
+    let (mut server, mut client) = buffered(server, client);
     loop {
-        let (header, body) = read_message(&mut server)?;
+        let (header, body) = read_message(&mut server, &mut client)?;
         // ReadyForQuery
         if header[0] == b'Z' {
             let finished = pending.lock().unwrap().ready_for_query(body[0]);
             log.lock().unwrap().transactions.extend(finished);
         }
-        client.write_all(&[&header[..], &body].concat())?;
+        client.write_all(&header)?;
+        client.write_all(&body)?;
     }
 }
 
-fn read_message(from: &mut impl Read) -> io::Result<([u8; 5], Vec<u8>)> {
+type Reader<'a> = BufReader<&'a TcpStream>;
+type Writer<'a> = BufWriter<&'a TcpStream>;
+
+/// Every row is a message, and passing them on one by one makes a query with many rows slow.
+fn buffered<'a>(from: &'a TcpStream, to: &'a TcpStream) -> (Reader<'a>, Writer<'a>) {
+    const SIZE: usize = 64 * 1024;
+    (
+        BufReader::with_capacity(SIZE, from),
+        BufWriter::with_capacity(SIZE, to),
+    )
+}
+
+/// The next message of one side, after passing on the ones before it if there's nothing to read
+/// yet. The other side could be waiting for them.
+fn read_message(from: &mut Reader, to: &mut Writer) -> io::Result<([u8; 5], Vec<u8>)> {
+    if from.buffer().is_empty() {
+        to.flush()?;
+    }
     let mut header = [0; 5];
     from.read_exact(&mut header)?;
     let length = [header[1], header[2], header[3], header[4]];
