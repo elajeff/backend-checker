@@ -10,7 +10,7 @@ use crate::checkout;
 use crate::database::Source;
 use crate::edits::{Followed, Lines};
 use crate::follow::Follower;
-use crate::proxy::{Proxy, Transaction};
+use crate::proxy::{Moment, Proxy, Transaction};
 use crate::requests::{Answer, Session};
 use crate::settings::Settings;
 
@@ -22,11 +22,6 @@ const AFTER_LAST_ANSWER: Duration = Duration::from_millis(500);
 
 /// Where to stop, since an edit that makes one request hang often does it to all of them.
 pub const MOST_UNANSWERED: usize = 3;
-
-// `Transaction::request` for the time before the first request, which is 1.
-pub const STARTUP: usize = 0;
-pub const READY_CHECK: usize = usize::MAX;
-pub const IDLE: usize = usize::MAX - 1;
 
 /// What one version did with the requests.
 pub struct Run {
@@ -78,10 +73,10 @@ impl Run {
         );
         session.folders = checkout::own_folders(folder)?;
         if let Some(proxy) = &proxy {
-            proxy.set_request(READY_CHECK);
+            proxy.set_moment(Moment::ReadyCheck);
             session.get(settings.app.ready_path())?;
             sleep(AFTER_ANSWER);
-            proxy.set_request(IDLE);
+            proxy.set_moment(Moment::Idle);
             sleep(idle);
         }
         let openapi = settings
@@ -96,7 +91,7 @@ impl Run {
         'requests: for request in &settings.requests {
             for _ in 0..request.repeat {
                 if let Some(proxy) = &proxy {
-                    proxy.set_request(answers.len() + 1);
+                    proxy.set_moment(Moment::Request(answers.len()));
                 }
                 let sent = Instant::now();
                 answers.push(session.send(request)?);
@@ -111,9 +106,9 @@ impl Run {
         }
         let seconds = (SystemTime::now().duration_since(UNIX_EPOCH)? - started).as_secs_f64();
         if let Some((stop, proxy)) = stop.as_ref().zip(proxy.as_ref()) {
-            proxy.set_request(READY_CHECK);
+            proxy.set_moment(Moment::AfterLastRequest);
             if stop.recv_timeout(AFTER_LAST_ANSWER) == Err(RecvTimeoutError::Timeout) {
-                proxy.set_request(IDLE);
+                proxy.set_moment(Moment::Idle);
                 let _ = stop.recv();
             }
         }

@@ -3,9 +3,9 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::proxy::{Statement, Transaction};
+use crate::proxy::{Moment, Statement, Transaction};
 use crate::requests::Answer;
-use crate::run::{IDLE, READY_CHECK, Run, STARTUP};
+use crate::run::Run;
 use crate::settings::Settings;
 use crate::sql;
 use crate::values::{self, Values};
@@ -145,7 +145,7 @@ fn runs(
     let own = |run: &'_ Run, index: usize| -> Vec<Statement> {
         run.transactions
             .iter()
-            .filter(|transaction| transaction.request == index + 1)
+            .filter(|transaction| transaction.moment == Moment::Request(index))
             .filter(|transaction| {
                 first(&shapes(transaction)).is_none_or(|shape| !background.contains(shape))
             })
@@ -165,25 +165,25 @@ fn runs(
 /// First statements of the transactions that run while nothing is asked, at startup, or at another
 /// request each time. `unchanged` are two runs of the same version.
 fn background(unchanged: [&Run; 2], runs: &[&Run]) -> HashSet<String> {
-    let first_during = |request| -> HashSet<String> {
+    let first_during = |moment| -> HashSet<String> {
         runs.iter()
             .flat_map(|run| &run.transactions)
-            .filter(|transaction| transaction.request == request)
+            .filter(|transaction| transaction.moment == moment)
             .filter_map(|transaction| first(&shapes(transaction)).cloned())
             .collect()
     };
     // The app was asked whether it's ready during startup, and a request can run the same query.
-    let startup = &first_during(STARTUP) - &first_during(READY_CHECK);
-    let mut background = &startup | &first_during(IDLE);
+    let startup = &first_during(Moment::Startup) - &first_during(Moment::ReadyCheck);
+    let mut background = &startup | &first_during(Moment::Idle);
 
     // A job that runs every full minute does so in both, but they aren't at the same request then.
-    let during_requests = unchanged.map(|run| -> HashSet<(usize, String)> {
+    let during_requests = unchanged.map(|run| -> HashSet<(Moment, String)> {
         let transactions = run.transactions.iter();
         transactions
-            .filter(|transaction| (1..=run.answers.len()).contains(&transaction.request))
+            .filter(|transaction| matches!(transaction.moment, Moment::Request(_)))
             .filter_map(|transaction| {
                 let shape = first(&shapes(transaction)).cloned()?;
-                Some((transaction.request, shape))
+                Some((transaction.moment, shape))
             })
             .collect()
     });
@@ -719,7 +719,10 @@ mod tests {
         );
     }
 
-    fn run(transactions: &[(usize, &[&str])]) -> Run {
+    const FIRST: Moment = Moment::Request(0);
+    const SECOND: Moment = Moment::Request(1);
+
+    fn run(transactions: &[(Moment, &[&str])]) -> Run {
         let answer = || Answer {
             status: Some(200),
             headers: Vec::new(),
@@ -727,8 +730,8 @@ mod tests {
             not_saved: Vec::new(),
             made_up: Vec::new(),
         };
-        let transaction = |(request, statements): &(usize, &[&str])| Transaction {
-            request: *request,
+        let transaction = |(moment, statements): &(Moment, &[&str])| Transaction {
+            moment: *moment,
             statements: statements.iter().map(|sql| statement(sql, &[])).collect(),
         };
         Run {
@@ -780,8 +783,11 @@ mod tests {
 
     #[test]
     fn counts_statements_of_the_same_request() {
-        let old = run(&[(1, &["BEGIN", "SELECT 1", "COMMIT"]), (2, &["SELECT 1"])]);
-        let new = run(&[(1, &["SELECT 2"]), (1, &["SELECT 3"])]);
+        let old = run(&[
+            (FIRST, &["BEGIN", "SELECT 1", "COMMIT"]),
+            (SECOND, &["SELECT 1"]),
+        ]);
+        let new = run(&[(FIRST, &["SELECT 2"]), (FIRST, &["SELECT 3"])]);
         assert_eq!(
             first_request(&old, &new, &HashSet::new()),
             ["-1x BEGIN", "-1x COMMIT", "+1x SELECT ?"]
@@ -792,12 +798,12 @@ mod tests {
     fn leaves_out_background_work_but_not_the_ready_check() {
         let job: &[&str] = &["BEGIN", "SELECT * FROM jobs", "DELETE FROM jobs", "COMMIT"];
         let old = run(&[
-            (IDLE, job),
-            (READY_CHECK, job),
-            (STARTUP, &["SELECT * FROM vets"]),
-            (READY_CHECK, &["SELECT * FROM vets"]),
+            (Moment::Idle, job),
+            (Moment::ReadyCheck, job),
+            (Moment::Startup, &["SELECT * FROM vets"]),
+            (Moment::ReadyCheck, &["SELECT * FROM vets"]),
         ]);
-        let new = run(&[(1, job), (1, &["SELECT * FROM vets"])]);
+        let new = run(&[(FIRST, job), (FIRST, &["SELECT * FROM vets"])]);
         assert_eq!(
             first_request(&old, &new, &background([&old, &old], &[&old, &new])),
             ["+1x SELECT * FROM vets"]
@@ -808,8 +814,8 @@ mod tests {
     fn leaves_out_a_job_that_was_at_another_request_each_time() {
         let job: &[&str] = &["BEGIN", "DELETE FROM sessions", "COMMIT"];
         let asked: &[&str] = &["SELECT * FROM users"];
-        let old = run(&[(1, asked), (1, job)]);
-        let again = run(&[(1, asked), (2, asked), (2, job)]);
+        let old = run(&[(FIRST, asked), (FIRST, job)]);
+        let again = run(&[(FIRST, asked), (SECOND, asked), (SECOND, job)]);
         let background = background([&old, &again], &[]);
         assert_eq!(background, HashSet::from(["DELETE FROM sessions".into()]));
     }
