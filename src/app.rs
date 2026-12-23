@@ -1,10 +1,12 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::{self, File};
+use std::io;
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -31,13 +33,15 @@ impl RunningApp {
         let name = format!("backend-checker-build-{}-{count}.log", std::process::id());
         let log = std::env::temp_dir().join(name);
         let output = File::create(&log)?;
-        let status = shell(build)
+        let mut command = shell(build);
+        command
             .current_dir(folder)
             .stdin(Stdio::null())
             .stdout(output.try_clone()?)
-            .stderr(output)
-            .status()
-            .with_context(|| format!("can't run {build}"))?;
+            .stderr(output);
+        let mut child = spawn(&mut command).with_context(|| format!("can't run {build}"))?;
+        let status = child.wait()?;
+        has_stopped(&child);
         let text = fs::read(&log).unwrap_or_default();
         let _ = fs::remove_file(&log);
         if !status.success() {
@@ -66,16 +70,16 @@ impl RunningApp {
         };
         let log = std::env::temp_dir().join(format!("backend-checker-{port}.log"));
         let output = File::create(&log)?;
-        let command = fill(&app.start);
-        let child = shell(&command)
+        let start = fill(&app.start);
+        let mut command = shell(&start);
+        command
             .current_dir(folder)
             .envs(app.env.iter().map(|(name, value)| (name, fill(value))))
             .envs(env)
             .stdin(Stdio::null())
             .stdout(output.try_clone()?)
-            .stderr(output)
-            .spawn()
-            .with_context(|| format!("can't run {command}"))?;
+            .stderr(output);
+        let child = spawn(&mut command).with_context(|| format!("can't run {start}"))?;
         let mut running = Self {
             child,
             log,
@@ -126,8 +130,36 @@ impl Drop for RunningApp {
     fn drop(&mut self) {
         stop_tree(self.child.id());
         let _ = self.child.wait();
+        has_stopped(&self.child);
         let _ = fs::remove_file(&self.log);
     }
+}
+
+/// Ids of the builds and apps that are running.
+static RUNNING: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+fn spawn(command: &mut Command) -> io::Result<Child> {
+    let mut running = RUNNING.lock().unwrap();
+    let child = command.spawn()?;
+    running.push(child.id());
+    Ok(child)
+}
+
+fn has_stopped(child: &Child) {
+    RUNNING.lock().unwrap().retain(|id| *id != child.id());
+}
+
+/// On Linux and macOS a terminal only sends Ctrl+C to the process group in front, and `shell` puts
+/// each app in one of its own.
+pub fn stop_all_on_ctrl_c() -> Result<()> {
+    let stop_all = || {
+        // Nothing new can start while this is locked.
+        let running = RUNNING.lock().unwrap();
+        running.iter().for_each(|id| stop_tree(*id));
+        // What shells use for a program that was stopped with Ctrl+C.
+        std::process::exit(130);
+    };
+    ctrlc::set_handler(stop_all).context("can't listen for Ctrl+C")
 }
 
 /// The system gives ports above this range to outgoing connections, and one of those could take
