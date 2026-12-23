@@ -255,7 +255,7 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 - Pulling or switching branches looks like one big edit to the automatic checks.
 - Calls to other services aren't held back. Point email and payment settings at something harmless in `env`.
 - A list that the app returns in random order, such as a Java `Set`, isn't reported if any request got it in two orders from the old version. If that list is in only one or two answers, it can still show up as a change.
-- A scheduled job that runs rarely can land in only one version and show up as a change.
+- `find` runs the versions one after another, so a scheduled job can land in only one of them and show up as a change.
 
 ## What's next
 
