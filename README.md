@@ -36,7 +36,7 @@ Ria and Ola can now delete each other's comments. None of that project's own tes
 - Sends the requests from your settings file, as different users if you want. It can record them while you use the app.
 - Compares the status, the headers, every JSON field and the SQL each request ran, with the values in it. A small proxy in front of PostgreSQL notes the statements, so the app needs no plugin.
 - Runs the old version twice. Whatever differs between those two runs, such as a random value or a scheduled job, isn't reported.
-- Lists requests that take much longer than before, at least three times as long and 100 ms more. The new version runs a second time to be sure.
+- Lists requests that take much longer than before, at least three times as long and 100 ms more. Both versions run again to be sure.
 - Tells a new id from a wrong one. Ids that were in your data have to stay the same, and new ones have to turn up in the same places. Times made during a run are compared with its start.
 - Runs by itself after an AI tool edits something, if you turn that on.
 - Lists the edited lines that none of your requests ran, for backends in Java or in Python 3.12 or newer.
