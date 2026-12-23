@@ -1,3 +1,5 @@
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail};
@@ -9,13 +11,15 @@ pub struct Source {
     server: Config,
     name: String,
     port: u16,
+    /// Different in each project folder, since only checks in the same folder wait for each other.
+    id: u64,
     /// Postgres can't copy a database that something is connected to, such as the dev server. Then
     /// this is a copy made with `pg_dump`, and the versions get copies of it.
     dumped: Option<DatabaseCopy>,
 }
 
 impl Source {
-    pub fn open(url: &str) -> Result<Self> {
+    pub fn open(url: &str, project: &Path) -> Result<Self> {
         let config: Config = url.parse().context("can't use the database url")?;
         let name = config
             .get_dbname()
@@ -31,12 +35,15 @@ impl Source {
             );
         }
 
+        let mut id = DefaultHasher::new();
+        project.hash(&mut id);
         let mut server = config.clone();
         server.dbname("postgres");
         let mut source = Self {
             server,
             name: name.into(),
             port: config.get_ports().first().copied().unwrap_or(5432),
+            id: id.finish(),
             dumped: None,
         };
         let connections = "SELECT count(*) FROM pg_stat_activity WHERE datname = $1 AND backend_type = 'client backend'";
@@ -60,9 +67,11 @@ impl Source {
     }
 
     fn create(&self, version: &str, template: &str) -> Result<DatabaseCopy> {
+        // Postgres cuts names off at 63 bytes, and then the versions would share a copy.
+        let name = &self.name[..self.name.floor_char_boundary(20)];
         let copy = DatabaseCopy {
             server: self.server.clone(),
-            name: format!("{}_backend_checker_{version}", self.name),
+            name: format!("{name}_backend_checker_{version}_{:x}", self.id),
             port: self.port,
         };
         // An interrupted run leaves its copy behind.

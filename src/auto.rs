@@ -120,7 +120,7 @@ fn check(folder: &Path) -> Result<Option<String>> {
         let before = checkout::check_out(&project, &old, &settings.app.share, None)?;
         let after = checkout::check_out(&project, &new, &settings.app.share, Some(&before))?;
         let edits = Edits::between(&project, &old, &new, &settings.app.watch)?;
-        let result = crate::compare_versions(&settings, &before, &after, &edits)?;
+        let result = crate::compare_versions(&settings, &project, &before, &after, &edits)?;
         if !result.changed.is_empty() {
             let text = |full| report::text(&result.changed, result.sent, full);
             reports.push(text(false));

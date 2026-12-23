@@ -114,7 +114,7 @@ fn try_out(folder: &Path, found: &mut Found) -> Result<()> {
         found.start = format!("java -jar target/{jar}");
         settings.app.start = found.start.clone();
     }
-    let database = settings.open_database()?;
+    let database = settings.open_database(folder)?;
     let start = |name| record::start(&settings, database.as_ref(), &copy, name);
     // A check starts the old version twice at once.
     let (first, second) = thread::scope(|scope| {

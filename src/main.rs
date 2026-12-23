@@ -151,7 +151,7 @@ fn check(config: &Path, against: &str, full: bool) -> Result<u8> {
     let old_folder = checkout::check_out(&new_folder, against, &settings.app.share, None)?;
     let files = checkout::snapshot(&new_folder)?;
     let edits = Edits::between(&new_folder, against, &files, &settings.app.watch)?;
-    let result = compare_versions(&settings, &old_folder, &new_folder, &edits)?;
+    let result = compare_versions(&settings, &new_folder, &old_folder, &new_folder, &edits)?;
     print!("{}", report::text(&result.changed, result.sent, full));
     if !full && report::is_shortened(&result.changed) {
         println!("\nAdd --full to see every change.");
@@ -201,6 +201,7 @@ struct Comparison {
 
 fn compare_versions(
     settings: &Settings,
+    project: &Path,
     old_folder: &Path,
     new_folder: &Path,
     edits: &Edits,
@@ -211,7 +212,7 @@ fn compare_versions(
              or write them yourself. `backend-checker settings` says how"
         );
     }
-    let database = settings.open_database()?;
+    let database = settings.open_database(project)?;
     let [old, again, new] =
         run_versions(settings, database.as_ref(), old_folder, new_folder, edits)?;
     let changed = changed_requests(settings, &old, &new, [&old, &again]);
