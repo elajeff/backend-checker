@@ -8,11 +8,24 @@ use anyhow::Result;
 
 use crate::parameters;
 
+/// What the app was doing when a statement was sent.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Moment {
+    #[default]
+    Startup,
+    ReadyCheck,
+    /// Nobody was asking for anything.
+    Idle,
+    /// Answering this one. The first is 0.
+    Request(usize),
+    AfterLastRequest,
+}
+
 /// Statements between two points where the connection was outside a transaction.
 #[derive(Debug, PartialEq)]
 pub struct Transaction {
-    /// The request that was being answered when the first statement was sent.
-    pub request: usize,
+    /// When the first statement was sent.
+    pub moment: Moment,
     pub statements: Vec<Statement>,
 }
 
@@ -31,7 +44,7 @@ pub struct Proxy {
 
 #[derive(Default)]
 struct Log {
-    request: usize,
+    moment: Moment,
     transactions: Vec<Transaction>,
     connections: Vec<JoinHandle<()>>,
 }
@@ -60,8 +73,8 @@ impl Proxy {
         Ok(Self { port, log })
     }
 
-    pub fn set_request(&self, number: usize) {
-        self.log.lock().unwrap().request = number;
+    pub fn set_moment(&self, moment: Moment) {
+        self.log.lock().unwrap().moment = moment;
     }
 
     /// Waits for the connections to end, so the app has to be stopped first. Returns `None` if
@@ -82,11 +95,11 @@ impl Proxy {
 /// Statements of one connection that aren't part of a finished transaction yet.
 #[derive(Default)]
 struct Pending {
-    sending: Vec<(usize, Statement)>,
+    sending: Vec<(Moment, Statement)>,
     /// Statements up to each Query or Sync message. Postgres answers every one of those with a
     /// ReadyForQuery, which says whether a transaction is still open.
-    batches: VecDeque<Vec<(usize, Statement)>>,
-    transaction: Vec<(usize, Statement)>,
+    batches: VecDeque<Vec<(Moment, Statement)>>,
+    transaction: Vec<(Moment, Statement)>,
 }
 
 impl Pending {
@@ -98,9 +111,9 @@ impl Pending {
 
     fn take(&mut self) -> Option<Transaction> {
         let statements = std::mem::take(&mut self.transaction);
-        let request = statements.first()?.0;
+        let moment = statements.first()?.0;
         Some(Transaction {
-            request,
+            moment,
             statements: statements
                 .into_iter()
                 .map(|(_, statement)| statement)
@@ -165,7 +178,7 @@ fn read_statements(
             rest = after.get(1..).unwrap_or_default();
             String::from_utf8_lossy(text).into_owned()
         };
-        let request = log.lock().unwrap().request;
+        let moment = log.lock().unwrap().moment;
         match header[0] {
             // Query
             b'Q' => {
@@ -174,7 +187,7 @@ fn read_statements(
                 let sql = text();
                 pending
                     .sending
-                    .push((request, Statement { sql, parameters }));
+                    .push((moment, Statement { sql, parameters }));
                 let batch = std::mem::take(&mut pending.sending);
                 pending.batches.push_back(batch);
             }
@@ -191,7 +204,7 @@ fn read_statements(
                     let sql = sql.clone();
                     let parameters = parameters::read(rest, types).unwrap_or_default();
                     let statement = Statement { sql, parameters };
-                    pending.lock().unwrap().sending.push((request, statement));
+                    pending.lock().unwrap().sending.push((moment, statement));
                 }
             }
             // Sync and FunctionCall
@@ -275,13 +288,14 @@ mod tests {
     fn groups_statements_by_transaction() {
         let mut pending = Pending::default();
         for (request, sql) in [(3, "BEGIN"), (3, "INSERT"), (4, "COMMIT"), (5, "SELECT")] {
-            pending.batches.push_back(vec![(request, statement(sql))]);
+            let moment = Moment::Request(request);
+            pending.batches.push_back(vec![(moment, statement(sql))]);
         }
         assert_eq!(pending.ready_for_query(b'T'), None);
         assert_eq!(pending.ready_for_query(b'T'), None);
         let transaction = |request, statements: &[&str]| {
             Some(Transaction {
-                request,
+                moment: Moment::Request(request),
                 statements: statements.iter().map(|sql| statement(sql)).collect(),
             })
         };
