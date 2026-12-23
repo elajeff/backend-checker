@@ -675,12 +675,10 @@ fn python() -> &'static str {
     if cfg!(windows) { "python" } else { "python3" }
 }
 
-/// Every edit has a part that `GET /notes/1` doesn't run.
-#[test]
-#[ignore = "needs Python 3.12"]
-fn lists_edited_python_lines_that_no_request_ran() {
+/// A server with a list of notes in Python, answering `GET /notes/1` for the only request.
+fn python_project(name: &str, notes: &str) -> Project {
     let requests = "[[request]]\nsend = \"GET /notes/1\"\n";
-    let project = Project::new("python", requests, "{}");
+    let project = Project::new(name, requests, "{}");
     let settings = fs::read_to_string(project.0.join("backend-checker.toml")).unwrap();
     let start = settings
         .lines()
@@ -706,6 +704,16 @@ class Handler(BaseHTTPRequestHandler):
 HTTPServer(('127.0.0.1', int(os.environ['PORT'])), Handler).serve_forever()
 ",
     );
+    project.write("notes.py", notes);
+    project.git("add .");
+    project.git("-c user.name=test -c user.email=test@example.com commit --quiet -m python");
+    project
+}
+
+/// Every edit has a part that `GET /notes/1` doesn't run.
+#[test]
+#[ignore = "needs Python 3.12"]
+fn lists_edited_python_lines_that_no_request_ran() {
     let notes = "\
 def find(id):
     if id == '3':
@@ -718,9 +726,7 @@ def find(id):
 def drop(id):
     return None
 ";
-    project.write("notes.py", notes);
-    project.git("add .");
-    project.git("-c user.name=test -c user.email=test@example.com commit --quiet -m python");
+    let project = python_project("python", notes);
     project.write(
         "notes.py",
         &notes
@@ -825,6 +831,41 @@ class Notes {
         text,
         "0 of 1 requests changed\n\nNo request ran these edited lines:\n  src/app/Notes.java:7-8: id = \"two\";\n  src/app/Notes.java:12: \"vier\");\n"
     );
+}
+
+#[test]
+#[ignore = "needs Python 3.12"]
+fn automatic_checks_ask_for_missing_requests() {
+    let notes = "def find(id):\n    return id\n";
+    let project = python_project("missing-requests", notes);
+    auto(&project, "on");
+    let edited = notes.replace(
+        "def find(id):",
+        "def find(id):\n    if id == '2':\n        return None",
+    );
+    project.write("notes.py", &edited);
+    let (code, text) = auto_check(&project);
+    assert_eq!(code, Some(2));
+    assert!(text.contains("\n\n  notes.py:3: return None\n\n"), "{text}");
+
+    // What the AI does with it.
+    let settings = fs::read_to_string(project.0.join("backend-checker.toml")).unwrap();
+    project.write(
+        "backend-checker.toml",
+        &(settings + "[[request]]\nsend = \"GET /notes/2\"\n"),
+    );
+    let command = text
+        .lines()
+        .find(|line| line.starts_with("  backend-checker "))
+        .unwrap();
+    let (_, old) = command.split_once("--against ").unwrap();
+    let output = project.run(&["--against", old]);
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(
+        text,
+        "GET /notes/2\n  status 200 -> 404\n\n1 of 2 requests changed\n"
+    );
+    assert_eq!(auto_check(&project), (Some(0), String::new()));
 }
 
 fn add_database(project: &Project, name: &str) -> Client {
