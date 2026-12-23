@@ -117,8 +117,8 @@ fn check(folder: &Path) -> Result<Option<String>> {
                 continue;
             }
         }
-        let before = checkout::check_out(&project, &old, &settings.app.share, "old")?;
-        let after = checkout::check_out(&project, &new, &settings.app.share, "new")?;
+        let before = checkout::check_out(&project, &old, &settings.app.share, None)?;
+        let after = checkout::check_out(&project, &new, &settings.app.share, Some(&before))?;
         let edits = Edits::between(&project, &old, &new, &settings.app.watch)?;
         let result = crate::compare_versions(&settings, &before, &after, &edits)?;
         if !result.changed.is_empty() {

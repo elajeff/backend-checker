@@ -1,10 +1,24 @@
 use std::fs::{self, File};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf, absolute};
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 
-/// Checks out `commit` as the `old` or `new` version and returns the folder that matches `project` in it.
+use crate::app::RunningApp;
+use crate::settings::App;
+
+/// One for each version of a check. The next check often needs one of them again, so neither
+/// belongs to the old or the new version. They aren't renamed, since build output can contain
+/// its own path.
+const COPIES: [&str; 2] = ["a", "b"];
+
+/// In the copy's Git folder: what's checked out, and what was built last.
+const VERSION: &str = "backend-checker-version";
+const BUILT: &str = "backend-checker-built";
+
+/// Checks out `commit` and returns the folder that matches `project` in it. `in_use` is the folder
+/// of the other version.
 ///
 /// The copy stays in `.git/backend-checker` between runs, so build output there can be reused.
 /// It's a repository that reads the project's objects and not a worktree, which would show up in
@@ -13,14 +27,22 @@ pub fn check_out(
     project: &Path,
     commit: &str,
     share: &[PathBuf],
-    version: &str,
+    in_use: Option<&Path>,
 ) -> Result<PathBuf> {
     let commit = git(
         project,
         &["rev-parse", "--verify", &format!("{commit}^{{commit}}")],
     )?;
     let subfolder = git(project, &["rev-parse", "--show-prefix"])?;
-    let copy = data_folder(project)?.join(version);
+    let tree = git(project, &["rev-parse", &format!("{commit}^{{tree}}")])?;
+    let data = data_folder(project)?;
+    let mut copies: Vec<_> = COPIES.iter().map(|name| data.join(name)).collect();
+    copies.retain(|copy| in_use.is_none_or(|folder| !folder.starts_with(copy)));
+    let has_tree = |copy: &&PathBuf| {
+        let version = fs::read_to_string(copy.join(".git").join(VERSION));
+        version.is_ok_and(|version| version == tree)
+    };
+    let copy = copies.iter().find(has_tree).unwrap_or(&copies[0]).clone();
     if !copy.exists() {
         fs::create_dir(&copy)?;
         git(&copy, &["init", "--quiet"])?;
@@ -45,7 +67,63 @@ pub fn check_out(
     for path in share {
         share_path(&project.join(path), &folder.join(path))?;
     }
+    fs::write(copy.join(".git").join(VERSION), tree)?;
     Ok(folder)
+}
+
+/// Builds the version in `folder`, unless it's a copy from `check_out` that's already built.
+pub fn build(app: &App, folder: &Path) -> Result<()> {
+    if app.build.is_none() {
+        return Ok(());
+    }
+    let git_folder = PathBuf::from(git(folder, &["rev-parse", "--absolute-git-dir"])?);
+    let Ok(version) = fs::read_to_string(git_folder.join(VERSION)) else {
+        return RunningApp::build(app, folder);
+    };
+    let mut shared = DefaultHasher::new();
+    for path in &app.share {
+        add_files(&folder.join(path), &mut shared)?;
+    }
+    let built = git_folder.join(BUILT);
+    let wanted = format!(
+        "{version}\n{}\n{:?}\n{}",
+        folder.display(),
+        app.build,
+        shared.finish()
+    );
+    if fs::read_to_string(&built).is_ok_and(|text| text == wanted) {
+        return Ok(());
+    }
+    // A build that fails can leave the files of two versions behind.
+    if built.exists() {
+        fs::remove_file(&built)?;
+    }
+    RunningApp::build(app, folder)?;
+    // The next checkout undoes what a build does to files that are in Git.
+    if git(folder, &["status", "--porcelain", "--untracked-files=no"])?.is_empty() {
+        fs::write(&built, wanted)?;
+    }
+    Ok(())
+}
+
+/// Adds what tells if something in `path` has changed. Reading every file of a `node_modules` would
+/// take longer than most builds, so in folders it's the time and the size.
+fn add_files(path: &Path, hash: &mut DefaultHasher) -> Result<()> {
+    if path.is_file() {
+        fs::read(path)?.hash(hash);
+        return Ok(());
+    }
+    for entry in fs::read_dir(path)? {
+        let entry = entry?;
+        let data = entry.metadata()?;
+        entry.file_name().hash(hash);
+        if data.is_dir() {
+            add_files(&entry.path(), hash)?;
+        } else {
+            (data.modified()?, data.len()).hash(hash);
+        }
+    }
+    Ok(())
 }
 
 /// Commits the current files, without the ignored ones and without touching the branch or the
