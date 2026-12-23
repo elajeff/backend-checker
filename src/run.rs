@@ -26,7 +26,7 @@ const AFTER_ANSWER: Duration = Duration::from_millis(100);
 /// On a busy computer a statement can come later than that. A check would need a minute more if it
 /// waited this long after every request, so it only does for the last one and where two runs differ.
 const LONG_WAIT: Duration = Duration::from_millis(500);
-/// How long the old version is watched after the last request if something seems to have changed.
+/// How long the old version is watched after the last request if a query seems to have changed.
 const AFTER_CHANGE: Duration = Duration::from_secs(5);
 /// Where to stop, since an edit that makes one request hang often does it to all of them.
 pub const MOST_UNANSWERED: usize = 3;
@@ -59,6 +59,8 @@ pub struct Version<'a> {
     pub session: Session,
     /// Requests to wait longer after.
     pub long_waits: HashSet<usize>,
+    /// When it was done with the last request.
+    idle_since: Instant,
     run: Run,
 }
 
@@ -122,6 +124,7 @@ impl<'a> Version<'a> {
             follower,
             session,
             long_waits: HashSet::new(),
+            idle_since: Instant::now(),
             run: Run::default(),
         })
     }
@@ -147,10 +150,10 @@ impl<'a> Version<'a> {
         }
     }
 
-    /// Watches it for longer, to learn more about what it sends on its own.
+    /// Watches it for longer, to learn more about what it sends on its own. It may have been idle for
+    /// long enough already while the new version was still building.
     pub fn watch_after_change(&self) {
-        let started = Instant::now();
-        self.watch_until(|| started.elapsed() > AFTER_CHANGE);
+        self.watch_until(|| self.idle_since.elapsed() > AFTER_CHANGE);
     }
 
     /// What it did until now.
@@ -185,6 +188,7 @@ impl<'a> Version<'a> {
         }
         // Java also tells from another thread which lines ran, so that comes later too.
         sleep(LONG_WAIT);
+        self.idle_since = Instant::now();
         progress::show(self.name, "done");
         let ended = SystemTime::now().duration_since(UNIX_EPOCH)?;
         self.run.started = started.as_secs_f64();
