@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::Path;
 use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -15,13 +16,14 @@ use crate::settings::Settings;
 
 /// Some apps still send statements after they've answered. They belong to that request.
 const AFTER_ANSWER: Duration = Duration::from_millis(50);
-/// What the last request still sends after that isn't background work either.
-const AFTER_LAST_ANSWER: Duration = Duration::from_millis(500);
+/// On a busy computer that can take longer. A check would need a minute more if it waited this long
+/// after every request, so it only does for the last one and where two runs differ.
+const LONG_WAIT: Duration = Duration::from_millis(500);
 /// Where to stop, since an edit that makes one request hang often does it to all of them.
 pub const MOST_UNANSWERED: usize = 3;
 
 /// What one version did with the requests.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Run {
     /// Fewer than there are requests if it hung too often.
     pub answers: Vec<Answer>,
@@ -45,6 +47,8 @@ pub struct Version<'a> {
     _copy: Option<DatabaseCopy>,
     follower: Follower,
     pub session: Session,
+    /// Requests to wait longer after.
+    pub long_waits: HashSet<usize>,
     run: Run,
 }
 
@@ -105,6 +109,7 @@ impl<'a> Version<'a> {
             _copy: copy,
             follower,
             session,
+            long_waits: HashSet::new(),
             run: Run::default(),
         })
     }
@@ -127,7 +132,7 @@ impl<'a> Version<'a> {
         let started = Instant::now();
         proxy.set_moment(Moment::AfterLastRequest);
         while !is_over() {
-            if started.elapsed() > AFTER_LAST_ANSWER {
+            if started.elapsed() > LONG_WAIT {
                 proxy.set_moment(Moment::Idle);
             }
             sleep(Duration::from_millis(10));
@@ -139,15 +144,18 @@ impl<'a> Version<'a> {
         let openapi = self.settings.app.openapi.as_ref();
         self.run.openapi = openapi.map(|path| self.session.get(path)).transpose()?;
         let started = SystemTime::now().duration_since(UNIX_EPOCH)?;
-        for request in self.settings.sent() {
+        for (index, request) in self.settings.sent().enumerate() {
             if let Some(proxy) = &self.proxy {
-                proxy.set_moment(Moment::Request(self.run.answers.len()));
+                proxy.set_moment(Moment::Request(index));
             }
             let sent = Instant::now();
             self.run.answers.push(self.session.send(request)?);
             self.run.times.push(sent.elapsed());
             if self.proxy.is_some() {
-                sleep(AFTER_ANSWER);
+                sleep(match self.long_waits.contains(&index) {
+                    true => LONG_WAIT,
+                    false => AFTER_ANSWER,
+                });
             }
             if self.session.unanswered == MOST_UNANSWERED {
                 break;

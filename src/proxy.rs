@@ -22,7 +22,7 @@ pub enum Moment {
 }
 
 /// Statements between two points where the connection was outside a transaction.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Transaction {
     /// When the first statement was sent.
     pub moment: Moment,

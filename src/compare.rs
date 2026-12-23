@@ -108,39 +108,67 @@ pub fn changed(settings: &Settings, old: &Run, new: &Run, unchanged: [&Run; 2]) 
     changed
 }
 
-/// Whether a statement went from one request to the next. An edit can do that, but also a busy
-/// computer, if the app sends it so long after the answer that the next request is there already.
-pub fn has_moved(changed: &[Changed]) -> bool {
-    let counts = |request: &Changed, sign: i32| -> Vec<(String, i32)> {
-        let changes = request.changes.iter();
-        changes
-            .filter_map(|change| match change.kind {
-                Kind::Statements(count) => Some((change.place.clone(), count * sign)),
-                _ => None,
-            })
-            .collect()
-    };
-    changed.windows(2).any(|pair| {
-        let opposite = counts(&pair[1], -1);
-        pair[1].index == pair[0].index + 1
-            && counts(&pair[0], 1)
-                .iter()
-                .any(|count| opposite.contains(count))
-    })
+/// How many requests later a statement can be counted if it came late.
+const MOST_LATE: usize = 3;
+
+/// The requests that sent a statement less often while one of the next sent it more often, or the
+/// other way round. An edit can do that, but the app can also have sent it so long after the answer
+/// that the next request was there already.
+pub fn moved(changed: &[Changed]) -> HashSet<usize> {
+    let counts: Vec<_> = changed
+        .iter()
+        .flat_map(|request| request.changes.iter().map(|change| (request.index, change)))
+        .filter_map(|(index, change)| match change.kind {
+            Kind::Statements(count) => Some((index, &change.place, count.signum())),
+            _ => None,
+        })
+        .collect();
+    let mut moved = HashSet::new();
+    for (index, place, sign) in &counts {
+        let next = index + 1..=index + MOST_LATE;
+        let came_later = counts.iter().any(|(other, same_place, opposite)| {
+            next.contains(other) && same_place == place && *opposite == -sign
+        });
+        if came_later {
+            moved.insert(*index);
+        }
+    }
+    moved
 }
 
-/// Leaves out the statements that weren't sent more or less often in `again`, the same comparison
-/// from other runs.
-pub fn confirm(changed: &mut Vec<Changed>, again: &[Changed]) {
-    for request in &mut *changed {
-        let others = again.iter().filter(|other| other.index == request.index);
-        let others: Vec<_> = others.flat_map(|other| &other.changes).collect();
-        request.changes.retain(|change| {
-            !matches!(change.kind, Kind::Statements(_))
-                || others.iter().any(|other| other.place == change.place)
-        });
+/// Puts the statements back that came so late in `run` that they were counted for a later request.
+/// `again` is another run of the same version that waited longer after the requests in `waited`, so
+/// it shows which statements are theirs.
+pub fn align(run: &mut Run, again: &Run, waited: &HashSet<usize>) {
+    let sent = |transaction: &Transaction| -> Option<(usize, Vec<_>)> {
+        let Moment::Request(index) = transaction.moment else {
+            return None;
+        };
+        let statements = transaction.statements.iter();
+        Some((index, statements.map(|one| sql::shape(&one.sql)).collect()))
+    };
+    let mut expected: Vec<_> = again.transactions.iter().filter_map(sent).collect();
+    let mut left = Vec::new();
+    // Backwards, since a late one comes before what its new request sent itself.
+    for transaction in run.transactions.iter_mut().rev() {
+        let Some(sent) = sent(transaction) else {
+            continue;
+        };
+        match expected.iter().position(|other| *other == sent) {
+            Some(position) => drop(expected.remove(position)),
+            None => left.push((sent, transaction)),
+        }
     }
-    changed.retain(|request| !request.changes.is_empty());
+    expected.retain(|(index, _)| waited.contains(index));
+    for (index, shapes) in expected {
+        let next = index + 1..=index + MOST_LATE;
+        let first = left
+            .iter()
+            .rposition(|((later, same), _)| next.contains(later) && *same == shapes);
+        if let Some(first) = first {
+            left.remove(first).1.moment = Moment::Request(index);
+        }
+    }
 }
 
 /// The requests that took three times as long and 100 ms longer in every run of the new version
@@ -436,18 +464,20 @@ mod tests {
     }
 
     #[test]
-    fn confirms_a_statement_that_moved_to_the_next_request() {
+    fn puts_late_statements_back() {
         let settings = "request = [{ send = 'GET /a' }, { send = 'GET /b' }]\n[app]\nstart = ''";
         let settings: Settings = toml::from_str(settings).unwrap();
-        let sent = |moment| run(&[(moment, &["INSERT INTO visits"]), (SECOND, &["SELECT 'b'"])]);
-        let (old, late) = (sent(FIRST), sent(SECOND));
-        let changed = |new| changed(&settings, &old, new, [&old, &old]);
+        let late = "INSERT INTO visits VALUES (1)";
+        let on_time = "INSERT INTO visits VALUES (2)";
+        let sent = |moment| run(&[(moment, &[late]), (SECOND, &[on_time])]);
+        let (old, mut new) = (sent(FIRST), sent(SECOND));
+        let moved = moved(&changed(&settings, &old, &new, [&old, &old]));
+        assert_eq!(moved, HashSet::from([0]));
 
-        let mut moved = changed(&late);
-        assert!(has_moved(&moved));
-        confirm(&mut moved, &changed(&late));
-        assert_eq!(moved.len(), 2);
-        confirm(&mut moved, &changed(&old));
-        assert_eq!(moved.len(), 0);
+        // It didn't come late if it's there every time.
+        align(&mut new, &sent(SECOND), &moved);
+        assert_eq!(new.transactions, sent(SECOND).transactions);
+        align(&mut new, &old, &moved);
+        assert_eq!(new.transactions, old.transactions);
     }
 }

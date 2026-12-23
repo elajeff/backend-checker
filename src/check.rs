@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::Path;
 use std::thread;
 
@@ -94,20 +95,18 @@ pub fn compare_versions(
     let database = settings.open_database(project)?;
     let [old, again, new] =
         run_versions(settings, database.as_ref(), old_folder, new_folder, edits)?;
-    let mut changed = compare::changed(settings, &old, &new, [&old, &again]);
+    let changed = compare::changed(settings, &old, &new, [&old, &again]);
     let mut slower = compare::slower(settings, &[&old, &again], &[&new]);
-    if !slower.is_empty() || compare::has_moved(&changed) {
+    if !slower.is_empty() {
         // Once can be a coincidence. Both run again, since the computer can be busier by now.
-        let nothing = Lines::new();
-        let run = |folder, name| Run::new(settings, database.as_ref(), folder, name, &nothing);
-        let (third, second) = thread::scope(|scope| {
-            let second = scope.spawn(|| run(new_folder, "new"));
-            (run(old_folder, "old"), second.join().unwrap())
-        });
-        let (third, second) = (third?, second?);
+        let [third, second] = run_again(
+            settings,
+            database.as_ref(),
+            old_folder,
+            new_folder,
+            &HashSet::new(),
+        )?;
         slower = compare::slower(settings, &[&old, &again, &third], &[&new, &second]);
-        let confirmed = compare::changed(settings, &third, &second, [&old, &again]);
-        compare::confirm(&mut changed, &confirmed);
     }
     let mut stopped = Vec::new();
     for (name, run) in [("old", &old), ("old", &again), ("new", &new)] {
@@ -161,10 +160,41 @@ pub fn run_versions(
         });
         (old, again.join().unwrap(), new.join().unwrap())
     });
-    let old = old.context("old version")?;
-    let again = again.context(ONLY_ONE_STARTED)?;
-    let new = new.context("new version")?;
+    let mut old = old.context("old version")?;
+    let mut again = again.context(ONLY_ONE_STARTED)?;
+    let mut new = new.context("new version")?;
+    // A statement that moved to a later request can also have come late, and a longer wait tells.
+    let moved = |run, unchanged| compare::moved(&compare::changed(settings, &old, run, unchanged));
+    let moved = &moved(&again, [&old, &old]) | &moved(&new, [&old, &again]);
+    if !moved.is_empty() {
+        let [third, second] = run_again(settings, database, old_folder, new_folder, &moved)?;
+        compare::align(&mut old, &third, &moved);
+        compare::align(&mut again, &third, &moved);
+        compare::align(&mut new, &second, &moved);
+    }
     Ok([old, again, new])
+}
+
+/// Runs both versions once more. It waits longer after the requests in `long_waits`, to see which
+/// statements are theirs.
+pub fn run_again(
+    settings: &Settings,
+    database: Option<&Source>,
+    old_folder: &Path,
+    new_folder: &Path,
+    long_waits: &HashSet<usize>,
+) -> Result<[Run; 2]> {
+    let run = |folder, name| {
+        let mut version = Version::start(settings, database, folder, name, &Lines::new())?;
+        version.long_waits = long_waits.clone();
+        version.send_requests()?;
+        version.stop()
+    };
+    thread::scope(|scope| {
+        let new = scope.spawn(|| run(new_folder, "new"));
+        let old = run(old_folder, "old")?;
+        Ok([old, new.join().unwrap()?])
+    })
 }
 
 /// What to print if a version hung so often that the last requests weren't sent.

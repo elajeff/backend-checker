@@ -160,6 +160,25 @@ fn shows_queries_that_changed_behind_the_same_answer() {
 
 #[test]
 #[ignore = "needs TEST_DATABASE_URL"]
+fn shows_a_removed_query_that_came_late_before() {
+    let routes = r#"{
+        "GET /health": { "status": 200 },
+        "POST /notes": { "status": 201, "late": true, "after": ["SELECT title FROM notes"] }
+    }"#;
+    let requests = "[[request]]\nsend = \"POST /notes\"\n[[request]]\nsend = \"GET /health\"\n";
+    let project = Project::new("removed", requests, routes);
+    add_database(&project, "bc_removed");
+    let edited = routes.replace(r#", "after": ["SELECT title FROM notes"]"#, "");
+    project.write("routes.json", &edited);
+
+    let output = project.check();
+    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    // On a busy computer it's late in both old runs sometimes, and then it's at the next request.
+    assert!(text.contains("-1x SELECT title FROM notes"), "{text}");
+}
+
+#[test]
+#[ignore = "needs TEST_DATABASE_URL"]
 fn finds_no_changes_in_unchanged_code() {
     let routes = r#"{
         "background": "DELETE FROM notes WHERE title = 'old'",
