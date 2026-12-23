@@ -50,8 +50,9 @@ pub fn init(config: &Path) -> Result<()> {
     }
     let config = absolute(config)?;
     let folder = config.parent().context("the settings file has no folder")?;
-    git(folder, &["rev-parse", "HEAD"])
-        .context("backend-checker compares with the last commit, so the project needs one")?;
+    if git(folder, &["rev-parse", "HEAD"]).is_err() {
+        bail!("backend-checker compares with the last commit in Git, so the project needs one");
+    }
     // The folder itself and the ones above it in the repository, as `""`, `"../"` and so on.
     let to_top = git(folder, &["rev-parse", "--show-cdup"])?;
     let above: Vec<_> = (0..=to_top.matches("../").count())

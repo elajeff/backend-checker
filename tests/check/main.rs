@@ -364,6 +364,10 @@ fn stops_the_app_on_ctrl_c() {
 #[test]
 fn needs_no_ready_path_but_a_request() {
     let project = Project::new("short", "", &item_routes(200));
+    let output = project.run(&["--config", "other.toml"]);
+    let text = String::from_utf8(output.stderr).unwrap();
+    assert!(text.contains("`backend-checker init` writes one"), "{text}");
+
     let file = project.0.join("backend-checker.toml");
     let settings = fs::read_to_string(file).unwrap();
     let settings = settings.replace("ready = \"/health\"\n", "");
