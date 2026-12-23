@@ -154,6 +154,7 @@ impl Search<'_> {
                     "old",
                     Duration::ZERO,
                     &Lines::new(),
+                    None,
                 )
             });
             match run {

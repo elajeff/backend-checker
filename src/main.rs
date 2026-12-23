@@ -24,6 +24,7 @@ mod values;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::mpsc;
 use std::time::Duration;
 use std::{iter, thread};
 
@@ -247,17 +248,21 @@ fn run_versions(
     let build = |folder| checkout::build(&settings.app, folder);
     let idle = Duration::from_secs(settings.idle_seconds);
     let nothing = Lines::new();
-    let run = |folder, name, idle, lines| Run::start(settings, database, folder, name, idle, lines);
+    let run = |folder, name, idle, lines, stop| {
+        Run::start(settings, database, folder, name, idle, lines, stop)
+    };
+    let (new_is_running, stop) = mpsc::channel();
     let (old, again, new) = thread::scope(|scope| {
-        let new = scope.spawn(|| {
+        let new = scope.spawn(move || {
+            let _new_is_running = new_is_running;
             build(new_folder)?;
-            run(new_folder, "new", Duration::ZERO, &edits.new)
+            run(new_folder, "new", Duration::ZERO, &edits.new, None)
         });
         if let Err(error) = build(old_folder) {
             return (Err(error), Err(anyhow!("not started")), new.join().unwrap());
         }
-        let again = scope.spawn(|| run(old_folder, "again", Duration::ZERO, &nothing));
-        let old = run(old_folder, "old", idle, &edits.removed);
+        let again = scope.spawn(|| run(old_folder, "again", Duration::ZERO, &nothing, None));
+        let old = run(old_folder, "old", idle, &edits.removed, Some(stop));
         (old, again.join().unwrap(), new.join().unwrap())
     });
     let old = old.context("old version")?;
@@ -303,7 +308,7 @@ fn changed_requests(
     unchanged: [&Run; 2],
 ) -> Vec<report::Changed> {
     let [first, second] = unchanged;
-    let background = compare::background(&[first, second, old, new]);
+    let background = compare::background(unchanged, &[first, second, old, new]);
     let fixed = values::shared_ids(first, second);
     let noise = compare::runs(first, second, &fixed, &background);
     let found = compare::runs(old, new, &fixed, &background);

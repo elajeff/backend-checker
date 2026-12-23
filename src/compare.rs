@@ -78,8 +78,9 @@ pub fn runs(
         .collect()
 }
 
-/// First statements of the transactions that run while nothing is asked, or at startup.
-pub fn background(runs: &[&Run]) -> HashSet<String> {
+/// First statements of the transactions that run while nothing is asked, at startup, or at another
+/// request each time. `unchanged` are two runs of the same version.
+pub fn background(unchanged: [&Run; 2], runs: &[&Run]) -> HashSet<String> {
     let first_during = |request| -> HashSet<String> {
         runs.iter()
             .flat_map(|run| &run.transactions)
@@ -89,7 +90,24 @@ pub fn background(runs: &[&Run]) -> HashSet<String> {
     };
     // The app was asked whether it's ready during startup, and a request can run the same query.
     let startup = &first_during(STARTUP) - &first_during(READY_CHECK);
-    &startup | &first_during(IDLE)
+    let mut background = &startup | &first_during(IDLE);
+
+    // A job that runs every full minute does so in both, but they aren't at the same request then.
+    let during_requests = unchanged.map(|run| -> HashSet<(usize, String)> {
+        let transactions = run.transactions.iter();
+        transactions
+            .filter(|transaction| (1..=run.answers.len()).contains(&transaction.request))
+            .filter_map(|transaction| {
+                let shape = first(&shapes(transaction)).cloned()?;
+                Some((transaction.request, shape))
+            })
+            .collect()
+    });
+    let [one, other] = &during_requests;
+    let asked: HashSet<_> = (one & other).into_iter().map(|(_, shape)| shape).collect();
+    let all = (one | other).into_iter().map(|(_, shape)| shape);
+    background.extend(all.filter(|shape| !asked.contains(shape)));
+    background
 }
 
 fn shapes(transaction: &Transaction) -> Vec<String> {
@@ -650,8 +668,18 @@ mod tests {
         ]);
         let new = run(&[(1, job), (1, &["SELECT * FROM vets"])]);
         assert_eq!(
-            first_request(&old, &new, &background(&[&old, &new])),
+            first_request(&old, &new, &background([&old, &old], &[&old, &new])),
             ["+1x SELECT * FROM vets"]
         );
+    }
+
+    #[test]
+    fn leaves_out_a_job_that_was_at_another_request_each_time() {
+        let job: &[&str] = &["BEGIN", "DELETE FROM sessions", "COMMIT"];
+        let asked: &[&str] = &["SELECT * FROM users"];
+        let old = run(&[(1, asked), (1, job)]);
+        let again = run(&[(1, asked), (2, asked), (2, job)]);
+        let background = background([&old, &again], &[]);
+        assert_eq!(background, HashSet::from(["DELETE FROM sessions".into()]));
     }
 }

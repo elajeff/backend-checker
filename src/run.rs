@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::thread::sleep;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -15,6 +16,9 @@ use crate::settings::Settings;
 
 /// Some apps still send statements after they've answered. They belong to that request.
 const AFTER_ANSWER: Duration = Duration::from_millis(50);
+
+/// What the last request still sends after that isn't background work either.
+const AFTER_LAST_ANSWER: Duration = Duration::from_millis(500);
 
 /// Where to stop, since an edit that makes one request hang often does it to all of them.
 pub const MOST_UNANSWERED: usize = 3;
@@ -40,7 +44,8 @@ pub struct Run {
 impl Run {
     /// Starts the version in `folder` and sends it every request. `idle` is how long to watch it
     /// first, to learn which statements it sends without being asked. `edited` are the lines to
-    /// follow.
+    /// follow. It keeps running until the other end of `stop` is dropped, so a job that runs every
+    /// full minute shows up here too, and not only in a version that takes longer.
     pub fn start(
         settings: &Settings,
         database: Option<&Source>,
@@ -48,6 +53,7 @@ impl Run {
         name: &str,
         idle: Duration,
         edited: &Lines,
+        stop: Option<Receiver<()>>,
     ) -> Result<Self> {
         let copy = database.map(|source| source.copy(name)).transpose()?;
         let proxy = copy
@@ -99,6 +105,13 @@ impl Run {
             }
         }
         let seconds = (SystemTime::now().duration_since(UNIX_EPOCH)? - started).as_secs_f64();
+        if let Some((stop, proxy)) = stop.as_ref().zip(proxy.as_ref()) {
+            proxy.set_request(READY_CHECK);
+            if stop.recv_timeout(AFTER_LAST_ANSWER) == Err(RecvTimeoutError::Timeout) {
+                proxy.set_request(IDLE);
+                let _ = stop.recv();
+            }
+        }
         drop(app);
         let followed = follower.finish();
 
