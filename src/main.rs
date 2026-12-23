@@ -29,6 +29,7 @@ use std::{iter, thread};
 use anyhow::{Context, Result, anyhow, bail};
 
 use compare::{Difference, Kind};
+use database::Source;
 use edits::{Edits, Lines};
 use run::Run;
 use settings::{Request, Settings};
@@ -183,7 +184,9 @@ fn compare_versions(
     new_folder: &Path,
     edits: &Edits,
 ) -> Result<Comparison> {
-    let [old, again, new] = run_versions(settings, old_folder, new_folder, edits)?;
+    let database = settings.open_database()?;
+    let [old, again, new] =
+        run_versions(settings, database.as_ref(), old_folder, new_folder, edits)?;
     let changed = changed_requests(settings, &old, &new, [&old, &again]);
     let mut stopped = Vec::new();
     for (name, run) in [("old", &old), ("old", &again), ("new", &new)] {
@@ -208,6 +211,7 @@ fn compare_versions(
 /// new one once.
 fn run_versions(
     settings: &Settings,
+    database: Option<&Source>,
     old_folder: &Path,
     new_folder: &Path,
     edits: &Edits,
@@ -215,7 +219,7 @@ fn run_versions(
     let build = |folder| checkout::build(&settings.app, folder);
     let idle = Duration::from_secs(settings.idle_seconds);
     let nothing = Lines::new();
-    let run = |folder, name, idle, lines| Run::start(settings, folder, name, idle, lines);
+    let run = |folder, name, idle, lines| Run::start(settings, database, folder, name, idle, lines);
     let (old, again, new) = thread::scope(|scope| {
         let new = scope.spawn(|| {
             build(new_folder)?;

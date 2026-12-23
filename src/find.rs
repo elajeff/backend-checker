@@ -5,6 +5,7 @@ use std::time::Duration;
 use anyhow::{Result, bail};
 
 use crate::checkout::{self, git};
+use crate::database::Source;
 use crate::edits::{Edits, Lines};
 use crate::report;
 use crate::run::Run;
@@ -18,6 +19,7 @@ struct Commit {
 
 struct Search<'a> {
     settings: &'a Settings,
+    database: Option<&'a Source>,
     project: PathBuf,
     /// Two runs of the first commit. What differs between them isn't a change.
     unchanged: [&'a Run; 2],
@@ -41,8 +43,14 @@ pub fn find(config: &Path, since: &str, full: bool) -> Result<bool> {
     let old_folder = checkout::check_out(&project, since, share, None)?;
     let new_folder = checkout::check_out(&project, &last.id, share, Some(&old_folder))?;
     eprintln!("Running {since} and {}", last.title);
-    let [old, again, new] =
-        crate::run_versions(&settings, &old_folder, &new_folder, &Edits::default())?;
+    let database = settings.open_database()?;
+    let [old, again, new] = crate::run_versions(
+        &settings,
+        database.as_ref(),
+        &old_folder,
+        &new_folder,
+        &Edits::default(),
+    )?;
     for text in crate::not_saved(&settings, &old) {
         eprintln!("{text}");
     }
@@ -51,6 +59,7 @@ pub fn find(config: &Path, since: &str, full: bool) -> Result<bool> {
     }
     let mut search = Search {
         settings: &settings,
+        database: database.as_ref(),
         project,
         unchanged: [&old, &again],
         broken: HashSet::new(),
@@ -138,7 +147,14 @@ impl Search<'_> {
             let app = &self.settings.app;
             let folder = checkout::check_out(&self.project, &commit.id, &app.share, None)?;
             let run = checkout::build(app, &folder).and_then(|()| {
-                Run::start(self.settings, &folder, "old", Duration::ZERO, &Lines::new())
+                Run::start(
+                    self.settings,
+                    self.database,
+                    &folder,
+                    "old",
+                    Duration::ZERO,
+                    &Lines::new(),
+                )
             });
             match run {
                 Ok(run) => {

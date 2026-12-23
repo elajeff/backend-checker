@@ -1005,6 +1005,15 @@ Add --full to see every change.
 "
     );
 
+    // Such as a dev server that's running.
+    let server = std::env::var("TEST_DATABASE_URL").unwrap();
+    let mut connected = Client::connect(&format!("{server}/bc_copies"), NoTls).unwrap();
+    let add = "INSERT INTO notes (title) VALUES ('b')";
+    connected.batch_execute(add).unwrap();
+    let output = project.check();
+    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    assert!(text.contains("0.0: \"b\" -> \"1\""), "{text}");
+
     let copies = "SELECT 1 FROM pg_database WHERE datname LIKE 'bc_copies_%'";
     assert!(postgres.query(copies, &[]).unwrap().is_empty());
 }

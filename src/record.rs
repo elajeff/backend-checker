@@ -12,7 +12,7 @@ use ureq::http;
 
 use crate::app::RunningApp;
 use crate::checkout;
-use crate::database::DatabaseCopy;
+use crate::database::{DatabaseCopy, Source};
 use crate::recording::{self, Exchange};
 use crate::requests::Session;
 use crate::settings::Settings;
@@ -34,7 +34,9 @@ pub fn record(config: &Path, port: u16) -> Result<()> {
     let server = Server::http(("127.0.0.1", port))
         .map_err(|error| anyhow!("can't listen on port {port}: {error}"))?;
     RunningApp::build(&settings.app, &folder)?;
-    let exchanges = listen(&settings, &folder, &server, port)?;
+    let database = settings.open_database()?;
+    let database = database.as_ref();
+    let exchanges = listen(&settings, database, &folder, &server, port)?;
 
     let mut recorded = Vec::new();
     let mut seen = HashSet::new();
@@ -58,7 +60,7 @@ pub fn record(config: &Path, port: u16) -> Result<()> {
     let users = recording::find_users(&mut requests, &exchanges, &settings);
 
     println!("Sending them again to a new copy, to find tokens and ids that change.");
-    let (copy, app) = start(&settings, &folder)?;
+    let (copy, app) = start(&settings, database, &folder)?;
     let mut session = send_existing(&settings, &app)?;
     session.users.extend(users.clone());
     let different = recording::save_changing(&mut requests, &exchanges, &mut session)?;
@@ -89,12 +91,12 @@ pub fn record(config: &Path, port: u16) -> Result<()> {
 }
 
 /// The copy has to be dropped after the app, which is connected to it.
-fn start(settings: &Settings, folder: &Path) -> Result<(Option<DatabaseCopy>, RunningApp)> {
-    let copy = settings
-        .database
-        .as_ref()
-        .map(|database| DatabaseCopy::create(&database.url, "new"))
-        .transpose()?;
+fn start(
+    settings: &Settings,
+    database: Option<&Source>,
+    folder: &Path,
+) -> Result<(Option<DatabaseCopy>, RunningApp)> {
+    let copy = database.map(|source| source.copy("new")).transpose()?;
     let database = copy.as_ref().map(|copy| (copy.port, copy.name.as_str()));
     let app = RunningApp::start(&settings.app, folder, database, &BTreeMap::new())?;
     Ok((copy, app))
@@ -115,8 +117,14 @@ fn send_existing<'a>(settings: &Settings, app: &'a RunningApp) -> Result<Session
     Ok(session)
 }
 
-fn listen(settings: &Settings, folder: &Path, server: &Server, port: u16) -> Result<Vec<Exchange>> {
-    let (_copy, app) = start(settings, folder)?;
+fn listen(
+    settings: &Settings,
+    database: Option<&Source>,
+    folder: &Path,
+    server: &Server,
+    port: u16,
+) -> Result<Vec<Exchange>> {
+    let (_copy, app) = start(settings, database, folder)?;
     send_existing(settings, &app)?;
 
     println!("Recording on http://localhost:{port}. Press Enter to stop.");
