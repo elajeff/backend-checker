@@ -15,6 +15,9 @@ use crate::settings::Settings;
 /// Some apps still send statements after they've answered. They belong to that request.
 const AFTER_ANSWER: Duration = Duration::from_millis(50);
 
+/// Where to stop, since an edit that makes one request hang often does it to all of them.
+pub const MOST_UNANSWERED: usize = 3;
+
 // `Transaction::request` for the time before the first request, which is 1.
 pub const STARTUP: usize = 0;
 pub const READY_CHECK: usize = usize::MAX;
@@ -22,6 +25,7 @@ pub const IDLE: usize = usize::MAX - 1;
 
 /// What one version did with the requests.
 pub struct Run {
+    /// Fewer than there are requests if it hung too often.
     pub answers: Vec<Answer>,
     pub transactions: Vec<Transaction>,
     pub openapi: Option<String>,
@@ -61,7 +65,11 @@ impl Run {
             &follower.env,
         )?;
 
-        let mut session = Session::new(&app.url, settings.users.clone());
+        let mut session = Session::new(
+            &app.url,
+            settings.users.clone(),
+            settings.app.answer_seconds,
+        );
         if let Some(proxy) = &proxy {
             proxy.set_request(READY_CHECK);
             session.get(&settings.app.ready)?;
@@ -77,7 +85,7 @@ impl Run {
             .transpose()?;
         let started = SystemTime::now().duration_since(UNIX_EPOCH)?;
         let mut answers = Vec::new();
-        for request in &settings.requests {
+        'requests: for request in &settings.requests {
             for _ in 0..request.repeat {
                 if let Some(proxy) = &proxy {
                     proxy.set_request(answers.len() + 1);
@@ -85,6 +93,9 @@ impl Run {
                 answers.push(session.send(request)?);
                 if proxy.is_some() {
                     sleep(AFTER_ANSWER);
+                }
+                if session.unanswered == MOST_UNANSWERED {
+                    break 'requests;
                 }
             }
         }

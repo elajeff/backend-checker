@@ -153,11 +153,11 @@ fn check(config: &Path, against: &str, full: bool) -> Result<u8> {
             }
         }
     }
-    for text in &result.not_saved {
+    for text in &result.not_checked {
         println!("\n{text}");
     }
     Ok(
-        match (!result.changed.is_empty(), result.not_saved.is_empty()) {
+        match (!result.changed.is_empty(), result.not_checked.is_empty()) {
             (true, _) => 1,
             (false, true) => 0,
             // Some requests couldn't do their job, so "nothing changed" would say too much.
@@ -170,8 +170,8 @@ struct Comparison {
     changed: Vec<report::Changed>,
     /// How many requests there were.
     sent: usize,
-    /// Answers of the old version without a value that later requests need.
-    not_saved: Vec<String>,
+    /// Why some requests couldn't be compared.
+    not_checked: Vec<String>,
     /// Edited lines that nothing ran, so the comparison says nothing about them.
     not_run: Vec<String>,
     openapi: Option<String>,
@@ -185,11 +185,21 @@ fn compare_versions(
 ) -> Result<Comparison> {
     let [old, again, new] = run_versions(settings, old_folder, new_folder, edits)?;
     let changed = changed_requests(settings, &old, &new, [&old, &again]);
+    let mut stopped = Vec::new();
+    for (name, run) in [("old", &old), ("old", &again), ("new", &new)] {
+        stopped.extend(stopped_early(settings, &format!("The {name} version"), run));
+    }
+    stopped.dedup();
+    // The requests that weren't sent could have run them.
+    let not_run = match stopped.is_empty() {
+        true => edits::not_run(edits, &old.followed, &new.followed),
+        false => Vec::new(),
+    };
     Ok(Comparison {
         changed,
         sent: old.answers.len(),
-        not_saved: not_saved(settings, &old),
-        not_run: edits::not_run(edits, &old.followed, &new.followed),
+        not_checked: [stopped, not_saved(settings, &old)].concat(),
+        not_run,
         openapi: new.openapi,
     })
 }
@@ -222,6 +232,17 @@ fn run_versions(
     let again = again.context("old version, second run")?;
     let new = new.context("new version")?;
     Ok([old, again, new])
+}
+
+/// What to print if a version hung so often that the last requests weren't sent.
+fn stopped_early(settings: &Settings, name: &str, run: &Run) -> Option<String> {
+    let left = sent(settings).count() - run.answers.len();
+    (left > 0).then(|| {
+        format!(
+            "{name} left {} requests without an answer for {} seconds, so the last {left} weren't sent.",
+            run::MOST_UNANSWERED, settings.app.answer_seconds
+        )
+    })
 }
 
 fn not_saved(settings: &Settings, old: &Run) -> Vec<String> {

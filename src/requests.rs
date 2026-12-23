@@ -45,15 +45,18 @@ pub struct Session<'a> {
     agent: ureq::Agent,
     pub saved: HashMap<String, String>,
     not_saved: BTreeSet<String>,
+    seconds: u64,
+    /// How many requests got no answer in that time.
+    pub unanswered: usize,
     cookies: HashMap<String, BTreeMap<String, String>>,
 }
 
 impl<'a> Session<'a> {
-    pub fn new(url: &'a str, users: BTreeMap<String, User>) -> Self {
+    pub fn new(url: &'a str, users: BTreeMap<String, User>, seconds: u64) -> Self {
         let agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .max_redirects(0)
-            .timeout_global(Some(Duration::from_secs(30)))
+            .timeout_global(Some(Duration::from_secs(seconds)))
             .allow_non_standard_methods(true)
             .build()
             .into();
@@ -63,6 +66,8 @@ impl<'a> Session<'a> {
             agent,
             saved: HashMap::new(),
             not_saved: BTreeSet::new(),
+            seconds,
+            unanswered: 0,
             cookies: HashMap::new(),
         }
     }
@@ -147,7 +152,10 @@ impl<'a> Session<'a> {
                 }
             }
             Err(ureq::Error::Io(error)) => broken(error.to_string()),
-            Err(ureq::Error::Timeout(_)) => broken("no answer within 30 seconds".into()),
+            Err(ureq::Error::Timeout(_)) => {
+                self.unanswered += 1;
+                broken(format!("no answer within {} seconds", self.seconds))
+            }
             Err(error) => {
                 return Err(error).with_context(|| format!("can't send {}", request.send));
             }
@@ -295,7 +303,7 @@ mod tests {
 
     #[test]
     fn fills_saved_values_and_leaves_json_alone() {
-        let mut session = Session::new("", BTreeMap::new());
+        let mut session = Session::new("", BTreeMap::new(), 30);
         session.saved.insert("item".into(), "7".into());
         assert_eq!(session.fill("/items/{item}/x").unwrap(), "/items/7/x");
         assert_eq!(

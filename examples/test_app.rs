@@ -7,7 +7,7 @@
 //! `background` is a statement to run all the time. The port goes into `port.txt`, and
 //! replaces `{port}` in the routes, for values that are different on every start. `needs` is text
 //! the request has to contain, or it gets a 401. `cookie` sets a cookie. Status 0 closes the
-//! connection without an answer.
+//! connection without an answer, and `hang` leaves it open.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -68,6 +68,10 @@ fn answer(stream: TcpStream, routes: &Value, database: Option<&mut Client>) {
     let route = &routes[first.rsplit_once(' ').unwrap().0];
     let request = head.concat() + &String::from_utf8(sent).unwrap();
     let allowed = request.contains(route["needs"].as_str().unwrap_or_default());
+    if route["hang"] == true {
+        std::mem::forget(reader);
+        return;
+    }
     let status = match allowed {
         true => route["status"].as_u64().unwrap_or(404),
         false => 401,

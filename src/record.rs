@@ -102,7 +102,11 @@ fn start(settings: &Settings, folder: &Path) -> Result<(Option<DatabaseCopy>, Ru
 
 /// The recording goes after the requests that are already there, so it needs what they create.
 fn send_existing<'a>(settings: &Settings, app: &'a RunningApp) -> Result<Session<'a>> {
-    let mut session = Session::new(&app.url, settings.users.clone());
+    let mut session = Session::new(
+        &app.url,
+        settings.users.clone(),
+        settings.app.answer_seconds,
+    );
     for request in &settings.requests {
         for _ in 0..request.repeat {
             session.send(request)?;

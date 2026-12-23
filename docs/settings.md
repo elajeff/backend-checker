@@ -15,6 +15,7 @@ Everything is in `backend-checker.toml`, or the file given with `--config`. A ke
 | `env` | Environment variables for the app, on top of the ones you already have set |
 | `openapi` | Path where the app serves its OpenAPI description as JSON |
 | `ready_seconds` | How long to wait for `ready`. 60 by default |
+| `answer_seconds` | How long to wait for each answer. After three requests without one, the rest aren't sent. 30 by default |
 
 `start` and `env` can contain `{port}`, `{db_port}` and `{db_name}`. The app has to listen on `{port}`.
 

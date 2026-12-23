@@ -48,6 +48,9 @@ pub struct App {
     pub openapi: Option<String>,
     #[serde(default = "default_ready_seconds")]
     pub ready_seconds: u64,
+    /// How long to wait for the answer to a request.
+    #[serde(default = "default_answer_seconds")]
+    pub answer_seconds: u64,
     #[serde(default)]
     pub env: BTreeMap<String, String>,
 }
@@ -96,6 +99,10 @@ fn default_idle_seconds() -> u64 {
 
 fn default_ready_seconds() -> u64 {
     60
+}
+
+fn default_answer_seconds() -> u64 {
+    30
 }
 
 impl Settings {
