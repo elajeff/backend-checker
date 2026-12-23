@@ -360,13 +360,13 @@ mod tests {
     #[test]
     fn counts_statements_of_the_same_request() {
         let old = run(&[
-            (FIRST, &["BEGIN", "SELECT 1", "COMMIT"]),
-            (SECOND, &["SELECT 1"]),
+            (FIRST, &["BEGIN", "SELECT a + 1", "COMMIT"]),
+            (SECOND, &["SELECT a + 1"]),
         ]);
-        let new = run(&[(FIRST, &["SELECT 2"]), (FIRST, &["SELECT 3"])]);
+        let new = run(&[(FIRST, &["SELECT a + 2"]), (FIRST, &["SELECT a + 3"])]);
         assert_eq!(
             first_request(&old, &new, &HashSet::new()),
-            ["-1x BEGIN", "-1x COMMIT", "+1x SELECT ?"]
+            ["-1x BEGIN", "-1x COMMIT", "+1x SELECT a + ?"]
         );
     }
 
