@@ -193,7 +193,11 @@ I wrote those mistakes myself, so I also had a script make 300 small breaks: a f
 
 I went through all 115 that weren't reported. None had a different answer or query that backend checker overlooked. Most of them need a request I didn't have: a name of 256 characters, a page that's exactly full, or an update that sends only one field.
 
-I also ran it 50 times on unchanged code, 12 or 13 times per backend. It reported nothing in all 50.
+In the Python and Java backends, no request ran the line of 47 breaks. The list of edited lines that no request ran had 41 of them. In the other six my script had put a `;` or an empty line in place of the code, and they were listed once I deleted the line instead. It never listed a line that had run.
+
+I also gave Claude the lines of the 88 breaks that only needed another request, without saying what was broken. The requests it wrote showed 57 of them.
+
+I ran it 50 times on unchanged code, 12 or 13 times per backend. It reported nothing in all 50.
 
 ## Tests
 
