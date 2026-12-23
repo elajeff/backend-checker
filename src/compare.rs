@@ -472,6 +472,7 @@ mod tests {
             headers: Vec::new(),
             body: body.into(),
             not_saved: Vec::new(),
+            made_up: Vec::new(),
         };
         let run = run(&[]);
         let fixed = HashSet::new();
@@ -576,6 +577,7 @@ mod tests {
             headers: Vec::new(),
             body: String::new(),
             not_saved: Vec::new(),
+            made_up: Vec::new(),
         };
         let transaction = |(request, statements): &(usize, &[&str])| Transaction {
             request: *request,

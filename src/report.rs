@@ -6,6 +6,8 @@ use crate::compare::{Difference, Kind, cut_at};
 pub struct Changed {
     pub request: String,
     pub changes: Vec<Difference>,
+    /// Values the request needs that only the new version's answers didn't have.
+    pub missing: Vec<String>,
 }
 
 const MOST_ENTRIES: usize = 10;
@@ -34,7 +36,14 @@ struct Lines {
 /// first one, and what doesn't fit is counted.
 pub fn text(changed: &[Changed], sent: usize, full: bool) -> String {
     let mut entries = Vec::<Entry>::new();
-    for Changed { request, changes } in changed {
+    // Without the id or token they need, they fail whatever the edit does to them.
+    let (cut_off, others): (Vec<_>, Vec<_>) = changed
+        .iter()
+        .partition(|changed| !full && !changed.missing.is_empty());
+    for Changed {
+        request, changes, ..
+    } in others
+    {
         let lines = match full {
             true => all_lines(changes),
             false => short_lines(changes),
@@ -71,6 +80,25 @@ pub fn text(changed: &[Changed], sent: usize, full: bool) -> String {
         let more: usize = more.map(|entry| entry.requests.len()).sum();
         if more > 0 {
             text += &format!("  and in {more} more requests\n");
+        }
+        text += "\n";
+    }
+    if !cut_off.is_empty() {
+        let missing: BTreeSet<_> = cut_off
+            .iter()
+            .flat_map(|changed| &changed.missing)
+            .collect();
+        let missing: Vec<_> = missing.into_iter().map(String::as_str).collect();
+        text += &format!(
+            "The new answers don't have {}, so these couldn't be compared:\n",
+            missing.join(", ")
+        );
+        let requests: Vec<_> = cut_off
+            .iter()
+            .map(|changed| changed.request.as_str())
+            .collect();
+        for name in names(&requests, false) {
+            text += &format!("  {name}\n");
         }
         text += "\n";
     }
@@ -319,6 +347,7 @@ mod tests {
         Changed {
             request: request.into(),
             changes: changes.to_vec(),
+            missing: Vec::new(),
         }
     }
 
@@ -376,7 +405,7 @@ and 4 more requests
     }
 
     #[test]
-    fn shows_what_a_failed_answer_says() {
+    fn shows_what_a_failed_answer_says_and_what_only_failed_after_it() {
         let failed = [
             status("status 201 -> 500"),
             change(
@@ -388,7 +417,9 @@ and 4 more requests
             change(Kind::Answer, "error is new", "error is new: \"No title\""),
             query(-1, "INSERT"),
         ];
-        let changed = [changed("POST /notes", &failed)];
+        let mut after = changed("GET /notes/{note}", &[status("status 200 -> 400")]);
+        after.missing = vec!["note".into()];
+        let changed = [changed("POST /notes", &failed), after];
         assert_eq!(
             text(&changed, 2, false),
             "\
@@ -398,7 +429,10 @@ POST /notes
   2 more changes
   1 statement changed
 
-1 of 2 requests changed
+The new answers don't have note, so these couldn't be compared:
+  GET /notes/{note}
+
+2 of 2 requests changed
 "
         );
     }

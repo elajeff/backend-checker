@@ -97,7 +97,7 @@ backend-checker
 
 It exits with 0 if nothing changed, 1 if something did and 2 on an error or if an answer lacks a value it has to save.
 
-A change that many requests have in common is printed once, with the values of the first one. `--full` prints every change of every request.
+A change that many requests have in common is printed once, with the values of the first one. If a request fails after the edit, the later ones that need its id or token are only named, since they'd fail whatever the edit did to them. `--full` prints every change of every request.
 
 ### Lines your requests don't reach
 
