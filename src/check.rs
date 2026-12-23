@@ -171,8 +171,8 @@ pub fn run_versions(
             if let (Ok(again), Ok(new)) = (&again, &new) {
                 let so_far = old.so_far();
                 let changed = |run, unchanged| compare::changed(settings, so_far, run, unchanged);
-                // A scheduled job can look like a change, or like a statement that came late.
-                if !changed(new, [so_far, again]).is_empty()
+                // A scheduled job can look like a changed statement, or like one that came late.
+                if compare::has_statements(&changed(new, [so_far, again]))
                     || !compare::moved(&changed(again, [so_far, so_far])).is_empty()
                 {
                     progress::show("old", "watching for scheduled jobs");

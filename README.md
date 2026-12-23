@@ -203,7 +203,7 @@ I made 17 mistakes of the kind an AI edit can contain in three open-source backe
 
 - Unchanged code: 0 changes reported in all three. Three harmless edits: also 0.
 - One edit that only rewrote a query, without making anything worse, was listed for 11 requests.
-- A run takes 7 to 12 seconds, and 5 more if something changed.
+- A run takes 7 to 12 seconds, and up to 5 more if a query changed.
 - I recorded the same requests with `backend-checker record` and ran all 21 edits again. It found the same 17 mistakes and stayed quiet on the same three edits.
 - An early prototype missed two of the mistakes, because I had no request that updated only a title or searched for part of a name. With those two requests in the list they show up. That's the main weakness: it's only as good as the requests.
 - Four login tests in the RealWorld API fail as shipped because of the order of their imports. I fixed the order in my copy.

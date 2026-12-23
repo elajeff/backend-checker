@@ -108,6 +108,12 @@ pub fn changed(settings: &Settings, old: &Run, new: &Run, unchanged: [&Run; 2]) 
     changed
 }
 
+/// Whether any statement changed, and not only answers.
+pub fn has_statements(changed: &[Changed]) -> bool {
+    let mut changes = changed.iter().flat_map(|request| &request.changes);
+    changes.any(|change| matches!(change.kind, Kind::Statements(_) | Kind::Value { .. }))
+}
+
 /// How many requests later a statement can be counted if it came late.
 const MOST_LATE: usize = 5;
 
