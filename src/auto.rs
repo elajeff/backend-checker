@@ -5,11 +5,10 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 
-use crate::check;
+use crate::check::{Comparison, compare_versions};
 use crate::checkout::{self, git};
 use crate::edits::Edits;
-use crate::report;
-use crate::settings::Settings;
+use crate::settings::{App, Settings};
 use crate::switch;
 
 /// The files as they were at the last automatic check. `refs/worktree` isn't shared between
@@ -101,51 +100,58 @@ fn check(folder: &Path) -> Result<Option<String>> {
         .lines()
         .all(|file| file.ends_with("backend-checker.toml"));
 
-    let mut reports = Vec::new();
-    let mut full_reports = Vec::new();
-    let mut not_checked = Vec::new();
-    let mut messages = Vec::new();
+    let mut results = Vec::new();
     for config in configs {
+        // Also if only the settings were edited, so the AI hears about a mistake in them.
         let settings = Settings::load(&config)?;
-        if only_settings {
-            continue;
-        }
-        let project = settings.folder(&config)?;
-        if !settings.app.watch.is_empty() {
-            let mut diff = vec!["diff", "--name-only", &old, &new, "--"];
-            diff.extend(settings.app.watch.iter().map(String::as_str));
-            if git(&project, &diff)?.is_empty() {
-                continue;
-            }
-        }
-        let before = checkout::check_out(&project, &old, &settings.app.share, None)?;
-        let after = checkout::check_out(&project, &new, &settings.app.share, Some(&before))?;
-        let edits = Edits::between(&project, &old, &new, &settings.app.watch)?;
-        let result = check::compare_versions(&settings, &project, &before, &after, &edits)?;
-        if result.is_different() {
-            let text = |full| {
-                report::text(&result.changed, result.sent, full) + &report::slower(&result.slower)
-            };
-            reports.push(text(false));
-            full_reports.push(text(true));
-        }
-        not_checked.extend(result.not_checked);
-        if !result.not_run.is_empty() {
-            messages.push(ask_for_requests(&result.not_run, &config, &old));
+        if !only_settings && let Some(result) = compare(&settings, &config, &old, &new)? {
+            results.push((config, result));
         }
     }
+    let file = checkout::data_folder(folder)?.join("report.txt");
+    text(&results, &old, &file)
+}
+
+/// Compares two commits, unless nothing in `watch` was edited.
+fn compare(settings: &Settings, config: &Path, old: &str, new: &str) -> Result<Option<Comparison>> {
+    let App { share, watch, .. } = &settings.app;
+    let project = settings.folder(config)?;
+    let mut diff = vec!["diff", "--name-only", old, new, "--"];
+    diff.extend(watch.iter().map(String::as_str));
+    if !watch.is_empty() && git(&project, &diff)?.is_empty() {
+        return Ok(None);
+    }
+    let before = checkout::check_out(&project, old, share, None)?;
+    let after = checkout::check_out(&project, new, share, Some(&before))?;
+    let edits = Edits::between(&project, old, new, watch)?;
+    compare_versions(settings, &project, &before, &after, &edits).map(Some)
+}
+
+/// What to tell the AI, if anything. Every change goes into `file`.
+fn text(results: &[(PathBuf, Comparison)], old: &str, file: &Path) -> Result<Option<String>> {
+    let mut messages = Vec::new();
+    let different = results.iter().filter(|(_, result)| result.is_different());
+    let (short, full): (Vec<_>, Vec<_>) = different
+        .map(|(_, result)| (result.report(false), result.report(true)))
+        .unzip();
+    if !short.is_empty() {
+        fs::write(file, full.join("\n"))?;
+        messages.push(message(&short.join("\n"), file));
+    }
+    let not_checked: Vec<_> = results
+        .iter()
+        .flat_map(|(_, result)| result.not_checked.iter().map(String::as_str))
+        .collect();
     if !not_checked.is_empty() {
-        let text = not_checked.join("\n");
-        messages.insert(
-            0,
-            format!("backend-checker couldn't check all of the last edit. {text}"),
-        );
+        messages.push(format!(
+            "backend-checker couldn't check all of the last edit. {}",
+            not_checked.join("\n")
+        ));
     }
-    if !reports.is_empty() {
-        let report = reports.join("\n");
-        let file = checkout::data_folder(folder)?.join("report.txt");
-        fs::write(&file, full_reports.join("\n"))?;
-        messages.insert(0, message(&report, &file));
+    for (config, result) in results {
+        if !result.not_run.is_empty() {
+            messages.push(ask_for_requests(&result.not_run, config, old));
+        }
     }
     Ok((!messages.is_empty()).then(|| messages.join("\n\n")))
 }

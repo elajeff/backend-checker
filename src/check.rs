@@ -69,6 +69,10 @@ pub struct Comparison {
 }
 
 impl Comparison {
+    pub fn report(&self, full: bool) -> String {
+        report::text(&self.changed, self.sent, full) + &report::slower(&self.slower)
+    }
+
     pub fn is_different(&self) -> bool {
         !self.changed.is_empty() || !self.slower.is_empty()
     }
