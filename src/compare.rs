@@ -109,7 +109,7 @@ pub fn changed(settings: &Settings, old: &Run, new: &Run, unchanged: [&Run; 2]) 
 }
 
 /// How many requests later a statement can be counted if it came late.
-const MOST_LATE: usize = 3;
+const MOST_LATE: usize = 5;
 
 /// The requests that sent a statement less often while one of the next sent it more often, or the
 /// other way round. An edit can do that, but the app can also have sent it so long after the answer

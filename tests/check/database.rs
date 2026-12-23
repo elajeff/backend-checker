@@ -160,6 +160,27 @@ fn shows_queries_that_changed_behind_the_same_answer() {
 
 #[test]
 #[ignore = "needs TEST_DATABASE_URL"]
+fn counts_queries_that_come_after_the_answer() {
+    let routes = r#"{
+        "GET /health": { "status": 200 },
+        "POST /notes": { "status": 201, "after": ["SELECT id FROM notes", "SELECT title FROM notes"] }
+    }"#;
+    let requests = "[[request]]\nsend = \"POST /notes\"\n[[request]]\nsend = \"GET /health\"\n";
+    let project = Project::new("after", requests, routes);
+    add_database(&project, "bc_after");
+    let edited = routes.replace(", \"SELECT title FROM notes\"", "");
+    project.write("routes.json", &edited);
+
+    let output = project.check();
+    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    assert_eq!(
+        text,
+        "POST /notes\n  -1x SELECT title FROM notes\n\n1 of 2 requests changed\n"
+    );
+}
+
+#[test]
+#[ignore = "needs TEST_DATABASE_URL"]
 fn shows_a_removed_query_that_came_late_before() {
     let routes = r#"{
         "GET /health": { "status": 200 },
