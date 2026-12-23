@@ -6,6 +6,9 @@ use std::process::{Command, Output, Stdio};
 
 use postgres::{Client, NoTls};
 
+/// For tests that need any request.
+const HEALTH: &str = "[[request]]\nsend = \"GET /health\"\n";
+
 /// A Git repository with a settings file and the test app's routes, all committed.
 struct Project(PathBuf);
 
@@ -135,7 +138,7 @@ fn test_app() -> PathBuf {
 
 #[test]
 fn shows_the_output_of_an_app_that_stops_early() {
-    let project = Project::new("stops-early", "", "not json");
+    let project = Project::new("stops-early", HEALTH, "not json");
     let output = project.check();
     let text = String::from_utf8(output.stderr).unwrap();
     assert_eq!(output.status.code(), Some(2));
@@ -402,7 +405,7 @@ GET /items
 
 #[test]
 fn finds_new_commits_in_a_shallow_clone() {
-    let project = Project::new("shallow", "", r#"{ "GET /health": { "status": 200 } }"#);
+    let project = Project::new("shallow", HEALTH, r#"{ "GET /health": { "status": 200 } }"#);
     // Git writes the commits a clone doesn't have the parents of into this file.
     let commit = Command::new("git")
         .args(["rev-parse", "HEAD"])
@@ -422,7 +425,7 @@ fn finds_new_commits_in_a_shallow_clone() {
 
 #[test]
 fn shares_files_that_are_not_in_git() {
-    let project = Project::new("shares", "", "{}");
+    let project = Project::new("shares", HEALTH, "{}");
     project.git("rm --quiet --cached routes.json");
     project.git("-c user.name=test -c user.email=test@example.com commit --quiet -m second");
     project.write("routes.json", r#"{ "GET /health": { "status": 200 } }"#);
@@ -446,8 +449,27 @@ fn shares_files_that_are_not_in_git() {
 }
 
 #[test]
+fn needs_no_ready_path_but_a_request() {
+    let project = Project::new("short", "", &item_routes(200));
+    let file = project.0.join("backend-checker.toml");
+    let settings = fs::read_to_string(file).unwrap();
+    let settings = settings.replace("ready = \"/health\"\n", "");
+    project.write("backend-checker.toml", &settings);
+    let output = project.check();
+    let text = String::from_utf8(output.stderr).unwrap();
+    assert!(text.contains("has no requests yet"), "{text}");
+
+    let request = "[[request]]\nsend = \"GET /items\"\n";
+    project.write("backend-checker.toml", &(settings + request));
+    let output = project.check();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(text, "0 of 1 requests changed\n");
+}
+
+#[test]
 fn makes_a_damaged_copy_again() {
-    let project = Project::new("damaged", "share = [\"packages\"]\n", &item_routes(200));
+    let settings = format!("share = [\"packages\"]\n{HEALTH}");
+    let project = Project::new("damaged", &settings, &item_routes(200));
     fs::create_dir(project.0.join("packages")).unwrap();
     project.write("packages/one.txt", "1");
     assert!(project.check().status.success());
