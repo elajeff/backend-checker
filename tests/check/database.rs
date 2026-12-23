@@ -235,3 +235,23 @@ fn finds_no_changes_in_unchanged_code() {
     assert_eq!(text, "0 of 20 requests changed\n");
     assert_eq!(output.status.code(), Some(0));
 }
+
+#[test]
+#[ignore = "needs TEST_DATABASE_URL"]
+fn watches_longer_if_something_changed() {
+    let routes = r#"{
+        "background": "DELETE FROM notes WHERE title = 'old'",
+        "background_wait": 2000,
+        "GET /health": { "status": 200 },
+        "GET /notes": { "status": 200, "wait": 1800 }
+    }"#;
+    let requests = "[[request]]\nsend = \"GET /notes\"\n";
+    let project = Project::new("slow-job", requests, routes);
+    add_database(&project, "bc_slow_job");
+    // Too fast now for the job to run during the request.
+    project.write("routes.json", &routes.replace(r#", "wait": 1800"#, ""));
+
+    let output = project.check();
+    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    assert_eq!(text, "0 of 1 requests changed\n");
+}

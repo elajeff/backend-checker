@@ -22,7 +22,7 @@ impl Project {
         let _ = fs::remove_dir_all(&folder);
         fs::create_dir_all(&folder).unwrap();
         let settings = format!(
-            "idle_seconds = 1\n[app]\nstart = '\"{}\"'\nready = \"/health\"\nready_seconds = 30\nenv = {{ PORT = \"{{port}}\" }}\n{requests}",
+            "[app]\nstart = '\"{}\"'\nready = \"/health\"\nready_seconds = 30\nenv = {{ PORT = \"{{port}}\" }}\n{requests}",
             test_app().display()
         );
         fs::write(folder.join("backend-checker.toml"), settings).unwrap();

@@ -83,6 +83,11 @@ impl Proxy {
         self.log.lock().unwrap().last_message
     }
 
+    /// The ones that finished since the last call.
+    pub fn take_transactions(&self) -> Vec<Transaction> {
+        std::mem::take(&mut self.log.lock().unwrap().transactions)
+    }
+
     /// Waits for the connections to end, so the app has to be stopped first. Returns `None` if
     /// there never was one.
     pub fn finish(self) -> Option<Vec<Transaction>> {
@@ -93,8 +98,7 @@ impl Proxy {
         for connection in connections {
             let _ = connection.join();
         }
-        let transactions = std::mem::take(&mut self.log.lock().unwrap().transactions);
-        Some(transactions)
+        Some(self.take_transactions())
     }
 }
 

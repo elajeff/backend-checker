@@ -4,12 +4,12 @@
 //! { "GET /health": { "status": 200, "body": {} } }
 //!
 //! `sql` is a list of statements to run, and the rows a SELECT returns become the body. The ones in
-//! `after` run after the answer, and with `late` that takes 300 ms every other time.
-//! `background` is a statement to run all the time. The port goes into `port.txt`, and replaces
-//! `{port}` in the routes, for values that are different on every start. `{folder}` is replaced by
-//! the folder it runs in. `needs` is text the request has to contain, or it gets a 401. `cookie`
-//! sets a cookie. Status 0 closes the connection without an answer, and `hang` leaves it open.
-//! `wait` is how many milliseconds an answer takes.
+//! `after` run after the answer, and with `late` that takes 300 ms every other time. `background` is
+//! a statement to run every 130 ms, or every `background_wait`. The port goes into `port.txt`, and
+//! replaces `{port}` in the routes, for values that are different on every start. `{folder}` is
+//! replaced by the folder it runs in. `needs` is text the request has to contain, or it gets a 401.
+//! `cookie` sets a cookie. Status 0 closes the connection without an answer, and `hang` leaves it
+//! open. `wait` is how many milliseconds an answer takes.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -32,10 +32,11 @@ fn main() {
     if let Some(statement) = routes["background"].as_str() {
         let statement = statement.to_string();
         let mut database = Client::connect(&std::env::var("DATABASE_URL").unwrap(), NoTls).unwrap();
+        let wait = routes["background_wait"].as_u64().unwrap_or(130);
         std::thread::spawn(move || {
             loop {
+                std::thread::sleep(Duration::from_millis(wait));
                 database.execute(&statement, &[]).unwrap();
-                std::thread::sleep(Duration::from_millis(130));
             }
         });
     }

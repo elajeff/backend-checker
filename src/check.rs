@@ -138,7 +138,7 @@ pub fn run_versions(
     edits: &Edits,
 ) -> Result<[Run; 3]> {
     let build = |folder| checkout::build(&settings.app, folder);
-    let start_old = || {
+    let start_old = || -> Result<Version> {
         let mut old = Version::start(settings, database, old_folder, "old", &edits.removed)?;
         old.watch();
         old.send_requests()?;
@@ -154,11 +154,25 @@ pub fn run_versions(
         }
         let again =
             scope.spawn(|| Run::new(settings, database, old_folder, "again", &Lines::new()));
-        let old = start_old().and_then(|old: Version| {
-            old.watch_until(|| new.is_finished());
+        let old = start_old();
+        if let Ok(old) = &old {
+            old.watch_until(|| again.is_finished() && new.is_finished());
+        }
+        let (again, new) = (again.join().unwrap(), new.join().unwrap());
+        let old = old.and_then(|mut old| {
+            if let (Ok(again), Ok(new)) = (&again, &new) {
+                let so_far = old.so_far();
+                let changed = |run, unchanged| compare::changed(settings, so_far, run, unchanged);
+                // A scheduled job can look like a change, or like a statement that came late.
+                if !changed(new, [so_far, again]).is_empty()
+                    || !compare::moved(&changed(again, [so_far, so_far])).is_empty()
+                {
+                    old.watch_after_change();
+                }
+            }
             old.stop()
         });
-        (old, again.join().unwrap(), new.join().unwrap())
+        (old, again, new)
     });
     let mut old = old.context("old version")?;
     let mut again = again.context(ONLY_ONE_STARTED)?;

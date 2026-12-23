@@ -25,6 +25,8 @@ const AFTER_ANSWER: Duration = Duration::from_millis(100);
 /// On a busy computer a statement can come later than that. A check would need a minute more if it
 /// waited this long after every request, so it only does for the last one and where two runs differ.
 const LONG_WAIT: Duration = Duration::from_millis(500);
+/// How long the old version is watched after the last request if something seems to have changed.
+const AFTER_CHANGE: Duration = Duration::from_secs(5);
 /// Where to stop, since an edit that makes one request hang often does it to all of them.
 pub const MOST_UNANSWERED: usize = 3;
 
@@ -141,6 +143,20 @@ impl<'a> Version<'a> {
         }
     }
 
+    /// Watches it for longer, to learn more about what it sends on its own.
+    pub fn watch_after_change(&self) {
+        let started = Instant::now();
+        self.watch_until(|| started.elapsed() > AFTER_CHANGE);
+    }
+
+    /// What it did until now.
+    pub fn so_far(&mut self) -> &Run {
+        if let Some(proxy) = &self.proxy {
+            self.run.transactions.extend(proxy.take_transactions());
+        }
+        &self.run
+    }
+
     /// Stops early if it hangs too often.
     pub fn send_requests(&mut self) -> Result<()> {
         let openapi = self.settings.app.openapi.as_ref();
@@ -190,9 +206,10 @@ impl<'a> Version<'a> {
         drop(self.app);
         run.followed = self.follower.finish();
         if let Some(proxy) = self.proxy {
-            run.transactions = proxy
+            let rest = proxy
                 .finish()
                 .context("the app never connected to its copy of the database")?;
+            run.transactions.extend(rest);
         }
         Ok(run)
     }
