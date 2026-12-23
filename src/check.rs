@@ -7,6 +7,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use crate::compare::{self, Changed, Slower};
 use crate::database::Source;
 use crate::edits::{self, Edits, Lines};
+use crate::progress::{self, Progress};
 use crate::run::{self, Run, Version};
 use crate::settings::Settings;
 use crate::{checkout, endpoints, report};
@@ -92,6 +93,10 @@ pub fn compare_versions(
              or write them yourself. `backend-checker settings` says how"
         );
     }
+    let _progress = Progress::new("");
+    for name in ["old", "new"] {
+        progress::show(name, "copying the data");
+    }
     let database = settings.open_database(project)?;
     let [old, again, new] =
         run_versions(settings, database.as_ref(), old_folder, new_folder, edits)?;
@@ -137,7 +142,10 @@ pub fn run_versions(
     new_folder: &Path,
     edits: &Edits,
 ) -> Result<[Run; 3]> {
-    let build = |folder| checkout::build(&settings.app, folder);
+    let build = |folder, name| {
+        progress::show(name, "building");
+        checkout::build(&settings.app, folder)
+    };
     let start_old = || -> Result<Version> {
         let mut old = Version::start(settings, database, old_folder, "old", &edits.removed)?;
         old.watch();
@@ -146,10 +154,10 @@ pub fn run_versions(
     };
     let (old, again, new) = thread::scope(|scope| {
         let new = scope.spawn(|| {
-            build(new_folder)?;
+            build(new_folder, "new")?;
             Run::new(settings, database, new_folder, "new", &edits.new)
         });
-        if let Err(error) = build(old_folder) {
+        if let Err(error) = build(old_folder, "old") {
             return (Err(error), Err(anyhow!("not started")), new.join().unwrap());
         }
         let again =
@@ -167,6 +175,7 @@ pub fn run_versions(
                 if !changed(new, [so_far, again]).is_empty()
                     || !compare::moved(&changed(again, [so_far, so_far])).is_empty()
                 {
+                    progress::show("old", "watching for scheduled jobs");
                     old.watch_after_change();
                 }
             }
@@ -198,6 +207,7 @@ pub fn run_again(
     new_folder: &Path,
     long_waits: &HashSet<usize>,
 ) -> Result<[Run; 2]> {
+    let _progress = Progress::new("second run, ");
     let run = |folder, name| {
         let mut version = Version::start(settings, database, folder, name, &Lines::new())?;
         version.long_waits = long_waits.clone();

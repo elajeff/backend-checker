@@ -10,6 +10,7 @@ use crate::checkout;
 use crate::database::{DatabaseCopy, Source};
 use crate::edits::{Followed, Lines};
 use crate::follow::Follower;
+use crate::progress;
 use crate::proxy::{Moment, Proxy, Transaction};
 use crate::requests::{Answer, Session};
 use crate::settings::{Request, Settings};
@@ -49,6 +50,7 @@ pub struct Run {
 /// A version of the backend that's running, with its own copy of the database.
 pub struct Version<'a> {
     settings: &'a Settings,
+    name: &'a str,
     // Dropped in this order, since each of them is connected to the next.
     app: RunningApp,
     proxy: Option<Proxy>,
@@ -81,9 +83,10 @@ impl<'a> Version<'a> {
         settings: &'a Settings,
         database: Option<&Source>,
         folder: &Path,
-        name: &str,
+        name: &'a str,
         edited: &Lines,
     ) -> Result<Self> {
+        progress::show(name, "starting");
         let copy = database.map(|source| source.copy(name)).transpose()?;
         let proxy = copy
             .as_ref()
@@ -112,6 +115,7 @@ impl<'a> Version<'a> {
         }
         Ok(Self {
             settings,
+            name,
             app,
             proxy,
             _copy: copy,
@@ -162,7 +166,9 @@ impl<'a> Version<'a> {
         let openapi = self.settings.app.openapi.as_ref();
         self.run.openapi = openapi.map(|path| self.session.get(path)).transpose()?;
         let started = SystemTime::now().duration_since(UNIX_EPOCH)?;
+        let total = self.settings.sent().count();
         for (index, request) in self.settings.sent().enumerate() {
+            progress::show(self.name, &format!("request {} of {total}", index + 1));
             if let Some(proxy) = &self.proxy {
                 proxy.set_moment(Moment::Request(index));
             }
@@ -179,6 +185,7 @@ impl<'a> Version<'a> {
         }
         // Java also tells from another thread which lines ran, so that comes later too.
         sleep(LONG_WAIT);
+        progress::show(self.name, "done");
         let ended = SystemTime::now().duration_since(UNIX_EPOCH)?;
         self.run.started = started.as_secs_f64();
         self.run.seconds = (ended - started).as_secs_f64();

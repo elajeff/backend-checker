@@ -255,7 +255,7 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 | `src/values.rs` | Telling new ids and times from wrong ones |
 | `src/edits.rs`, `src/follow.rs` | Finding the edited lines, and which of them ran |
 | `src/follow.py`, `src/jvm.rs` | Following the lines in Python and Java |
-| `src/endpoints.rs`, `src/report.rs` | Endpoints without a request, and printing the report |
+| `src/endpoints.rs`, `src/report.rs`, `src/progress.rs` | Endpoints without a request, the report, and how far a check is |
 | `examples/test_app.rs`, `tests/` | A small backend for the tests, and the tests |
 
 ## Limitations
@@ -275,7 +275,6 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 
 ## To do
 
-- [ ] Show progress while it runs
 - [ ] Warn about requests that already failed before the edit
 - [ ] Django and Gradle in `init`
 - [ ] Notice every start command that also builds
