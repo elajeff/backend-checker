@@ -102,7 +102,7 @@ fn check(folder: &Path) -> Result<Option<String>> {
 
     let mut reports = Vec::new();
     let mut full_reports = Vec::new();
-    let mut not_saved = Vec::new();
+    let mut not_checked = Vec::new();
     let mut messages = Vec::new();
     for config in configs {
         let settings = Settings::load(&config)?;
@@ -126,13 +126,13 @@ fn check(folder: &Path) -> Result<Option<String>> {
             reports.push(text(false));
             full_reports.push(text(true));
         }
-        not_saved.extend(result.not_saved);
+        not_checked.extend(result.not_checked);
         if !result.not_run.is_empty() {
             messages.push(ask_for_requests(&result.not_run, &config, &old));
         }
     }
-    if !not_saved.is_empty() {
-        let text = not_saved.join("\n");
+    if !not_checked.is_empty() {
+        let text = not_checked.join("\n");
         messages.insert(
             0,
             format!("backend-checker couldn't check all of the last edit. {text}"),

@@ -233,7 +233,7 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 - It only sees what your requests touch. If an edit breaks an endpoint you don't send anything to, the output doesn't change. The same goes for input you never send, such as a text that's too long.
 - A request that already fails in the old version can't show what an edit does to the code after that point.
 - Emails, files and calls to other services aren't compared.
-- A request that never gets an answer takes 30 seconds, so an edit that causes many of those makes the check slow.
+- After three requests that never get an answer, the rest aren't sent. The report says how many are missing.
 - Recording leaves out uploads, WebSockets and streams. A CSRF token that goes from a cookie into a header isn't updated, so those requests get a 403.
 - Three copies of the app run at once, two of the old version and one of the new.
 - Without a `[database]` section the app uses its usual database, and the requests change it.

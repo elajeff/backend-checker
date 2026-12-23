@@ -46,6 +46,9 @@ pub fn find(config: &Path, since: &str, full: bool) -> Result<bool> {
     for text in crate::not_saved(&settings, &old) {
         eprintln!("{text}");
     }
+    for (name, run) in [(since, &old), (since, &again), (&last.title, &new)] {
+        print_stopped(&settings, name, run);
+    }
     let mut search = Search {
         settings: &settings,
         project,
@@ -138,7 +141,10 @@ impl Search<'_> {
                 Run::start(self.settings, &folder, "old", Duration::ZERO, &Lines::new())
             });
             match run {
-                Ok(run) => return Ok(Some((index, run))),
+                Ok(run) => {
+                    print_stopped(self.settings, &commit.title, &run);
+                    return Ok(Some((index, run)));
+                }
                 Err(error) => {
                     eprintln!("Skipped, it doesn't run: {error:#}");
                     self.broken.insert(commit.id.clone());
@@ -146,5 +152,11 @@ impl Search<'_> {
             }
         }
         Ok(None)
+    }
+}
+
+fn print_stopped(settings: &Settings, name: &str, run: &Run) {
+    if let Some(text) = crate::stopped_early(settings, name, run) {
+        eprintln!("{text}");
     }
 }

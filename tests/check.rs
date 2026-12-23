@@ -280,6 +280,21 @@ Add --full to see every change.
 }
 
 #[test]
+fn stops_when_a_version_keeps_hanging() {
+    let request = "[[request]]\nsend = \"GET /items\"\n";
+    let requests = format!("answer_seconds = 1\n{request}repeat = 5\n");
+    let project = Project::new("hanging", &requests, &item_routes(200));
+    let hanging = item_routes(200).replace("\"status\": 200 } }", "\"hang\": true } }");
+    project.write("routes.json", &hanging);
+    let output = project.check();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(1), "{text}");
+    let end = "The new version left 3 requests without an answer for 1 seconds, so the last 2 weren't sent.\n";
+    assert!(text.contains("status 200 -> no answer"), "{text}");
+    assert!(text.ends_with(end), "{text}");
+}
+
+#[test]
 fn goes_on_when_a_value_is_missing() {
     let requests = "[[request]]\nsend = \"POST /notes\"\nsave = { note = \"id\" }\n[[request]]\nsend = \"GET /notes/{note}\"\n[[request]]\nsend = \"GET /items\"\n";
     let routes = r#"{
