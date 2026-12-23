@@ -57,6 +57,8 @@ Exits with 0 if nothing changed, 1 if something did and 2 on an error or if an
 answer lacks a value it has to save.";
 
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    app::keep_own_output();
     match run() {
         Ok(code) => ExitCode::from(code),
         Err(error) => {

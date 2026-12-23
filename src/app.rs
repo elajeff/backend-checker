@@ -25,12 +25,22 @@ impl RunningApp {
         let Some(build) = &app.build else {
             return Ok(());
         };
-        let output = shell(build)
+        // Not a pipe, since a build can leave a daemon running that keeps it open.
+        static BUILDS: AtomicU32 = AtomicU32::new(0);
+        let count = BUILDS.fetch_add(1, Ordering::Relaxed);
+        let name = format!("backend-checker-build-{}-{count}.log", std::process::id());
+        let log = std::env::temp_dir().join(name);
+        let output = File::create(&log)?;
+        let status = shell(build)
             .current_dir(folder)
-            .output()
+            .stdin(Stdio::null())
+            .stdout(output.try_clone()?)
+            .stderr(output)
+            .status()
             .with_context(|| format!("can't run {build}"))?;
-        if !output.status.success() {
-            let text = [output.stdout, output.stderr].concat();
+        let text = fs::read(&log).unwrap_or_default();
+        let _ = fs::remove_file(&log);
+        if !status.success() {
             let text = String::from_utf8_lossy(&text);
             bail!("`{build}` failed\n{}", last_lines(&text));
         }
@@ -144,6 +154,25 @@ fn free_port() -> Result<u16> {
 fn last_lines(text: &str) -> String {
     let lines: Vec<_> = text.trim_end().lines().collect();
     lines[lines.len().saturating_sub(20)..].join("\n")
+}
+
+/// On Windows every process that's started gets the handles of this one too. A daemon that stays
+/// behind would keep them open, and an AI tool that runs the check would wait for it.
+#[cfg(windows)]
+pub fn keep_own_output() {
+    use std::os::windows::io::{AsRawHandle, RawHandle};
+    unsafe extern "system" {
+        fn SetHandleInformation(handle: RawHandle, mask: u32, flags: u32) -> i32;
+    }
+    const HANDLE_FLAG_INHERIT: u32 = 1;
+    for handle in [
+        std::io::stdin().as_raw_handle(),
+        std::io::stdout().as_raw_handle(),
+        std::io::stderr().as_raw_handle(),
+    ] {
+        // Fails without a console or a pipe, and then there's nothing to keep.
+        unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) };
+    }
 }
 
 // The command is often a wrapper (npm, mvnw) that starts the real server, so stopping only the

@@ -3,6 +3,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use postgres::{Client, NoTls};
 
@@ -446,6 +447,19 @@ fn shares_files_that_are_not_in_git() {
         fs::read_to_string(old.join("packages/one.txt")).unwrap(),
         "1"
     );
+}
+
+#[test]
+fn does_not_wait_for_what_a_build_leaves_running() {
+    let build = match cfg!(windows) {
+        true => "start /b ping -n 30 127.0.0.1",
+        false => "sleep 30 &",
+    };
+    let settings = format!("build = \"{build}\"\n{HEALTH}");
+    let project = Project::new("daemon", &settings, &item_routes(200));
+    let started = Instant::now();
+    assert!(project.check().status.success());
+    assert!(started.elapsed() < Duration::from_secs(25));
 }
 
 #[test]
