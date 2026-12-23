@@ -17,6 +17,7 @@ const NOT_COMPARED: [&str; 6] = [
     "transfer-encoding",
 ];
 
+#[derive(Default)]
 pub struct Answer {
     /// `None` when the connection broke or timed out.
     pub status: Option<u16>,

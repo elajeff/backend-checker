@@ -1,3 +1,4 @@
+mod answers;
 mod app;
 mod auto;
 mod check;
