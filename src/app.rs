@@ -3,11 +3,10 @@ use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io;
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicU32, Ordering};
+use std::sync::{LazyLock, Mutex};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -162,17 +161,44 @@ pub fn stop_all_on_ctrl_c() -> Result<()> {
     ctrlc::set_handler(stop_all).context("can't listen for Ctrl+C")
 }
 
-/// The system gives ports above this range to outgoing connections, and one of those could take
-/// the port before the app does. So asking it for a free one isn't safe.
-const PORTS: Range<u32> = 20000..30000;
+/// The system gives ports above these to outgoing connections, and one of those could take the
+/// port before the app does. So asking it for a free one isn't safe.
+const FIRST_PORT: u16 = 20000;
+const BLOCKS: u16 = 100;
+const BLOCK_SIZE: u16 = 100;
+
+/// Ports that only one check uses, for as long as the file is locked. An app takes a while to
+/// listen on its port, and until then another check couldn't see that it's taken.
+struct Ports {
+    first: u16,
+    _lock: File,
+}
+
+impl Ports {
+    fn reserve() -> Option<Self> {
+        for block in 0..BLOCKS {
+            let name = format!("backend-checker-ports-{block}.lock");
+            // Another user's file can't be opened, and then the ports aren't free either.
+            let Ok(lock) = File::create(std::env::temp_dir().join(name)) else {
+                continue;
+            };
+            if lock.try_lock().is_ok() {
+                let first = FIRST_PORT + block * BLOCK_SIZE;
+                return Some(Self { first, _lock: lock });
+            }
+        }
+        None
+    }
+}
 
 fn free_port() -> Result<u16> {
-    static USED: AtomicU32 = AtomicU32::new(0);
-    // Projects checked at the same time start in different places.
-    let start = std::process::id().wrapping_mul(37);
-    for _ in PORTS {
-        let next = start.wrapping_add(USED.fetch_add(1, Ordering::Relaxed));
-        let port = (PORTS.start + next % PORTS.len() as u32) as u16;
+    static PORTS: LazyLock<Option<Ports>> = LazyLock::new(Ports::reserve);
+    static USED: AtomicU16 = AtomicU16::new(0);
+    let Some(Ports { first, .. }) = &*PORTS else {
+        bail!("no free ports, {BLOCKS} checks are running already");
+    };
+    for _ in 0..BLOCK_SIZE {
+        let port = first + USED.fetch_add(1, Ordering::Relaxed) % BLOCK_SIZE;
         // On Windows a port can still be bound while a program listens on it for all addresses.
         let address = SocketAddr::from(([127, 0, 0, 1], port));
         let used = TcpStream::connect_timeout(&address, Duration::from_millis(50)).is_ok();
@@ -180,7 +206,7 @@ fn free_port() -> Result<u16> {
             return Ok(port);
         }
     }
-    bail!("no free port between {} and {}", PORTS.start, PORTS.end)
+    bail!("no free port from {first} on")
 }
 
 fn last_lines(text: &str) -> String {
@@ -238,4 +264,15 @@ pub fn shell(command: &str) -> Command {
     let mut shell = Command::new("sh");
     shell.args(["-c", command]).process_group(0);
     shell
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gives_every_check_its_own_ports() {
+        let (one, other) = (Ports::reserve().unwrap(), Ports::reserve().unwrap());
+        assert_ne!(one.first, other.first);
+    }
 }

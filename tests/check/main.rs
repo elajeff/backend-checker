@@ -6,7 +6,6 @@ mod lines;
 mod record;
 
 use std::fs;
-use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};
@@ -43,6 +42,18 @@ impl Project {
 
     fn write(&self, file: &str, text: &str) {
         fs::write(self.0.join(file), text).unwrap();
+    }
+
+    /// Whether the app that was started in `folder` answers on its port. By then the port can belong
+    /// to the app of another test.
+    fn is_running(&self, folder: &str) -> bool {
+        let folder = self.0.join(folder);
+        let port = fs::read_to_string(folder.join("port.txt")).unwrap_or_default();
+        let answer = ureq::get(format!("http://127.0.0.1:{port}/folder")).call();
+        answer.is_ok_and(|mut answer| {
+            let text = answer.body_mut().read_to_string().unwrap();
+            serde_json::from_str::<PathBuf>(&text).unwrap() == folder
+        })
     }
 
     fn check(&self) -> Output {
@@ -158,16 +169,15 @@ fn signs_in_and_reuses_what_the_answers_gave() {
 
 #[test]
 fn compares_with_the_last_commit() {
+    let routes = r#"{
+        "GET /folder": { "status": 200, "body": "{folder}" },
+        "GET /health": { "status": 200 },
+        "GET /items": { "status": 200 }
+    }"#;
     let request = "[[request]]\nsend = \"GET /items\"\n";
-    let project = Project::new(
-        "last-commit",
-        request,
-        r#"{ "GET /health": { "status": 200 }, "GET /items": { "status": 200 } }"#,
-    );
-    project.write(
-        "routes.json",
-        r#"{ "GET /health": { "status": 200 }, "GET /items": { "status": 500 } }"#,
-    );
+    let project = Project::new("last-commit", request, routes);
+    let edited = routes.replace(r#"items": { "status": 200"#, r#"items": { "status": 500"#);
+    project.write("routes.json", &edited);
     let output = project.check();
     let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
     assert_eq!(output.status.code(), Some(1));
@@ -177,9 +187,7 @@ fn compares_with_the_last_commit() {
     );
 
     for folder in ["", ".git/backend-checker/a"] {
-        let port = fs::read_to_string(project.0.join(folder).join("port.txt")).unwrap();
-        let connection = TcpStream::connect(format!("127.0.0.1:{port}"));
-        assert!(connection.is_err(), "the app is still running");
+        assert!(!project.is_running(folder), "{folder}");
     }
 }
 
@@ -336,18 +344,18 @@ fn does_not_wait_for_what_a_build_leaves_running() {
 #[test]
 #[cfg(unix)]
 fn stops_the_app_on_ctrl_c() {
-    let routes = r#"{ "GET /health": { "status": 200 }, "GET /slow": { "hang": true } }"#;
+    let routes = r#"{
+        "GET /folder": { "status": 200, "body": "{folder}" },
+        "GET /health": { "status": 200 },
+        "GET /slow": { "hang": true }
+    }"#;
     let request = "[[request]]\nsend = \"GET /slow\"\n";
     let project = Project::new("ctrl-c", request, routes);
     let mut check = Command::new(env!("CARGO_BIN_EXE_backend-checker"))
         .current_dir(&project.0)
         .spawn()
         .unwrap();
-    let is_running = || {
-        let port = fs::read_to_string(project.0.join("port.txt")).unwrap_or_default();
-        TcpStream::connect(format!("127.0.0.1:{port}")).is_ok()
-    };
-    while !is_running() {
+    while !project.is_running("") {
         assert!(check.try_wait().unwrap().is_none());
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -357,7 +365,7 @@ fn stops_the_app_on_ctrl_c() {
     assert!(kill.unwrap().success());
     let status = check.wait().unwrap();
     std::thread::sleep(Duration::from_millis(500));
-    assert!(!is_running());
+    assert!(!project.is_running(""));
     assert_eq!(status.code(), Some(130));
 }
 
