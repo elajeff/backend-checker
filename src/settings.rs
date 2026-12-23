@@ -98,7 +98,7 @@ fn once() -> u32 {
 }
 
 fn default_idle_seconds() -> u64 {
-    5
+    1
 }
 
 fn default_ready_seconds() -> u64 {
