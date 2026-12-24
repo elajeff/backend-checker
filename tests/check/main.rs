@@ -7,7 +7,7 @@ mod record;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Child, Command, Output};
 use std::time::{Duration, Instant};
 
 /// For tests that need any request.
@@ -376,16 +376,15 @@ fn does_not_wait_for_what_a_build_leaves_running() {
     assert!(started.elapsed() < Duration::from_secs(25));
 }
 
-#[test]
-#[cfg(unix)]
-fn stops_the_app_on_ctrl_c() {
+/// A check that waits for an answer from its app.
+fn start_hanging(name: &str) -> (Project, Child) {
     let routes = r#"{
         "GET /folder": { "status": 200, "body": "{folder}" },
         "GET /health": { "status": 200 },
         "GET /slow": { "hang": true }
     }"#;
     let request = "[[request]]\nsend = \"GET /slow\"\n";
-    let project = Project::new("ctrl-c", request, routes);
+    let project = Project::new(name, request, routes);
     let mut check = Command::new(env!("CARGO_BIN_EXE_backend-checker"))
         .current_dir(&project.0)
         .spawn()
@@ -394,6 +393,22 @@ fn stops_the_app_on_ctrl_c() {
         assert!(check.try_wait().unwrap().is_none());
         std::thread::sleep(Duration::from_millis(20));
     }
+    (project, check)
+}
+
+#[test]
+#[cfg(windows)]
+fn stops_the_app_if_the_check_is_killed() {
+    let (project, mut check) = start_hanging("killed");
+    check.kill().unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!project.is_running(""));
+}
+
+#[test]
+#[cfg(unix)]
+fn stops_the_app_on_ctrl_c() {
+    let (project, mut check) = start_hanging("ctrl-c");
     // Only to the check, as if from a terminal. The app is in another process group.
     let id = check.id().to_string();
     let kill = Command::new("kill").args(["-INT", &id]).status();

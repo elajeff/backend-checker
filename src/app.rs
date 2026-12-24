@@ -4,19 +4,24 @@ use std::fs::{self, File};
 use std::io;
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU16, AtomicU32, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
+#[cfg(unix)]
+use process_wrap::std::ProcessGroup;
+use process_wrap::std::{ChildWrapper, CommandWrap};
+#[cfg(windows)]
+use process_wrap::std::{JobObject, KillOnDrop};
 
 use crate::settings::App;
 
 /// A started backend. Dropping it stops the process and everything it started.
 pub struct RunningApp {
-    child: Child,
+    child: Box<dyn ChildWrapper>,
     log: PathBuf,
     pub url: String,
 }
@@ -38,9 +43,9 @@ impl RunningApp {
             .stdin(Stdio::null())
             .stdout(output.try_clone()?)
             .stderr(output);
-        let mut child = spawn(&mut command).with_context(|| format!("can't run {build}"))?;
+        let mut child = spawn(command.into()).with_context(|| format!("can't run {build}"))?;
         let status = child.wait()?;
-        has_stopped(&child);
+        has_stopped(child.id());
         let text = fs::read(&log).unwrap_or_default();
         let _ = fs::remove_file(&log);
         if !status.success() {
@@ -78,7 +83,14 @@ impl RunningApp {
             .stdin(Stdio::null())
             .stdout(output.try_clone()?)
             .stderr(output);
-        let child = spawn(&mut command).with_context(|| format!("can't run {start}"))?;
+        let mut command = CommandWrap::from(command);
+        // Windows also ends everything in a job when the check itself is killed. A build isn't in
+        // one, since it can leave a daemon running for the next build.
+        #[cfg(windows)]
+        command.wrap(JobObject).wrap(KillOnDrop);
+        #[cfg(unix)]
+        command.wrap(ProcessGroup::leader());
+        let child = spawn(command).with_context(|| format!("can't run {start}"))?;
         let mut running = Self {
             child,
             log,
@@ -129,9 +141,8 @@ impl RunningApp {
 
 impl Drop for RunningApp {
     fn drop(&mut self) {
-        stop_tree(self.child.id());
-        let _ = self.child.wait();
-        has_stopped(&self.child);
+        let _ = self.child.kill();
+        has_stopped(self.child.id());
         let _ = fs::remove_file(&self.log);
     }
 }
@@ -139,15 +150,15 @@ impl Drop for RunningApp {
 /// Ids of the builds and apps that are running.
 static RUNNING: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
-fn spawn(command: &mut Command) -> io::Result<Child> {
+fn spawn(mut command: CommandWrap) -> io::Result<Box<dyn ChildWrapper>> {
     let mut running = RUNNING.lock().unwrap();
     let child = command.spawn()?;
     running.push(child.id());
     Ok(child)
 }
 
-fn has_stopped(child: &Child) {
-    RUNNING.lock().unwrap().retain(|id| *id != child.id());
+fn has_stopped(id: u32) {
+    RUNNING.lock().unwrap().retain(|other| *other != id);
 }
 
 /// On Linux and macOS a terminal only sends Ctrl+C to the process group in front, and `shell` puts
