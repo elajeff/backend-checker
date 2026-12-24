@@ -12,6 +12,7 @@ categories = ["command-line-utilities", "development-tools::testing"]
 anyhow = "1"
 ctrlc = { version = "3.5.4", features = ["termination"] }
 postgres = "0.19.15"
+process-wrap = { version = "11.1.0", default-features = false, features = ["std", "job-object", "process-group", "kill-on-drop"] }
 regex = "1.13.2"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
