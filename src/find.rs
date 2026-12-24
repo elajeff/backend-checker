@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::thread::sleep;
 
 use anyhow::{Result, bail};
 
@@ -9,8 +10,9 @@ use crate::compare::{self, Changed, Runs};
 use crate::database::Source;
 use crate::edits::{Edits, Lines};
 use crate::progress::Progress;
+use crate::proxy::LATEST;
 use crate::report;
-use crate::run::Run;
+use crate::run::{Run, Version};
 use crate::settings::Settings;
 
 struct Commit {
@@ -128,7 +130,12 @@ impl Search<'_> {
         if changed.is_empty() {
             return Ok(false);
         }
-        if let Some((index, middle)) = self.run_middle(&commits[..commits.len() - 1])? {
+        // What comes after the last request takes longer to see.
+        let is_late = changed
+            .iter()
+            .any(|request| request.index == old.answers.len());
+        let middle = self.run_middle(&commits[..commits.len() - 1], is_late)?;
+        if let Some((index, middle)) = middle {
             let first = self.between(since, old, &commits[..=index], &middle)?;
             let since = &commits[index].id;
             let second = self.between(since, &middle, &commits[index + 1..], new)?;
@@ -171,7 +178,7 @@ impl Search<'_> {
     }
 
     /// Runs the commit closest to the middle that works. Returns its index too.
-    fn run_middle(&mut self, commits: &[Commit]) -> Result<Option<(usize, Run)>> {
+    fn run_middle(&mut self, commits: &[Commit], is_late: bool) -> Result<Option<(usize, Run)>> {
         let mut order: Vec<_> = (0..commits.len()).collect();
         order.sort_by_key(|index| index.abs_diff(commits.len() / 2));
         for index in order {
@@ -181,7 +188,12 @@ impl Search<'_> {
             }
             eprintln!("Running {}", commit.title);
             let run = self.build(&commit.id, None).and_then(|folder| {
-                Run::new(self.settings, self.database, &folder, "old", &Lines::new())
+                let (settings, database) = (self.settings, self.database);
+                let run = Version::run(settings, database, &folder, "old", &Lines::new())?;
+                if is_late {
+                    sleep(LATEST);
+                }
+                run.stop()
             });
             match run {
                 Ok(run) => {

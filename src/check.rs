@@ -1,13 +1,15 @@
 use std::collections::HashSet;
 use std::path::Path;
-use std::thread;
+use std::thread::{self, sleep};
+use std::time::Duration;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, bail};
 
 use crate::compare::{self, Changed, Slower};
 use crate::database::Source;
 use crate::edits::{self, Edits, Lines};
 use crate::progress::{self, Progress};
+use crate::proxy::LATEST;
 use crate::requests::Answer;
 use crate::run::{self, Run, Version};
 use crate::settings::Settings;
@@ -156,46 +158,56 @@ pub fn run_versions(
         progress::show(name, "building");
         checkout::build(&settings.app, folder)
     };
-    let start_old = || -> Result<Version> {
-        let mut old = Version::start(settings, database, old_folder, "old", &edits.removed)?;
-        old.watch();
-        old.send_requests()?;
-        Ok(old)
-    };
-    let (old, again, new) = thread::scope(|scope| {
+    let mut versions = thread::scope(|scope| -> Result<_> {
         let new = scope.spawn(|| {
             build(new_folder, "new")?;
-            Run::new(settings, database, new_folder, "new", &edits.new)
+            Version::run(settings, database, new_folder, "new", &edits.new)
         });
-        if let Err(error) = build(old_folder, "old") {
-            return (Err(error), Err(anyhow!("not started")), new.join().unwrap());
-        }
+        build(old_folder, "old").context("old version")?;
         let again =
-            scope.spawn(|| Run::new(settings, database, old_folder, "again", &Lines::new()));
-        let old = start_old();
-        if let Ok(old) = &old {
-            old.watch_until(|| again.is_finished() && new.is_finished());
-        }
+            scope.spawn(|| Version::run(settings, database, old_folder, "again", &Lines::new()));
+        let run_old = || -> Result<_> {
+            let mut old = Version::start(settings, database, old_folder, "old", &edits.removed)?;
+            old.watch();
+            old.send_requests()?;
+            Ok(old)
+        };
+        let old = run_old();
         let (again, new) = (again.join().unwrap(), new.join().unwrap());
-        let old = old.and_then(|mut old| {
-            if let (Ok(again), Ok(new)) = (&again, &new) {
-                let unchanged = [old.so_far(), again];
-                let changed = compare::changed(settings, unchanged, unchanged, [new; 2]);
-                // A scheduled job can look like a changed statement.
-                if compare::has_statements(&changed) {
-                    progress::show("old", "watching for scheduled jobs");
-                    old.watch_after_change();
-                }
-            }
-            old.stop()
-        });
-        (old, again, new)
-    });
-    Ok([
-        old.context("old version")?,
-        again.context(ONLY_ONE_STARTED)?,
-        new.context("new version")?,
-    ])
+        Ok([
+            old.context("old version")?,
+            again.context(ONLY_ONE_STARTED)?,
+            new.context("new version")?,
+        ])
+    })?;
+    // They all go on until the last one is done. A scheduled job can look like a changed statement,
+    // and one that comes late can still be on its way.
+    let total = settings.sent().count();
+    loop {
+        let idle = versions.each_ref().map(Version::idle);
+        let [old, again, new] = versions.each_mut().map(|version| version.so_far());
+        let changed = compare::changed(settings, [old, again], [old, again], [new; 2]);
+        let is_late = changed.iter().any(|request| request.index == total);
+        let watched = match is_late {
+            true => idle.into_iter().min().unwrap(),
+            false => idle[0],
+        };
+        if !compare::has_statements(&changed) || watched > LATEST {
+            break;
+        }
+        progress::show("old", "watching for background queries");
+        sleep(Duration::from_millis(200));
+    }
+    let [old, again, new] = stop(versions);
+    Ok([old?, again?, new?])
+}
+
+/// Stops them at the same time, since that takes a moment.
+fn stop<const N: usize>(versions: [Version; N]) -> [Result<Run>; N] {
+    thread::scope(|scope| {
+        let versions = versions.map(|version| scope.spawn(|| version.stop()));
+        versions.map(|version| version.join().unwrap())
+    })
 }
 
 /// With more unsure requests than this, most of them did change, and the waits would take longer than
@@ -212,20 +224,24 @@ pub fn run_again(
     unsure: &HashSet<usize>,
 ) -> Result<[Run; 2]> {
     let _progress = Progress::new("second run, ");
-    let run = |folder, name| {
+    let run = |folder, name| -> Result<_> {
         let mut version = Version::start(settings, database, folder, name, &Lines::new())?;
         if unsure.len() <= MOST_UNSURE {
             let before = |index: &usize| index.saturating_sub(1);
             version.long_waits = unsure | &unsure.iter().map(before).collect();
         }
         version.send_requests()?;
-        version.stop()
+        Ok(version)
     };
-    thread::scope(|scope| {
+    let versions = thread::scope(|scope| -> Result<_> {
         let new = scope.spawn(|| run(new_folder, "new"));
-        let old = run(old_folder, "old")?;
-        Ok([old, new.join().unwrap()?])
-    })
+        Ok([run(old_folder, "old")?, new.join().unwrap()?])
+    })?;
+    if unsure.contains(&settings.sent().count()) {
+        sleep(LATEST);
+    }
+    let [old, new] = stop(versions);
+    Ok([old?, new?])
 }
 
 /// What to print if a version hung so often that the last requests weren't sent.

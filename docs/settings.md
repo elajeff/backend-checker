@@ -45,7 +45,7 @@ The user in `url` has to be allowed to create databases, and there has to be a d
 
 The app has to connect with `{db_port}`, which goes through the proxy. Encryption has to be off or optional. If the driver insists on it, add `sslmode=disable` to its URL.
 
-`idle_seconds` goes at the top of the file, above `[app]`. It's how long to watch the app before the first request, to learn what it sends on its own. 1 by default. Raise it if the app is still busy with its own work by then. If a query seems to have changed, the old version is also watched for 5 seconds after the last request, since a scheduled job can look like a change.
+`idle_seconds` goes at the top of the file, above `[app]`. It's how long to watch the app before the first request, to learn what it sends on its own. 1 by default. Raise it if the app is still busy with its own work by then. If a query seems to have changed, the app is also watched for 5 seconds after the last request, since a scheduled job or a query that comes late can look like a change.
 
 ## `[users]`
 
