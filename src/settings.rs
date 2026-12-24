@@ -80,6 +80,8 @@ pub struct Request {
     /// Name to path in the JSON answer, such as `token = "user.token"`.
     #[serde(default)]
     pub save: BTreeMap<String, String>,
+    /// The status it gets if it's meant to fail.
+    pub status: Option<u16>,
     #[serde(default = "once")]
     pub repeat: u32,
 }

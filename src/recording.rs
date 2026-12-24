@@ -65,6 +65,7 @@ pub fn request(exchange: &Exchange) -> Result<Request, &'static str> {
         body: None,
         form: None,
         save: BTreeMap::new(),
+        status: None,
         repeat: 1,
     };
     if kind.starts_with("application/x-www-form-urlencoded") {

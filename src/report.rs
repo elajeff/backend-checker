@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use crate::check::Failed;
 use crate::compare::{Changed, Difference, Kind, Slower, cut_at};
 
 const MOST_ENTRIES: usize = 10;
@@ -113,6 +114,23 @@ pub fn slower(requests: &[Slower]) -> String {
         true => String::new(),
         false => format!("\nSlower than before:\n{}", lines.concat()),
     }
+}
+
+/// Requests that fail in both versions, or an empty text.
+pub fn already_failed(requests: &[Failed], full: bool) -> String {
+    if requests.is_empty() {
+        return String::new();
+    }
+    let shown = if full { requests.len() } else { MOST_OTHERS };
+    let mut text = "\nThese already failed before the edit:\n".to_string();
+    for Failed { request, answer } in requests.iter().take(shown) {
+        text += format!("  {request} {answer}").trim_end();
+        text += "\n";
+    }
+    if requests.len() > shown {
+        text += &format!("  and {} more, --full lists them\n", requests.len() - shown);
+    }
+    text + "If one is meant to fail, add the status to it, such as `status = 404`.\n"
 }
 
 /// Whether the short text leaves something out.
