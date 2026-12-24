@@ -179,7 +179,9 @@ If no request ran an edited line, the AI gets those lines too. It adds requests 
 
 That took 45 seconds on top of the edit. The new requests stay in the file for the next edits.
 
-If nothing changed and every edited line ran, you don't hear from it. It only runs in projects with a `backend-checker.toml`. If much of the repository isn't the backend, list the backend's paths in `watch` and edits elsewhere are skipped:
+It also gets the requests that already failed before the edit, once each. It marks the ones that are meant to fail, corrects the ones that are written wrong, and tells you if the backend has the bug. It doesn't change the backend.
+
+If nothing changed, every edited line ran and no request failed, you don't hear from it. It only runs in projects with a `backend-checker.toml`. If much of the repository isn't the backend, list the backend's paths in `watch` and edits elsewhere are skipped:
 
 ```toml
 [app]

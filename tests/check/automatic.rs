@@ -87,6 +87,24 @@ fn automatic_checks_report_every_edit_once() {
 }
 
 #[test]
+fn automatic_checks_ask_once_about_a_request_that_already_failed() {
+    let routes = |status: u16, edit: &str| {
+        format!(
+            r#"{{ "GET /health": {{ "status": 200 }}, "GET /broken": {{ "status": {status} }}, "GET /{edit}": {{}} }}"#
+        )
+    };
+    let request = "[[request]]\nsend = \"GET /broken\"\n";
+    let project = Project::new("ask", request, &routes(500, "a"));
+    auto(&project, "on");
+    project.write("routes.json", &routes(500, "b"));
+    let (code, text) = auto_check(&project);
+    assert_eq!(code, Some(2));
+    assert!(text.contains("\n  GET /broken: 500"), "{text}");
+    project.write("routes.json", &routes(500, "c"));
+    assert_eq!(auto_check(&project), (Some(0), String::new()));
+}
+
+#[test]
 fn automatic_checks_see_edits_committed_in_the_same_answer() {
     let request = "[[request]]\nsend = \"GET /items\"\n";
     let project = Project::new("committed", request, &item_routes(200));
