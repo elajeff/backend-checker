@@ -90,6 +90,8 @@ A saved `{name}` works in `send`, `body`, `form` and headers. If the old version
 If a request gets a status of 400 or more from both versions, or no answer, the code after that point didn't run. An edit there wouldn't show, so these are listed below the report.
 
 - If it's meant to fail, set `status`. It's listed again if the old version gives another error.
+- With `repeat`, `status` is for the ones that fail. A `DELETE` that's sent twice can have `status = 404` for the second one.
+- Server errors come first, since the short list stops after ten.
 - Requests that fail because an earlier answer had no value to save aren't listed. The report names that answer already.
 - It doesn't change the exit code.
 

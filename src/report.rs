@@ -138,6 +138,13 @@ pub fn is_shortened(changed: &[Changed]) -> bool {
     text(changed, 0, false) != text(changed, 0, true)
 }
 
+pub fn with_times(name: &str, times: usize) -> String {
+    match times {
+        1 => name.to_string(),
+        _ => format!("{name} ({times} times)"),
+    }
+}
+
 fn names(requests: &[&str], full: bool) -> Vec<String> {
     // The same request can be in the list more than once because of `repeat`.
     let mut names = Vec::<(&str, usize)>::new();
@@ -163,10 +170,7 @@ fn names(requests: &[&str], full: bool) -> Vec<String> {
     let left_out = requests.len() - names.iter().map(|(_, times)| times).sum::<usize>();
     let mut names: Vec<_> = names
         .into_iter()
-        .map(|(name, times)| match times {
-            1 => name.to_string(),
-            _ => format!("{name} ({times} times)"),
-        })
+        .map(|(name, times)| with_times(name, times))
         .collect();
     if left_out > 0 {
         let requests = if left_out == 1 { "request" } else { "requests" };

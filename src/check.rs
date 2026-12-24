@@ -8,6 +8,7 @@ use crate::compare::{self, Changed, Slower};
 use crate::database::Source;
 use crate::edits::{self, Edits, Lines};
 use crate::progress::{self, Progress};
+use crate::requests::Answer;
 use crate::run::{self, Run, Version};
 use crate::settings::Settings;
 use crate::{checkout, endpoints, report};
@@ -75,7 +76,7 @@ pub struct Comparison {
 
 /// A request that fails in both versions.
 pub struct Failed {
-    /// With the status, such as `GET /notes/{note} as ria: 500`.
+    /// With the status, such as `GET /notes/{note} as ria (2 times): 500`.
     pub request: String,
     /// The start of the answer from the old version.
     pub answer: String,
@@ -247,21 +248,31 @@ pub fn stopped_early(settings: &Settings, name: &str, run: &Run) -> Option<Strin
 /// What an edit does to them after that point can't be seen. The ones that `not_saved` is about
 /// aren't listed again.
 fn already_failed(settings: &Settings, old: &Run, new: &Run) -> Vec<Failed> {
-    let mut failed = Vec::<Failed>::new();
+    let mut failed = Vec::<(String, &Answer, usize)>::new();
     for ((request, old), new) in settings.sent().zip(&old.answers).zip(&new.answers) {
         let is_known = old.status == request.status && old.status.is_some();
         let is_from_another = !old.not_saved.is_empty() || !old.made_up.is_empty();
         if !old.is_failed() || !new.is_failed() || is_known || is_from_another {
             continue;
         }
-        let request = format!("{}: {}", request.label(), old.status());
-        // Once is enough with `repeat`.
-        if failed.iter().all(|other| other.request != request) {
-            let answer = compare::cut(&old.body);
-            failed.push(Failed { request, answer });
+        let label = request.label();
+        let same = failed
+            .iter_mut()
+            .find(|(other, answer, _)| *other == label && answer.status == old.status);
+        match same {
+            Some((_, _, times)) => *times += 1,
+            None => failed.push((label, old, 1)),
         }
     }
+    // Nobody means to get a server error, so the short list has to show those.
+    failed.sort_by_key(|(_, old, _)| old.status.is_some_and(|status| status < 500));
     failed
+        .into_iter()
+        .map(|(label, old, times)| Failed {
+            request: format!("{}: {}", report::with_times(&label, times), old.status()),
+            answer: compare::cut(&old.body),
+        })
+        .collect()
 }
 
 pub fn not_saved(settings: &Settings, old: &Run) -> Vec<String> {

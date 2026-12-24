@@ -243,11 +243,13 @@ fn lists_requests_that_got_slower() {
 fn lists_requests_that_already_failed() {
     let routes = r#"{
         "GET /health": { "status": 200 },
+        "GET /wrong": { "status": 400, "body": "no title" },
         "GET /broken": { "status": 500, "body": "no table" },
         "GET /hidden": { "status": 404 },
         "GET /fixed": { "status": 500 }
     }"#;
-    let requests = "[[request]]\nsend = \"GET /broken\"\nrepeat = 2\n\
+    let requests = "[[request]]\nsend = \"GET /wrong\"\n\
+        [[request]]\nsend = \"GET /broken\"\nrepeat = 2\n\
         [[request]]\nsend = \"GET /hidden\"\nstatus = 404\n\
         [[request]]\nsend = \"GET /fixed\"\n";
     let project = Project::new("failed", requests, routes);
@@ -259,10 +261,11 @@ fn lists_requests_that_already_failed() {
         "GET /fixed
   status 500 -> 200
 
-1 of 4 requests changed
+1 of 5 requests changed
 
 These already failed before the edit:
-  GET /broken: 500 \"no table\"
+  GET /broken (2 times): 500 \"no table\"
+  GET /wrong: 400 \"no title\"
 If one is meant to fail, add the status to it, such as `status = 404`.
 "
     );
