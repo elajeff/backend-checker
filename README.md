@@ -293,6 +293,7 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 
 ## To do
 
+- [ ] Report it if an edit removes a query that came more than half a second after the answer, such as an email that's queued later. Until then it can look like a scheduled job, and the check says that nothing changed
 - [ ] Django and Gradle in `init`
 - [ ] Notice every start command that also builds
 - [ ] Stop the apps if the check itself is killed
