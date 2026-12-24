@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 
 use crate::app::RunningApp;
 use crate::checkout;
-use crate::database::{DatabaseCopy, Source};
+use crate::database::Source;
 use crate::edits::{Followed, Lines};
 use crate::follow::Follower;
 use crate::progress;
@@ -51,10 +51,9 @@ pub struct Run {
 pub struct Version<'a> {
     settings: &'a Settings,
     name: &'a str,
-    // Dropped in this order, since each of them is connected to the next.
+    // Dropped in this order, since the app is connected to the proxy.
     app: RunningApp,
     proxy: Option<Proxy>,
-    _copy: Option<DatabaseCopy>,
     follower: Follower,
     pub session: Session,
     /// Requests to wait longer after.
@@ -90,18 +89,13 @@ impl<'a> Version<'a> {
     ) -> Result<Self> {
         progress::show(name, "starting");
         let copy = database.map(|source| source.copy(name)).transpose()?;
-        let proxy = copy
-            .as_ref()
-            .map(|copy| Proxy::start(copy.port))
+        let proxy = database
+            .map(|source| Proxy::start(source.port()))
             .transpose()?;
         let follower = Follower::start(&settings.app, folder, name, edited)?;
-        let database = proxy.as_ref().zip(copy.as_ref());
-        let app = RunningApp::start(
-            &settings.app,
-            folder,
-            database.map(|(proxy, copy)| (proxy.port, copy.name.as_str())),
-            &follower.env,
-        )?;
+        let port = proxy.as_ref().map(|proxy| proxy.port);
+        let database = port.zip(copy.as_deref());
+        let app = RunningApp::start(&settings.app, folder, database, &follower.env)?;
         let mut session = Session::new(
             app.url.clone(),
             settings.users.clone(),
@@ -120,7 +114,6 @@ impl<'a> Version<'a> {
             name,
             app,
             proxy,
-            _copy: copy,
             follower,
             session,
             long_waits: HashSet::new(),

@@ -135,6 +135,35 @@ fn checks_two_folders_with_the_same_database() {
     }
 }
 
+/// Deleting one holds up the versions that are still running.
+#[test]
+#[ignore = "needs TEST_DATABASE_URL"]
+fn keeps_every_copy_until_all_versions_are_done() {
+    let routes = r#"{
+        "GET /health": { "status": 200 },
+        "GET /slow": { "status": 200 },
+        "GET /copies": {
+            "status": 200,
+            "sql": ["SELECT count(*) FROM pg_database WHERE datname LIKE 'bc_until_end_%_again_%'"]
+        }
+    }"#;
+    let requests = "[[request]]\nsend = \"GET /slow\"\n[[request]]\nsend = \"GET /copies\"\n";
+    let project = Project::new("until_end", requests, routes);
+    add_database(&project, "bc_until_end");
+    let settings = fs::read_to_string(project.0.join("backend-checker.toml")).unwrap();
+    // Both runs of the old version ask at the same time then.
+    project.write(
+        "backend-checker.toml",
+        &format!("idle_seconds = 0\n{settings}"),
+    );
+    let slow = routes.replace("slow\": {", "slow\": { \"wait\": 2000,");
+    project.write("routes.json", &slow);
+
+    let output = project.check();
+    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    assert!(text.contains("0 of 2 requests changed"), "{text}");
+}
+
 #[test]
 #[ignore = "needs TEST_DATABASE_URL"]
 fn shows_queries_that_changed_behind_the_same_answer() {
