@@ -397,7 +397,6 @@ fn start_hanging(name: &str) -> (Project, Child) {
 }
 
 #[test]
-#[cfg(windows)]
 fn stops_the_app_if_the_check_is_killed() {
     let (project, mut check) = start_hanging("killed");
     check.kill().unwrap();
