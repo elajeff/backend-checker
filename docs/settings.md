@@ -81,6 +81,7 @@ A saved `{name}` works in `send`, `body`, `form` and headers. If the old version
 - Every login gets a user, `user1` and so on. Rename them if you like, in `as` too.
 - Everything is sent once more to a new copy. A value of 6 or more characters that's different the second time and is used by a later request becomes a `{name}`. Other values stay as they are.
 - A request that gets another status the second time is listed. It often depends on something that isn't in the recording, such as a login from before.
+- A request that got a status from 400 to 499 is recorded with that `status`, so it counts as meant to fail.
 - CSS, scripts, images, fonts and `OPTIONS` requests aren't recorded, and a `GET` that got the same answer before isn't either, unless something was written in between.
 - Of the headers, only `Authorization` and the ones that start with `X-` are kept.
 
