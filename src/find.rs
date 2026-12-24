@@ -5,7 +5,7 @@ use anyhow::{Result, bail};
 
 use crate::check;
 use crate::checkout::{self, git};
-use crate::compare::{self, Changed};
+use crate::compare::{self, Changed, Runs};
 use crate::database::Source;
 use crate::edits::{Edits, Lines};
 use crate::progress::Progress;
@@ -47,7 +47,7 @@ pub fn find(config: &Path, since: &str, full: bool) -> Result<bool> {
     eprintln!("Running {since} and {}", last.title);
     let database = settings.open_database(&project)?;
     let progress = Progress::new("");
-    let [mut old, again, mut new] = check::run_versions(
+    let [old, again, new] = check::run_versions(
         &settings,
         database.as_ref(),
         &old_folder,
@@ -69,7 +69,7 @@ pub fn find(config: &Path, since: &str, full: bool) -> Result<bool> {
         broken: HashSet::new(),
         full,
     };
-    let has_changed = search.between(since, &mut old, &commits, &mut new)?;
+    let has_changed = search.between(since, &old, &commits, &new)?;
     if !has_changed {
         println!("Nothing changed since {since}.");
     }
@@ -113,29 +113,29 @@ fn commits(project: &Path, since: &str, watch: &[String]) -> Result<Vec<Commit>>
 
 impl Search<'_> {
     fn changed(&self, old: &Run, new: &Run) -> Vec<Changed> {
-        compare::changed(self.settings, old, new, self.unchanged.each_ref())
+        self.repeated([old; 2], [new; 2])
+    }
+
+    /// With a second run of both.
+    fn repeated(&self, old: Runs, new: Runs) -> Vec<Changed> {
+        compare::changed(self.settings, self.unchanged.each_ref(), old, new)
     }
 
     /// `old` is a run of `since`, the commit just before `commits`, and `new` is a run of the last
     /// of them. Returns whether any of them changed something.
-    fn between(
-        &mut self,
-        since: &str,
-        old: &mut Run,
-        commits: &[Commit],
-        new: &mut Run,
-    ) -> Result<bool> {
-        if self.changed(old, new).is_empty() {
+    fn between(&mut self, since: &str, old: &Run, commits: &[Commit], new: &Run) -> Result<bool> {
+        let mut changed = self.changed(old, new);
+        if changed.is_empty() {
             return Ok(false);
         }
-        if let Some((index, mut middle)) = self.run_middle(&commits[..commits.len() - 1])? {
-            let first = self.between(since, old, &commits[..=index], &mut middle)?;
+        if let Some((index, middle)) = self.run_middle(&commits[..commits.len() - 1])? {
+            let first = self.between(since, old, &commits[..=index], &middle)?;
             let since = &commits[index].id;
-            let second = self.between(since, &mut middle, &commits[index + 1..], new)?;
+            let second = self.between(since, &middle, &commits[index + 1..], new)?;
             return Ok(first || second);
         }
-        let moved = compare::moved(&self.changed(old, new));
-        if !moved.is_empty() {
+        let unsure = compare::unsure(&changed);
+        if !unsure.is_empty() {
             let last = &commits[commits.len() - 1];
             eprintln!("Running {} and the one before it again", last.title);
             let old_folder = self.build(since, None)?;
@@ -145,12 +145,10 @@ impl Search<'_> {
                 self.database,
                 &old_folder,
                 &new_folder,
-                &moved,
+                &unsure,
             )?;
-            compare::align(old, &third, &moved);
-            compare::align(new, &second, &moved);
+            changed = self.repeated([old, &third], [new, &second]);
         }
-        let changed = self.changed(old, new);
         if changed.is_empty() {
             return Ok(false);
         }

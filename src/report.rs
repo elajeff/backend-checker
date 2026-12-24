@@ -95,7 +95,8 @@ pub fn text(changed: &[Changed], sent: usize, full: bool) -> String {
         }
         text += "\n";
     }
-    text + &format!("{} of {sent} requests changed\n", changed.len())
+    let requests = changed.iter().filter(|changed| changed.index < sent);
+    text + &format!("{} of {sent} requests changed\n", requests.count())
 }
 
 /// The ones that got slower the most, or an empty text.
@@ -381,6 +382,7 @@ mod tests {
             request: request.into(),
             changes: changes.to_vec(),
             missing: Vec::new(),
+            is_unsure: false,
         }
     }
 
