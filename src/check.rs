@@ -110,19 +110,16 @@ pub fn compare_versions(
         progress::show(name, "copying the data");
     }
     let database = settings.open_database(project)?;
-    let [old, again, new] =
-        run_versions(settings, database.as_ref(), old_folder, new_folder, edits)?;
-    let changed = compare::changed(settings, &old, &new, [&old, &again]);
-    let mut slower = compare::slower(settings, &[&old, &again], &[&new]);
-    if !slower.is_empty() {
+    let database = database.as_ref();
+    let [old, again, new] = run_versions(settings, database, old_folder, new_folder, edits)?;
+    let unchanged = [&old, &again];
+    let mut changed = compare::changed(settings, unchanged, unchanged, [&new; 2]);
+    let mut slower = compare::slower(settings, &unchanged, &[&new]);
+    let unsure = compare::unsure(&changed);
+    if !unsure.is_empty() || !slower.is_empty() {
         // Once can be a coincidence. Both run again, since the computer can be busier by now.
-        let [third, second] = run_again(
-            settings,
-            database.as_ref(),
-            old_folder,
-            new_folder,
-            &HashSet::new(),
-        )?;
+        let [third, second] = run_again(settings, database, old_folder, new_folder, &unsure)?;
+        changed = compare::changed(settings, unchanged, [&old, &third], [&new, &second]);
         slower = compare::slower(settings, &[&old, &again, &third], &[&new, &second]);
     }
     let mut stopped = Vec::new();
@@ -182,12 +179,10 @@ pub fn run_versions(
         let (again, new) = (again.join().unwrap(), new.join().unwrap());
         let old = old.and_then(|mut old| {
             if let (Ok(again), Ok(new)) = (&again, &new) {
-                let so_far = old.so_far();
-                let changed = |run, unchanged| compare::changed(settings, so_far, run, unchanged);
-                // A scheduled job can look like a changed statement, or like one that came late.
-                if compare::has_statements(&changed(new, [so_far, again]))
-                    || !compare::moved(&changed(again, [so_far, so_far])).is_empty()
-                {
+                let unchanged = [old.so_far(), again];
+                let changed = compare::changed(settings, unchanged, unchanged, [new; 2]);
+                // A scheduled job can look like a changed statement.
+                if compare::has_statements(&changed) {
                     progress::show("old", "watching for scheduled jobs");
                     old.watch_after_change();
                 }
@@ -196,34 +191,33 @@ pub fn run_versions(
         });
         (old, again, new)
     });
-    let mut old = old.context("old version")?;
-    let mut again = again.context(ONLY_ONE_STARTED)?;
-    let mut new = new.context("new version")?;
-    // A statement that moved to a later request can also have come late, and a longer wait tells.
-    let moved = |run, unchanged| compare::moved(&compare::changed(settings, &old, run, unchanged));
-    let moved = &moved(&again, [&old, &old]) | &moved(&new, [&old, &again]);
-    if !moved.is_empty() {
-        let [third, second] = run_again(settings, database, old_folder, new_folder, &moved)?;
-        compare::align(&mut old, &third, &moved);
-        compare::align(&mut again, &third, &moved);
-        compare::align(&mut new, &second, &moved);
-    }
-    Ok([old, again, new])
+    Ok([
+        old.context("old version")?,
+        again.context(ONLY_ONE_STARTED)?,
+        new.context("new version")?,
+    ])
 }
 
-/// Runs both versions once more. It waits longer after the requests in `long_waits`, to see which
-/// statements are theirs.
+/// With more unsure requests than this, most of them did change, and the waits would take longer than
+/// the requests.
+const MOST_UNSURE: usize = 10;
+
+/// Runs both versions once more. It waits longer before and after the requests in `unsure`, to see
+/// which statements are theirs.
 pub fn run_again(
     settings: &Settings,
     database: Option<&Source>,
     old_folder: &Path,
     new_folder: &Path,
-    long_waits: &HashSet<usize>,
+    unsure: &HashSet<usize>,
 ) -> Result<[Run; 2]> {
     let _progress = Progress::new("second run, ");
     let run = |folder, name| {
         let mut version = Version::start(settings, database, folder, name, &Lines::new())?;
-        version.long_waits = long_waits.clone();
+        if unsure.len() <= MOST_UNSURE {
+            let before = |index: &usize| index.saturating_sub(1);
+            version.long_waits = unsure | &unsure.iter().map(before).collect();
+        }
         version.send_requests()?;
         version.stop()
     };

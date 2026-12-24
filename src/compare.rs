@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Duration;
 
 use crate::answers;
@@ -36,13 +36,18 @@ pub struct Difference {
 
 /// A request and what it did differently.
 pub struct Changed {
-    /// Which one it was. The first is 0.
+    /// Which one it was. The first is 0, and the one after the last stands for the background.
     pub index: usize,
     pub request: String,
     pub changes: Vec<Difference>,
     /// Values the request needs that only the new version's answers didn't have.
     pub missing: Vec<String>,
+    /// It could be a statement that came at another time, so it takes a second run to tell.
+    pub is_unsure: bool,
 }
+
+/// Two runs of one version, or the same one twice.
+pub type Runs<'a> = [&'a Run; 2];
 
 /// A request that took longer than in every run of the old version.
 pub struct Slower {
@@ -65,15 +70,37 @@ impl Difference {
             text,
         }
     }
+
+    fn statements(count: i32, shape: String) -> Self {
+        Self {
+            kind: Kind::Statements(count),
+            what: format!("{} {shape}", if count > 0 { "+" } else { "-" }),
+            text: format!("{count:+}x {shape}"),
+            place: shape,
+        }
+    }
+
+    /// How many more times a statement was sent.
+    fn count(&self) -> i32 {
+        match self.kind {
+            Kind::Statements(count) => count,
+            _ => 0,
+        }
+    }
 }
 
-/// What `new` did differently, without what also differs between the two runs in `unchanged`.
-pub fn changed(settings: &Settings, old: &Run, new: &Run, unchanged: [&Run; 2]) -> Vec<Changed> {
+/// What `new` did differently than `old`, without what also differs between the runs in `unchanged`.
+///
+/// A statement that comes late is counted for the request that runs by then, and that's another one
+/// every time. So what can be explained that way has to be the same in the second runs, and
+/// statements that aren't at a fixed request are counted over the whole run.
+pub fn changed(settings: &Settings, unchanged: Runs, old: Runs, new: Runs) -> Vec<Changed> {
     let [first, second] = unchanged;
-    let background = background(unchanged, &[first, second, old, new]);
+    let background = background(unchanged, old, new);
     let fixed = values::shared_ids(first, second);
     let noise = runs(first, second, &fixed, &background);
-    let found = runs(old, new, &fixed, &background);
+    let found = runs(old[0], new[0], &fixed, &background);
+    let again = runs(old[1], new[1], &fixed, &background);
     // What changes by itself, such as a password hash, the time an answer took or the order of a
     // set, does so in every request, and it can still be the same twice in one of them.
     let is_random = |change: &&Difference| {
@@ -85,14 +112,23 @@ pub fn changed(settings: &Settings, old: &Run, new: &Run, unchanged: [&Run; 2]) 
         .filter(is_random)
         .map(|change| change.place.clone())
         .collect();
+    let moved = &moved(&noise) | &moved(&found);
+    let is_unsure = |change: &Difference| match &change.kind {
+        Kind::Statements(_) => moved.contains(&change.place),
+        Kind::Value { statement, .. } => moved.contains(statement),
+        _ => false,
+    };
     let mut changed = Vec::new();
-    let answers = old.answers.iter().zip(&new.answers);
+    let answers = old[0].answers.iter().zip(&new[0].answers);
     let requests = settings.sent().enumerate();
     for ((((index, request), mut changes), noise), (old, new)) in
         requests.zip(found).zip(noise).zip(answers)
     {
+        let again = again.get(index).map_or(&[][..], Vec::as_slice);
         changes.retain(|change| {
-            noise.iter().all(|other| other.place != change.place) && !random.contains(&change.place)
+            noise.iter().all(|other| other.place != change.place)
+                && !random.contains(&change.place)
+                && (!is_unsure(change) || again.iter().any(|other| other.what == change.what))
         });
         if !changes.is_empty() {
             let mut missing = new.made_up.clone();
@@ -100,8 +136,23 @@ pub fn changed(settings: &Settings, old: &Run, new: &Run, unchanged: [&Run; 2]) 
             changed.push(Changed {
                 index,
                 request: request.label(),
-                changes,
                 missing,
+                is_unsure: changes.iter().any(is_unsure),
+                changes,
+            });
+        }
+    }
+    let total = settings.sent().count();
+    let every_run = [unchanged, old, new].concat();
+    if every_run.iter().all(|run| run.answers.len() == total) {
+        let changes = unexplained(&every_run, &changed);
+        if !changes.is_empty() {
+            changed.push(Changed {
+                index: total,
+                request: "In the background".into(),
+                changes,
+                missing: Vec::new(),
+                is_unsure: true,
             });
         }
     }
@@ -114,67 +165,63 @@ pub fn has_statements(changed: &[Changed]) -> bool {
     changes.any(|change| matches!(change.kind, Kind::Statements(_) | Kind::Value { .. }))
 }
 
-/// How many requests later a statement can be counted if it came late.
-const MOST_LATE: usize = 5;
-
-/// The requests that sent a statement less often while one of the next sent it more often, or the
-/// other way round. An edit can do that, but the app can also have sent it so long after the answer
-/// that the next request was there already.
-pub fn moved(changed: &[Changed]) -> HashSet<usize> {
-    let counts: Vec<_> = changed
-        .iter()
-        .flat_map(|request| request.changes.iter().map(|change| (request.index, change)))
-        .filter_map(|(index, change)| match change.kind {
-            Kind::Statements(count) => Some((index, &change.place, count.signum())),
-            _ => None,
-        })
-        .collect();
-    let mut moved = HashSet::new();
-    for (index, place, sign) in &counts {
-        let next = index + 1..=index + MOST_LATE;
-        let came_later = counts.iter().any(|(other, same_place, opposite)| {
-            next.contains(other) && same_place == place && *opposite == -sign
-        });
-        if came_later {
-            moved.insert(*index);
-        }
-    }
-    moved
+/// The requests that take a second run to tell.
+pub fn unsure(changed: &[Changed]) -> HashSet<usize> {
+    let unsure = changed.iter().filter(|request| request.is_unsure);
+    unsure.map(|request| request.index).collect()
 }
 
-/// Puts the statements back that came so late in `run` that they were counted for a later request.
-/// `again` is another run of the same version that waited longer after the requests in `waited`, so
-/// it shows which statements are theirs.
-pub fn align(run: &mut Run, again: &Run, waited: &HashSet<usize>) {
-    let sent = |transaction: &Transaction| -> Option<(usize, Vec<_>)> {
-        let Moment::Request(index) = transaction.moment else {
-            return None;
-        };
-        let statements = transaction.statements.iter();
-        Some((index, statements.map(|one| sql::shape(&one.sql)).collect()))
-    };
-    let mut expected: Vec<_> = again.transactions.iter().filter_map(sent).collect();
-    let mut left = Vec::new();
-    // Backwards, since a late one comes before what its new request sent itself.
-    for transaction in run.transactions.iter_mut().rev() {
-        let Some(sent) = sent(transaction) else {
-            continue;
-        };
-        match expected.iter().position(|other| *other == sent) {
-            Some(position) => drop(expected.remove(position)),
-            None => left.push((sent, transaction)),
+/// Statements that were sent less often at one request and more often at another one. An edit can do
+/// that, but they can also have come late.
+fn moved(found: &[Vec<Difference>]) -> HashSet<String> {
+    let changes = || found.iter().flatten();
+    let more = changes().filter(|change| change.count() > 0);
+    let more: HashSet<_> = more.map(|change| change.place.clone()).collect();
+    let less = changes().filter(|change| change.count() < 0);
+    less.map(|change| change.place.clone())
+        .filter(|shape| more.contains(shape))
+        .collect()
+}
+
+/// Statements that one version sent more often in the whole run, without what `changed` explains.
+/// `runs` are two of the same commit, two of the old version and two of the new one.
+fn unexplained(runs: &[&Run], changed: &[Changed]) -> Vec<Difference> {
+    let mut sent = BTreeMap::<String, [i32; 6]>::new();
+    let mut unasked = HashSet::new();
+    for (index, run) in runs.iter().enumerate() {
+        for transaction in &run.transactions {
+            let statements = transaction.statements.iter();
+            for shape in statements.filter_map(|statement| sql::shape(&statement.sql)) {
+                match transaction.moment {
+                    Moment::Request(_) => sent.entry(shape).or_default()[index] += 1,
+                    _ => drop(unasked.insert(shape)),
+                }
+            }
         }
     }
-    expected.retain(|(index, _)| waited.contains(index));
-    for (index, shapes) in expected {
-        let next = index + 1..=index + MOST_LATE;
-        let first = left
-            .iter()
-            .rposition(|((later, same), _)| next.contains(later) && *same == shapes);
-        if let Some(first) = first {
-            left.remove(first).1.moment = Moment::Request(index);
+    // Only the old version is watched after the last request, so a job can be missing in the new one.
+    sent.retain(|shape, _| !unasked.contains(shape));
+    let mut found = Vec::new();
+    for (shape, sent) in sent {
+        let changes = changed.iter().flat_map(|request| &request.changes);
+        let same = changes.filter(|change| change.place == shape);
+        let listed: i32 = same.map(Difference::count).sum();
+        let [first, second, old, old_again, new, new_again] = sent;
+        // How often a cache sends it depends on how long the run took, and then only whether it's
+        // sent at all counts.
+        let is_fixed = [first, old, new] == [second, old_again, new_again];
+        let is_gone = second + old > 0 && old_again > 0 && new + new_again == 0;
+        let is_new = new > 0 && new_again > 0 && first + second + old + old_again == 0;
+        let count = match listed {
+            _ if is_fixed => new - old - listed,
+            0 if is_gone || is_new => new_again - old_again,
+            _ => 0,
+        };
+        if count != 0 {
+            found.push(Difference::statements(count, shape));
         }
     }
+    found
 }
 
 /// The requests that took three times as long and 100 ms longer in every run of the new version
@@ -233,36 +280,40 @@ fn runs(
         .collect()
 }
 
-/// First statements of the transactions that run while nothing is asked, at startup, or at another
-/// request each time. `unchanged` are two runs of the same version.
-fn background(unchanged: [&Run; 2], runs: &[&Run]) -> HashSet<String> {
-    let first_during = |moment| -> HashSet<String> {
-        runs.iter()
-            .flat_map(|run| &run.transactions)
-            .filter(|transaction| transaction.moment == moment)
-            .filter_map(first_shape)
-            .collect()
-    };
-    // The app was asked whether it's ready during startup, and a request can run the same query.
-    let startup = &first_during(Moment::Startup) - &first_during(Moment::ReadyCheck);
-    let mut background = &startup | &first_during(Moment::Idle);
-
-    // A job that runs every full minute does so in both, but they aren't at the same request then.
-    let during_requests = unchanged.map(|run| -> HashSet<(Moment, String)> {
-        let transactions = run.transactions.iter();
-        transactions
-            .filter(|transaction| matches!(transaction.moment, Moment::Request(_)))
-            .filter_map(|transaction| {
-                let shape = first_shape(transaction)?;
-                Some((transaction.moment, shape))
-            })
-            .collect()
-    });
-    let [one, other] = &during_requests;
-    let asked: HashSet<_> = (one & other).into_iter().map(|(_, shape)| shape).collect();
-    let all = (one | other).into_iter().map(|(_, shape)| shape);
-    background.extend(all.filter(|shape| !asked.contains(shape)));
+/// First statements of the transactions that no request can be told for.
+fn background(unchanged: Runs, old: Runs, new: Runs) -> HashSet<String> {
+    let mut background = &unasked(unchanged) | &unasked(old);
+    let sent = [unchanged, old].concat();
+    let sent = sent.iter().flat_map(|run| &run.transactions);
+    let sent: HashSet<_> = sent.filter_map(first_shape).collect();
+    // One that a request sent before and doesn't anymore has changed.
+    background.extend(&unasked(new) - &sent);
     background
+}
+
+/// First statements of the transactions that a version sends at startup, while nobody asks for
+/// anything, or at another request each time.
+fn unasked(runs: Runs) -> HashSet<String> {
+    let mut sent = HashMap::<String, [HashSet<Moment>; 2]>::new();
+    for (index, run) in runs.iter().enumerate() {
+        for transaction in &run.transactions {
+            if let Some(shape) = first_shape(transaction) {
+                sent.entry(shape).or_default()[index].insert(transaction.moment);
+            }
+        }
+    }
+    let requests = |moments: HashSet<Moment>| {
+        let is_request = |moment: &&Moment| matches!(moment, Moment::Request(_));
+        moments.iter().filter(is_request).count()
+    };
+    sent.retain(|_, [one, other]| {
+        let all = &*one | &*other;
+        // The app was asked whether it's ready during startup, and a request can run the same query.
+        all.contains(&Moment::Startup) && !all.contains(&Moment::ReadyCheck)
+            || all.contains(&Moment::Idle)
+            || requests(&*one & &*other) * 2 < requests(all)
+    });
+    sent.into_keys().collect()
 }
 
 fn first_shape(transaction: &Transaction) -> Option<String> {
@@ -288,12 +339,7 @@ fn statements(old: &[Statement], new: &[Statement], values: &mut Values) -> Vec<
     for (shape, [old, new]) in sent {
         let count = new.len() as i32 - old.len() as i32;
         if count != 0 {
-            found.push(Difference {
-                kind: Kind::Statements(count),
-                what: format!("{} {shape}", if count > 0 { "+" } else { "-" }),
-                text: format!("{count:+}x {shape}"),
-                place: shape,
-            });
+            found.push(Difference::statements(count, shape));
         } else {
             found.extend(other_values(&shape, old, new, values));
         }
@@ -453,8 +499,9 @@ mod tests {
             (Moment::ReadyCheck, &["SELECT * FROM vets"]),
         ]);
         let new = run(&[(FIRST, job), (FIRST, &["SELECT * FROM vets"])]);
+        let background = background([&old; 2], [&old; 2], [&new; 2]);
         assert_eq!(
-            first_request(&old, &new, &background([&old, &old], &[&old, &new])),
+            first_request(&old, &new, &background),
             ["+1x SELECT * FROM vets"]
         );
     }
@@ -465,25 +512,45 @@ mod tests {
         let asked: &[&str] = &["SELECT * FROM users"];
         let old = run(&[(FIRST, asked), (FIRST, job)]);
         let again = run(&[(FIRST, asked), (SECOND, asked), (SECOND, job)]);
-        let background = background([&old, &again], &[]);
+        let background = unasked([&old, &again]);
         assert_eq!(background, HashSet::from(["DELETE FROM sessions".into()]));
     }
 
-    #[test]
-    fn puts_late_statements_back() {
+    /// The changes of every request, after its position.
+    fn changes(old: Runs, new: Runs) -> Vec<(usize, Vec<String>)> {
         let settings = "request = [{ send = 'GET /a' }, { send = 'GET /b' }]\n[app]\nstart = ''";
         let settings: Settings = toml::from_str(settings).unwrap();
-        let late = "INSERT INTO visits VALUES (1)";
-        let on_time = "INSERT INTO visits VALUES (2)";
-        let sent = |moment| run(&[(moment, &[late]), (SECOND, &[on_time])]);
-        let (old, mut new) = (sent(FIRST), sent(SECOND));
-        let moved = moved(&changed(&settings, &old, &new, [&old, &old]));
-        assert_eq!(moved, HashSet::from([0]));
+        let changed = changed(&settings, [old[0]; 2], old, new);
+        let changed = changed.into_iter();
+        changed
+            .map(|request| (request.index, texts(request.changes)))
+            .collect()
+    }
 
+    #[test]
+    fn a_statement_that_came_late_is_no_change() {
+        let sent = |moment| run(&[(moment, &["INSERT INTO visits VALUES (1)"])]);
+        let (first, second) = (sent(FIRST), sent(SECOND));
+        let moved = [
+            (0, vec!["-1x INSERT INTO visits VALUES (?)".into()]),
+            (1, vec!["+1x INSERT INTO visits VALUES (?)".into()]),
+        ];
         // It didn't come late if it's there every time.
-        align(&mut new, &sent(SECOND), &moved);
-        assert_eq!(new.transactions, sent(SECOND).transactions);
-        align(&mut new, &old, &moved);
-        assert_eq!(new.transactions, old.transactions);
+        assert_eq!(changes([&first; 2], [&second; 2]), moved);
+        assert_eq!(changes([&first; 2], [&second, &first]), []);
+    }
+
+    #[test]
+    fn lists_what_no_request_sends_anymore() {
+        let job: &[&str] = &["DELETE FROM sessions"];
+        let email: &[&str] = &["INSERT INTO emails VALUES (1)"];
+        let old = run(&[(FIRST, email), (Moment::Idle, job), (Moment::Idle, job)]);
+        let again = run(&[(SECOND, email), (Moment::Idle, job)]);
+        let new = run(&[(Moment::Idle, job)]);
+        assert_eq!(changes([&old, &again], [&again; 2]), []);
+        assert_eq!(
+            changes([&old, &again], [&new; 2]),
+            [(2, vec!["-1x INSERT INTO emails VALUES (?)".into()])]
+        );
     }
 }

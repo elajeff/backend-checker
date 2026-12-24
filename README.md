@@ -36,6 +36,7 @@ Ria and Ola can now delete each other's comments. None of that project's own tes
 - Sends the requests from your settings file, as different users if you want. It can record them while you use the app.
 - Compares the status, the headers, every JSON field and the SQL each request ran, with the values in it. A small proxy in front of PostgreSQL notes the statements, so the app needs no plugin.
 - Runs the old version twice. Whatever differs between those two runs, such as a random value or a scheduled job, isn't reported.
+- Counts queries that come long after their answer, such as the ones of a worker, over the whole run. If an edit adds or removes one, it's listed under `In the background`.
 - Lists requests that take much longer than before, at least three times as long and 100 ms more. Both versions run again to be sure.
 - Tells a new id from a wrong one. Ids that were in your data have to stay the same, and new ones have to turn up in the same places. Times made during a run are compared with its start.
 - Runs by itself after an AI tool edits something, if you turn that on.
@@ -282,6 +283,7 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 - A request that already fails in the old version can't show what an edit does to the code after that point. It's listed, unless its `status` says that it's meant to fail.
 - A query that's only slow with a lot of data stays fast on a small development database.
 - Emails, files and calls to other services aren't compared.
+- Queries that come long after their answer are only compared by how often they're sent, not by the values in them. If a scheduled job sends the same query too, it isn't listed.
 - After three requests that never get an answer, the rest aren't sent. The report says how many are missing.
 - Recording leaves out uploads, WebSockets and streams. A CSRF token that goes from a cookie into a header isn't updated, so those requests get a 403.
 - Three copies of the app run at once, two of the old version and one of the new.
@@ -293,7 +295,7 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 
 ## To do
 
-- [ ] Report it if an edit removes a query that came more than half a second after the answer, such as an email that's queued later. Until then it can look like a scheduled job, and the check says that nothing changed
+- [ ] Report it if an edit removes a query that only came after the last request
 - [ ] Django and Gradle in `init`
 - [ ] Notice every start command that also builds
 - [ ] Stop the apps if the check itself is killed
