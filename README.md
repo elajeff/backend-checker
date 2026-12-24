@@ -222,7 +222,7 @@ I made 17 mistakes of the kind an AI edit can contain in three open-source backe
 
 - Unchanged code: 0 changes reported in all three. Three harmless edits: also 0.
 - One edit that only rewrote a query, without making anything worse, was listed for 11 requests.
-- A run takes 7 to 12 seconds, and up to 5 more if a query changed.
+- A run takes 6 to 10 seconds, and 11 to 20 if a query changed.
 - I recorded the same requests with `backend-checker record` and ran all 21 edits again. It found the same 17 mistakes and stayed quiet on the same three edits.
 - An early prototype missed two of the mistakes, because I had no request that updated only a title or searched for part of a name. With those two requests in the list they show up. That's the main weakness: it's only as good as the requests.
 - Four login tests in the RealWorld API fail as shipped because of the order of their imports. I fixed the order in my copy.
@@ -283,7 +283,8 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 - A request that already fails in the old version can't show what an edit does to the code after that point. It's listed, unless its `status` says that it's meant to fail.
 - A query that's only slow with a lot of data stays fast on a small development database.
 - Emails, files and calls to other services aren't compared.
-- Queries that come long after their answer are only compared by how often they're sent, not by the values in them. If a scheduled job sends the same query too, it isn't listed.
+- Queries that come long after their answer are only compared by how often they're sent, not by the values in them. If a scheduled job sends the same query, it's only listed when it's new or gone.
+- If an edit removes a query that only came more than a second after the last request, the check can miss that. If another query changed too, it watches for 5 seconds.
 - After three requests that never get an answer, the rest aren't sent. The report says how many are missing.
 - Recording leaves out uploads, WebSockets and streams. A CSRF token that goes from a cookie into a header isn't updated, so those requests get a 403.
 - Three copies of the app run at once, two of the old version and one of the new.
@@ -295,7 +296,6 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 
 ## To do
 
-- [ ] Report it if an edit removes a query that only came after the last request
 - [ ] Django and Gradle in `init`
 - [ ] Notice every start command that also builds
 - [ ] Stop the apps if the check itself is killed

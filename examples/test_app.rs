@@ -4,12 +4,13 @@
 //! { "GET /health": { "status": 200, "body": {} } }
 //!
 //! `sql` is a list of statements to run, and the rows a SELECT returns become the body. The ones in
-//! `after` run after the answer, and with `late` that takes 300 ms every other time. `background` is
-//! a statement to run every 130 ms, or every `background_wait`. The port goes into `port.txt`, and
-//! replaces `{port}` in the routes, for values that are different on every start. `{folder}` is
-//! replaced by the folder it runs in. `needs` is text the request has to contain, or it gets a 401.
-//! `cookie` sets a cookie. Status 0 closes the connection without an answer, and `hang` leaves it
-//! open. `wait` is how many milliseconds an answer takes.
+//! `after` run after the answer, and with `late` that takes 300 ms every other time. `later` is a
+//! statement to run a second after it. `background` is a statement to run every 130 ms, or every
+//! `background_wait`. The port goes into `port.txt`, and replaces `{port}` in the routes, for values
+//! that are different on every start. `{folder}` is replaced by the folder it runs in. `needs` is
+//! text the request has to contain, or it gets a 401. `cookie` sets a cookie. Status 0 closes the
+//! connection without an answer, and `hang` leaves it open. `wait` is how many milliseconds an answer
+//! takes.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -101,6 +102,15 @@ fn answer(stream: TcpStream, routes: &Value, mut database: Option<&mut Client>) 
         std::thread::sleep(Duration::from_millis(300));
     }
     run(&route["after"]);
+    if let Some(statement) = route["later"].as_str() {
+        let statement = statement.to_string();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(1));
+            let url = std::env::var("DATABASE_URL").unwrap();
+            let mut database = Client::connect(&url, NoTls).unwrap();
+            database.execute(&statement, &[]).unwrap();
+        });
+    }
 }
 
 /// Reads with a plain query and writes with a prepared statement, to cover both protocols.

@@ -3,11 +3,14 @@ use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::net::{Ipv6Addr, Shutdown, TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 
 use crate::parameters;
+
+/// How long after the last request a late statement can still come.
+pub const LATEST: Duration = Duration::from_secs(5);
 
 /// What the app was doing when a statement was sent.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -19,6 +22,8 @@ pub enum Moment {
     Idle,
     /// Answering this one. The first is 0.
     Request(usize),
+    /// Done with the last one at that time, and idle after `LATEST`.
+    After(Instant),
 }
 
 /// Statements between two points where the connection was outside a transaction.
@@ -191,7 +196,10 @@ fn read_statements(
         let moment = {
             let mut log = log.lock().unwrap();
             log.last_message = Some(Instant::now());
-            log.moment
+            match log.moment {
+                Moment::After(done) if done.elapsed() > LATEST => Moment::Idle,
+                moment => moment,
+            }
         };
         match header[0] {
             // Query
