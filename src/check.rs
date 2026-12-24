@@ -26,6 +26,7 @@ pub fn check(config: &Path, against: &str, full: bool) -> Result<u8> {
         println!("\nAdd --full to see every change.");
     }
     print!("{}", report::slower(&result.slower));
+    print!("{}", report::already_failed(&result.already_failed, full));
     if !result.not_run.is_empty() {
         println!("\nNo request ran these edited lines:");
         for line in &result.not_run {
@@ -67,7 +68,17 @@ pub struct Comparison {
     pub not_checked: Vec<String>,
     /// Edited lines that nothing ran, so the comparison says nothing about them.
     pub not_run: Vec<String>,
+    /// Requests that failed in both versions and aren't meant to.
+    pub already_failed: Vec<Failed>,
     openapi: Option<String>,
+}
+
+/// A request that fails in both versions.
+pub struct Failed {
+    /// With the status, such as `GET /notes/{note} as ria: 500`.
+    pub request: String,
+    /// The start of the answer from the old version.
+    pub answer: String,
 }
 
 impl Comparison {
@@ -129,6 +140,7 @@ pub fn compare_versions(
         sent: old.answers.len(),
         not_checked: [stopped, not_saved(settings, &old)].concat(),
         not_run,
+        already_failed: already_failed(settings, &old, &new),
         openapi: new.openapi,
     })
 }
@@ -230,6 +242,26 @@ pub fn stopped_early(settings: &Settings, name: &str, run: &Run) -> Option<Strin
             run::MOST_UNANSWERED, settings.app.answer_seconds
         )
     })
+}
+
+/// What an edit does to them after that point can't be seen. The ones that `not_saved` is about
+/// aren't listed again.
+fn already_failed(settings: &Settings, old: &Run, new: &Run) -> Vec<Failed> {
+    let mut failed = Vec::<Failed>::new();
+    for ((request, old), new) in settings.sent().zip(&old.answers).zip(&new.answers) {
+        let is_known = old.status == request.status && old.status.is_some();
+        let is_from_another = !old.not_saved.is_empty() || !old.made_up.is_empty();
+        if !old.is_failed() || !new.is_failed() || is_known || is_from_another {
+            continue;
+        }
+        let request = format!("{}: {}", request.label(), old.status());
+        // Once is enough with `repeat`.
+        if failed.iter().all(|other| other.request != request) {
+            let answer = compare::cut(&old.body);
+            failed.push(Failed { request, answer });
+        }
+    }
+    failed
 }
 
 pub fn not_saved(settings: &Settings, old: &Run) -> Vec<String> {

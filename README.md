@@ -139,6 +139,22 @@ No request ran these edited lines:
 
 Add a request that gets there, here one with an older pet, and run it again. [docs/settings.md](docs/settings.md#edited-lines-that-didnt-run) has the details.
 
+### Requests that already failed
+
+If a request got an error before the edit too, the code behind that error never ran, so an edit there wouldn't show. Those requests are listed below the report. In a small notes app it looks like this:
+
+```
+0 of 4 requests changed
+
+These already failed before the edit:
+  POST /login: 401 {"error": "wrong password"}
+  POST /notes: 422 {"error": "title is missing"}
+  GET /tags: 500 {"error": "'NoneType' object is not iterable"}
+If one is meant to fail, add the status to it, such as `status = 404`.
+```
+
+Here the login is meant to fail and gets `status = 401`, the second request sends the wrong field, and the last one is a bug in the app.
+
 ### Which commit did it
 
 ```sh
@@ -261,7 +277,7 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 ## Limitations
 
 - It only sees what your requests touch. If an edit breaks an endpoint you don't send anything to, the output doesn't change. The same goes for input you never send, such as a text that's too long.
-- A request that already fails in the old version can't show what an edit does to the code after that point.
+- A request that already fails in the old version can't show what an edit does to the code after that point. It's listed, unless its `status` says that it's meant to fail.
 - A query that's only slow with a lot of data stays fast on a small development database.
 - Emails, files and calls to other services aren't compared.
 - After three requests that never get an answer, the rest aren't sent. The report says how many are missing.
@@ -275,7 +291,6 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 
 ## To do
 
-- [ ] Warn about requests that already failed before the edit
 - [ ] Django and Gradle in `init`
 - [ ] Notice every start command that also builds
 - [ ] Stop the apps if the check itself is killed

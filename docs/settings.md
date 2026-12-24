@@ -69,6 +69,7 @@ Requests are sent in the order they're written.
 | `form` | Form fields to send instead of `body` |
 | `headers` | Extra headers |
 | `save` | Values to keep from the JSON answer. `save = { note = "items.0.id" }` keeps the `id` of the first item as `{note}` |
+| `status` | The status it gets if it's meant to fail, such as `404` for someone else's note |
 | `repeat` | How often to send it. Sending a write twice shows what happens to duplicates |
 
 A saved `{name}` works in `send`, `body`, `form` and headers. If the old version's answer doesn't contain a value to save, the requests that use it are sent with a made-up one. The report says so, and the exit code is 2 if nothing else changed. If only the new version's answer doesn't contain it, those requests are listed at the end of the report without their changes.
@@ -82,6 +83,14 @@ A saved `{name}` works in `send`, `body`, `form` and headers. If the old version
 - A request that gets another status the second time is listed. It often depends on something that isn't in the recording, such as a login from before.
 - CSS, scripts, images, fonts and `OPTIONS` requests aren't recorded, and a `GET` that got the same answer before isn't either, unless something was written in between.
 - Of the headers, only `Authorization` and the ones that start with `X-` are kept.
+
+## Requests that already failed
+
+If a request gets a status of 400 or more from both versions, or no answer, the code after that point didn't run. An edit there wouldn't show, so these are listed below the report.
+
+- If it's meant to fail, set `status`. It's listed again if the old version gives another error.
+- Requests that fail because an earlier answer had no value to save aren't listed. The report names that answer already.
+- It doesn't change the exit code.
 
 ## Edited lines that didn't run
 

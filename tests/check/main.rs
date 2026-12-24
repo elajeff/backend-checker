@@ -163,6 +163,9 @@ fn signs_in_and_reuses_what_the_answers_gave() {
             "GET /crash",
             "  status no answer -> 500",
             "6 of 6 requests changed",
+            "These already failed before the edit:",
+            "  GET /crash: no answer Peer disconnected",
+            "If one is meant to fail, add the status to it, such as `status = 404`.",
         ]
     );
 }
@@ -234,6 +237,35 @@ fn lists_requests_that_got_slower() {
     let start = "0 of 1 requests changed\n\nSlower than before:\n  GET /items: ";
     assert!(text.starts_with(start), "{text}");
     assert_eq!(output.status.code(), Some(1));
+}
+
+#[test]
+fn lists_requests_that_already_failed() {
+    let routes = r#"{
+        "GET /health": { "status": 200 },
+        "GET /broken": { "status": 500, "body": "no table" },
+        "GET /hidden": { "status": 404 },
+        "GET /fixed": { "status": 500 }
+    }"#;
+    let requests = "[[request]]\nsend = \"GET /broken\"\nrepeat = 2\n\
+        [[request]]\nsend = \"GET /hidden\"\nstatus = 404\n\
+        [[request]]\nsend = \"GET /fixed\"\n";
+    let project = Project::new("failed", requests, routes);
+    let fixed = routes.replace("fixed\": { \"status\": 500", "fixed\": { \"status\": 200");
+    project.write("routes.json", &fixed);
+    let text = String::from_utf8(project.check().stdout).unwrap();
+    assert_eq!(
+        text,
+        "GET /fixed
+  status 500 -> 200
+
+1 of 4 requests changed
+
+These already failed before the edit:
+  GET /broken: 500 \"no table\"
+If one is meant to fail, add the status to it, such as `status = 404`.
+"
+    );
 }
 
 #[test]
@@ -321,7 +353,7 @@ fn ignores_the_folder_a_version_runs_in() {
         "GET /health": { "status": 200 },
         "GET /items": { "status": 500, "body": "can't open {folder}/items.txt" }
     }"#;
-    let request = "[[request]]\nsend = \"GET /items\"\n";
+    let request = "[[request]]\nsend = \"GET /items\"\nstatus = 500\n";
     let output = Project::new("folder", request, routes).check();
     let text = String::from_utf8(output.stdout).unwrap();
     assert_eq!(text, "0 of 1 requests changed\n");

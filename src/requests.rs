@@ -31,6 +31,10 @@ pub struct Answer {
 }
 
 impl Answer {
+    pub fn is_failed(&self) -> bool {
+        self.status.is_none_or(|status| status >= 400)
+    }
+
     pub fn status(&self) -> String {
         match self.status {
             Some(status) => status.to_string(),
