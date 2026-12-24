@@ -33,6 +33,7 @@ fn records_requests() {
     let routes = r#"{
         "GET /health": { "status": 200 },
         "GET /notes?limit=2": { "status": 200, "body": [] },
+        "GET /notes/7": { "status": 404 },
         "POST /notes": { "status": 201, "needs": "\"title\":\"a\"", "body": { "id": 1 } }
     }"#;
     let project = Project::new("records", "", routes);
@@ -47,6 +48,7 @@ fn records_requests() {
             .send(r#"{"title":"a"}"#);
         assert_eq!(answer.unwrap().status(), 201);
         ureq::get(&list).call().unwrap();
+        ureq::get(format!("{url}/notes/7")).call().unwrap_err();
     });
     let recorded = r#"
 [[request]]
@@ -59,6 +61,10 @@ body = { title = "a" }
 
 [[request]]
 send = "GET /notes?limit=2"
+
+[[request]]
+send = "GET /notes/7"
+status = 404
 
 "#;
     assert!(settings.ends_with(recorded), "{settings}\n{output}");

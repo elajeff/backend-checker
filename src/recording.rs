@@ -65,7 +65,8 @@ pub fn request(exchange: &Exchange) -> Result<Request, &'static str> {
         body: None,
         form: None,
         save: BTreeMap::new(),
-        status: None,
+        // A server error isn't on purpose.
+        status: Some(exchange.status).filter(|status| (400..500).contains(status)),
         repeat: 1,
     };
     if kind.starts_with("application/x-www-form-urlencoded") {
@@ -335,6 +336,9 @@ pub fn to_toml(users: &BTreeMap<String, User>, requests: &[Request]) -> String {
         }
         if !request.save.is_empty() {
             line("save", request.save.clone().into());
+        }
+        if let Some(status) = request.status {
+            line("status", i64::from(status).into());
         }
         text.push('\n');
     }
