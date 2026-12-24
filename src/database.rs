@@ -141,10 +141,16 @@ impl DatabaseCopy {
         };
         // An interrupted run leaves its copy behind.
         copy.delete()?;
-        connect(server)?.batch_execute(&format!(
-            "CREATE DATABASE {} TEMPLATE {}",
-            quoted(&copy.name),
+        let name = quoted(&copy.name);
+        let mut client = connect(server)?;
+        client.batch_execute(&format!(
+            "CREATE DATABASE {name} TEMPLATE {}",
             quoted(template)
+        ))?;
+        // Or every commit waits for the disk, and on a busy one that can take a second. A copy doesn't
+        // have to survive a crash.
+        client.batch_execute(&format!(
+            "ALTER DATABASE {name} SET synchronous_commit = off"
         ))?;
         Ok(copy)
     }
