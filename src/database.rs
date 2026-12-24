@@ -2,6 +2,8 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::net::Ipv4Addr;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
+use std::thread;
 
 use anyhow::{Context, Result, bail};
 use postgres::config::Host;
@@ -14,7 +16,11 @@ pub struct Source {
     name: String,
     /// Different in each project folder, since only checks in the same folder wait for each other.
     id: u64,
-    data: DatabaseCopy,
+    /// The name of that copy.
+    data: String,
+    /// That one and those of the versions. They stay until the end, since Postgres saves every other
+    /// database to disk before it deletes one, and that holds up versions that are still running.
+    copies: Mutex<Vec<DatabaseCopy>>,
 }
 
 impl Source {
@@ -58,13 +64,34 @@ impl Source {
             server,
             name,
             id,
-            data,
+            data: data.name.clone(),
+            copies: Mutex::new(vec![data]),
         })
     }
 
-    pub fn copy(&self, version: &str) -> Result<DatabaseCopy> {
+    /// Makes a copy for one version and returns its name. If the version ran before, that copy goes.
+    pub fn copy(&self, version: &str) -> Result<String> {
         let name = copy_name(&self.name, version, self.id);
-        DatabaseCopy::create(&self.server, name, &self.data.name)
+        self.copies.lock().unwrap().retain(|copy| copy.name != name);
+        let copy = DatabaseCopy::create(&self.server, name.clone(), &self.data)?;
+        self.copies.lock().unwrap().push(copy);
+        Ok(name)
+    }
+
+    pub fn port(&self) -> u16 {
+        port(&self.server)
+    }
+}
+
+impl Drop for Source {
+    fn drop(&mut self) {
+        let copies = self.copies.get_mut().unwrap();
+        // All at once, or Postgres would save the ones to disk that are deleted next.
+        thread::scope(|scope| {
+            for copy in copies.drain(..) {
+                scope.spawn(|| drop(copy));
+            }
+        });
     }
 }
 
@@ -125,18 +152,16 @@ fn dump(server: &Config, from: &str, into: &str) -> Result<()> {
     Ok(())
 }
 
-/// A copy of the project's database for one version. Dropping it deletes the copy.
-pub struct DatabaseCopy {
+/// A copy of the project's database. Dropping it deletes the copy.
+struct DatabaseCopy {
     server: Config,
-    pub name: String,
-    pub port: u16,
+    name: String,
 }
 
 impl DatabaseCopy {
     fn create(server: &Config, name: String, template: &str) -> Result<Self> {
         let copy = Self {
             server: server.clone(),
-            port: port(server),
             name,
         };
         // An interrupted run leaves its copy behind.
