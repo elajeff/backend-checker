@@ -16,6 +16,11 @@ static VALUES: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 static LISTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\(\s*\?(\s*,\s*\?)+\s*\)").unwrap());
+// Django, GORM and Sequelize name their savepoints differently in every run, and Django its cursors.
+static NAMES: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"^((?:RELEASE |ROLLBACK TO )?SAVEPOINT|DECLARE|FETCH .*FROM|CLOSE) ("[^"]*"|\S+)"#)
+        .unwrap()
+});
 
 /// The statement without its values, so the same query with another id counts as the same.
 /// `None` for what a driver sends by itself: an empty statement, tidying up its prepared ones, or
@@ -34,7 +39,7 @@ pub fn shape(sql: &str) -> Option<String> {
     let shape = shape.split_whitespace().collect::<Vec<_>>().join(" ");
     let shape = shape.trim_end_matches([';', ' ']);
     let by_driver = ["", "SELECT ?"].contains(&shape) || shape.starts_with("DEALLOCATE");
-    (!by_driver).then(|| shape.to_string())
+    (!by_driver).then(|| NAMES.replace(shape, "$1 ?").to_string())
 }
 
 /// The values that `shape` takes out, in the same order.
@@ -79,6 +84,16 @@ mod tests {
         same(
             "DELETE FROM a WHERE id IN (1, 2,$3)",
             "DELETE FROM a WHERE id IN (?)",
+        );
+        same("SAVEPOINT \"s139872_x1\"", "SAVEPOINT ?");
+        same("ROLLBACK TO SAVEPOINT sp1390;", "ROLLBACK TO SAVEPOINT ?");
+        same(
+            "DECLARE \"curs_1390\" CURSOR FOR SELECT id FROM a",
+            "DECLARE ? CURSOR FOR SELECT id FROM a",
+        );
+        same(
+            "FETCH FORWARD 50 FROM \"curs_1390\"",
+            "FETCH FORWARD ? FROM ?",
         );
         assert_eq!(shape(" ; "), None);
         assert_eq!(shape("DEALLOCATE ALL"), None);
