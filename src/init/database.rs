@@ -121,6 +121,14 @@ fn in_spring_settings(folder: &Path, variables: &Variables) -> Result<Option<Dat
     Ok(None)
 }
 
+/// The file with Django's settings, if it names PostgreSQL. The address is often written there too,
+/// and then no variable can point the app to the copy.
+pub fn in_django_settings(folder: &Path) -> Option<String> {
+    let engine = r#"["']django\.(db|contrib\.gis\.db)\.backends\.post"#;
+    let files = git(folder, &["grep", "-lE", engine, "--", "*.py"]).ok()?;
+    files.lines().next().map(String::from)
+}
+
 struct Address {
     scheme: String,
     /// With the password and the `@`.

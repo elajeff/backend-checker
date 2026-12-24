@@ -59,3 +59,37 @@ url = "{url}"
     let copies = "SELECT 1 FROM pg_database WHERE datname LIKE 'bc_init_%'";
     assert!(postgres.query(copies, &[]).unwrap().is_empty());
 }
+
+#[test]
+#[ignore = "needs Python"]
+fn writes_the_settings_of_a_django_app() {
+    let project = Project::new("init-django", "", "{}");
+    fs::remove_file(project.0.join("backend-checker.toml")).unwrap();
+    fs::create_dir_all(project.0.join("src/shop")).unwrap();
+    let engine = "DATABASES = {'default': {'ENGINE': 'django.db.backends.postgresql'}}\n";
+    project.write("src/shop/settings.py", engine);
+    // Answers like `runserver`, so the test doesn't need Django.
+    project.write(
+        "src/manage.py",
+        "# django.core.management
+import sys
+from http.server import HTTPServer, SimpleHTTPRequestHandler
+assert sys.argv[1] == 'runserver'
+HTTPServer(('127.0.0.1', int(sys.argv[2])), SimpleHTTPRequestHandler).serve_forever()
+",
+    );
+    project.git("add .");
+
+    let output = project.run(&["init"]);
+    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    assert!(output.status.success(), "{text}");
+    assert!(
+        text.contains("src/shop/settings.py uses PostgreSQL"),
+        "{text}"
+    );
+    let settings = fs::read_to_string(project.0.join("backend-checker.toml")).unwrap();
+    assert_eq!(
+        settings,
+        "[app]\nstart = \"python src/manage.py runserver {port} --noreload\"\n"
+    );
+}

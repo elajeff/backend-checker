@@ -77,6 +77,24 @@ pub fn init(config: &Path) -> Result<()> {
             "Found the database {}.",
             url.rsplit('/').next().unwrap_or_default()
         ),
+        None if let Some(file) = database::in_django_settings(folder) => println!(
+            "\
+{file} uses PostgreSQL, but no .env file has the address. Until the copy gets its own database, \
+requests change yours. Let that file read the name and the port from the environment:
+
+  'NAME': os.environ.get('DB_NAME', '...'),
+  'PORT': os.environ.get('DB_PORT', '5432'),
+
+Then add this to backend-checker.toml, with your own login and name in the url:
+
+  [app.env]
+  DB_NAME = \"{{db_name}}\"
+  DB_PORT = \"{{db_port}}\"
+
+  [database]
+  url = \"postgresql://user:password@localhost:5432/name\"
+"
+        ),
         None => println!(
             "Found no PostgreSQL database. If the app uses one, add it as [database] before the \
              first check, or the requests change it."
@@ -244,8 +262,16 @@ fn find_python(folder: &Path) -> Result<Option<(&'static str, String)>> {
         .collect();
     // Examples and scripts are usually further down than the app.
     files.sort_by_key(|file| (file.matches('/').count(), *file));
+    let read = |file: &str| fs::read_to_string(folder.join(file)).unwrap_or_default();
+    let is_django =
+        |file: &&&str| file.ends_with("manage.py") && read(file).contains("django.core.management");
+    if let Some(manage) = files.iter().find(is_django) {
+        // The copy is never edited, so it doesn't need the second process that reloads it.
+        let start = format!("{manage} runserver {{port}} --noreload");
+        return Ok(Some(("a Django app", start)));
+    }
     for file in files {
-        let text = fs::read_to_string(folder.join(file)).unwrap_or_default();
+        let text = read(file);
         let Some(app) = app.captures(&text) else {
             continue;
         };
