@@ -298,7 +298,6 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 
 - [ ] Django and Gradle in `init`
 - [ ] Notice every start command that also builds
-- [ ] Stop the apps if the check itself is killed
 - [ ] Try the automatic checks in Gemini CLI, Cursor and Copilot
 - [ ] Post the result on GitHub pull requests
 - [ ] Compare queries in SQLite and MySQL, not only PostgreSQL

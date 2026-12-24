@@ -4,6 +4,8 @@ use std::fs::{self, File};
 use std::io;
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::process::Child;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU16, AtomicU32, Ordering};
 use std::sync::{LazyLock, Mutex};
@@ -22,6 +24,8 @@ use crate::settings::App;
 /// A started backend. Dropping it stops the process and everything it started.
 pub struct RunningApp {
     child: Box<dyn ChildWrapper>,
+    #[cfg(unix)]
+    watcher: Child,
     log: PathBuf,
     pub url: String,
 }
@@ -85,13 +89,15 @@ impl RunningApp {
             .stderr(output);
         let mut command = CommandWrap::from(command);
         // Windows also ends everything in a job when the check itself is killed. A build isn't in
-        // one, since it can leave a daemon running for the next build.
+        // one, since it can leave a daemon running for the next build. `watch` does it elsewhere.
         #[cfg(windows)]
         command.wrap(JobObject).wrap(KillOnDrop);
         #[cfg(unix)]
         command.wrap(ProcessGroup::leader());
         let child = spawn(command).with_context(|| format!("can't run {start}"))?;
         let mut running = Self {
+            #[cfg(unix)]
+            watcher: watch(child.id())?,
             child,
             log,
             url: format!("http://127.0.0.1:{port}"),
@@ -141,6 +147,11 @@ impl RunningApp {
 
 impl Drop for RunningApp {
     fn drop(&mut self) {
+        #[cfg(unix)]
+        {
+            let _ = self.watcher.kill();
+            let _ = self.watcher.wait();
+        }
         let _ = self.child.kill();
         has_stopped(self.child.id());
         let _ = fs::remove_file(&self.log);
@@ -264,6 +275,15 @@ fn stop_tree(pid: u32) {
     let _ = Command::new("kill")
         .args(["-KILL", "--", &format!("-{pid}")])
         .output();
+}
+
+/// Kills the process group as soon as the check is gone, since that closes the pipe `read` waits for.
+/// Without `--` for `kill`, which the shell of Debian and Ubuntu takes for a number.
+#[cfg(unix)]
+fn watch(group: u32) -> io::Result<Child> {
+    shell(&format!("read _; kill -KILL -{group}"))
+        .stdin(Stdio::piped())
+        .spawn()
 }
 
 #[cfg(windows)]
