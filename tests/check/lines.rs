@@ -183,7 +183,7 @@ fn automatic_checks_ask_for_missing_requests() {
     let settings = fs::read_to_string(project.0.join("backend-checker.toml")).unwrap();
     project.write(
         "backend-checker.toml",
-        &(settings + "[[request]]\nsend = \"GET /notes/2\"\n"),
+        &(settings + "[[request]]\nsend = \"GET /notes/2\"\nstatus = 404\n"),
     );
     let command = text
         .lines()

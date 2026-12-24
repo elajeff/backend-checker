@@ -139,6 +139,7 @@ In Java, the JVM's debugger interface is turned on with `JAVA_TOOL_OPTIONS`, and
 - The files are saved as a commit under `refs/worktree/backend-checker`, which isn't on any branch and isn't pushed. Ignored files aren't in it.
 - Both versions run from checkouts in `.git/backend-checker`. Whatever they need from outside Git has to be in `share`.
 - If some edited lines didn't run, the AI is asked to add requests for up to 20 of them and to run the check once more. An edit that only touches `backend-checker.toml` doesn't start another check.
+- If requests already failed before the edit, the AI is asked to look at up to 20 of them. It adds `status` to the ones that are meant to fail and corrects wrong requests. If the backend is wrong, it only tells you. It's asked once per request.
 - The AI gets the short report. The one with every change is in `.git/backend-checker/report.txt`.
 - If the check can't run, for example because the database is off, the AI gets the error once per edit.
 - A check is stopped after 10 minutes.

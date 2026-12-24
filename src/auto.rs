@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 
-use crate::check::{Comparison, compare_versions};
+use crate::check::{Comparison, Failed, compare_versions};
 use crate::checkout::{self, git};
 use crate::edits::Edits;
 use crate::settings::{App, Settings};
@@ -108,8 +108,11 @@ fn check(folder: &Path) -> Result<Option<String>> {
             results.push((config, result));
         }
     }
-    let file = checkout::data_folder(folder)?.join("report.txt");
-    text(&results, &old, &file)
+    let data = checkout::data_folder(folder)?;
+    let changes = text(&results, &old, &data.join("report.txt"))?;
+    let failures = ask_about_failures(&results, &old, &data.join("failed.txt"))?;
+    let messages: Vec<_> = changes.into_iter().chain(failures).collect();
+    Ok((!messages.is_empty()).then(|| messages.join("\n\n")))
 }
 
 /// Compares two commits, unless nothing in `watch` was edited.
@@ -171,12 +174,13 @@ edit. None of them ran these edited lines, so it can't tell what the edit does t
   {lines}
 
 The user wants requests for them. Add them at the end of that file, in the way the others are \
-written, and don't change anything else:
+written, and don't change the others for this:
 - Send what makes each line run. For a limit, send a value right at it and one just past it, but \
 keep dates a few months away from it, since the file is used again later. For a page, ask for \
 exactly as many items as there are. For an update, leave some fields out. For a rule about who's \
 allowed, send it as somebody else too.
 - Take ids and page cursors from earlier answers with `save` instead of making them up.
+- If one is meant to fail, add the status it should get, such as `status = 404`.
 - Leave out lines that no request can reach, such as a scheduled job.
 
 Then run this, which can take a minute or two:
@@ -187,6 +191,63 @@ If a line is still listed, its request doesn't reach it, so correct that request
 At the end, tell the user in a few plain sentences what the run shows and which lines are still \
 untested."
     )
+}
+
+/// Asks about the requests that failed before the edit too. The ones it asked about go into `file`,
+/// so the AI hears about each of them once and not after every edit.
+fn ask_about_failures(
+    results: &[(PathBuf, Comparison)],
+    old: &str,
+    file: &Path,
+) -> Result<Option<String>> {
+    if results.is_empty() {
+        return Ok(None);
+    }
+    let asked = fs::read_to_string(file).unwrap_or_default();
+    let mut messages = Vec::new();
+    // Without the ones that work by now, so it asks again if they break.
+    let mut still_failing = String::new();
+    for (config, result) in results {
+        let (known, new): (Vec<_>, Vec<_>) = result
+            .already_failed
+            .iter()
+            .partition(|failed| asked.lines().any(|line| line == failed.request));
+        let new = &new[..new.len().min(MOST_LINES)];
+        for Failed { request, .. } in known.iter().chain(new) {
+            still_failing += &format!("{request}\n");
+        }
+        if new.is_empty() {
+            continue;
+        }
+        let lines: Vec<_> = new
+            .iter()
+            .map(|Failed { request, answer }| format!("{request} {answer}"))
+            .collect();
+        let lines = lines.join("\n  ");
+        let config = config.display();
+        messages.push(format!(
+            "\
+backend-checker sends the requests in {config} to the backend from before and after an edit. These \
+failed both times, so it can't tell what an edit does to the code after the error:
+
+  {lines}
+
+The user wants you to look into each of them, without changing the backend:
+- If it's meant to fail, such as a login with a wrong password, add the status it gets to the \
+request, such as `status = 401`.
+- If the request is wrong, such as an old id or a missing field, correct the request.
+- If the backend is wrong, leave the request and the code as they are, and tell the user in a few \
+plain sentences what's wrong and where. They decide what to do about it.
+
+If you corrected a request, run this, which can take a minute or two:
+
+  backend-checker --config \"{config}\" --against {old}
+
+At the end, tell the user which requests you corrected or marked."
+        ));
+    }
+    fs::write(file, still_failing)?;
+    Ok((!messages.is_empty()).then(|| messages.join("\n\n")))
 }
 
 fn message(report: &str, file: &Path) -> String {
