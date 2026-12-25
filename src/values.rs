@@ -16,6 +16,7 @@ static CHANGING: LazyLock<Regex> = LazyLock::new(|| {
             (?<hour>\d\d):(?<minute>\d\d)(:(?<second>\d\d(\.\d+)?))?(?<zone>Z|[+-]\d\d(:?\d\d)?)?)
         | (?<header_day>\d\d)\ (?<header_month>[A-Z][a-z]{2})\ (?<header_year>\d{4})\ (?<clock>\d\d:\d\d:\d\d)
         | eyJ[\w-]+\.(?<claims>[\w-]+)\.[\w-]+
+        | :(?<signed>1[0-9A-Za-z]{5}):[\w-]{43}
         | \b(?<epoch>\d{10})(?<fraction>\d{3}|\d{6}|\.\d+)?\b
         ",
     )
@@ -152,6 +153,14 @@ fn seconds(found: &Captures) -> Option<f64> {
     if let Some(epoch) = number("epoch") {
         return Some(epoch);
     }
+    // Django signs values such as sessions with the time in base 62: `e30:1xfwf3:<signature>`.
+    if let Some(signed) = found.name("signed") {
+        const DIGITS: &str = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+        let mut digits = signed.as_str().chars();
+        return digits.try_fold(0.0, |time, digit| {
+            Some(time * 62.0 + DIGITS.find(digit)? as f64)
+        });
+    }
     if let Some(clock) = found.name("clock") {
         const MONTHS: &str = "JanFebMarAprMayJunJulAugSepOctNovDec";
         let month = MONTHS.find(&found["header_month"])? / 3 + 1;
@@ -260,5 +269,12 @@ mod tests {
         let other = token("eyJzdWIiOiIyIiwiZXhwIjoxNzk3OTM3MjA1fQ", "b3Ro");
         assert!(values.same(&old, &new));
         assert!(!values.same(&old, &other));
+
+        // {"user":1}, twice, and {"user":2}, from Django
+        let old = "eyJ1c2VyIjoxfQ:1xfwf3:_yUcxugkChbsfOu1f4Tw64C2Qq5fWyf_LeZ6F5u-QtU";
+        let new = "eyJ1c2VyIjoxfQ:1xfwf8:nFwIoMCGviOPzkMiNghg-FBUFcPZ7nAgFu8xu5Zns_8";
+        let other = "eyJ1c2VyIjoyfQ:1xfwf8:rcYNp_hU0f0sybiwX63ZQIBWHkh7Zg8v0hyknJ0MzTw";
+        assert!(values.same(old, new));
+        assert!(!values.same(old, other));
     }
 }
