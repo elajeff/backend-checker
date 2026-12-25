@@ -1,0 +1,209 @@
+// Node runs this before the app, because NODE_OPTIONS has it as `--require`. It puts a breakpoint
+// on every statement and call in the edited lines. The condition of each notes that it ran and is
+// never true, so nothing stops.
+"use strict";
+
+const fs = require("fs");
+const path = require("path");
+const { Session } = require("inspector");
+const { fileURLToPath } = require("url");
+
+const given = JSON.parse(fs.readFileSync(path.join(__dirname, "node.json"), "utf8"));
+const root = fs.realpathSync(given.root);
+// The app could replace it, as some tests do.
+const { appendFileSync } = fs;
+const session = new Session();
+
+function plain(file) {
+  const full = path.resolve(root, file);
+  return process.platform === "win32" ? full.toLowerCase() : full;
+}
+
+const edited = new Map();
+for (const [name, lines] of Object.entries(given.files)) edited.set(plain(name), { name, lines });
+
+function note(what, name, place) {
+  // The app is stopped without a chance to write anything at the end.
+  appendFileSync(path.join(__dirname, "notes"), `${what}\t${place}\t${name}\n`);
+}
+
+/** The answer is there right away, since it's the same thread. */
+function ask(method, params) {
+  let answer;
+  session.post(method, params, (error, result) => {
+    if (error) throw new Error(error.message);
+    answer = result;
+  });
+  return answer;
+}
+
+/** Where each part of the generated code comes from, in the order of the generated code. */
+function decode({ mappings, sources, sourceRoot }, folder) {
+  const digits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  const files = sources.map((source) =>
+    plain(source.startsWith("file:") ? fileURLToPath(source) : path.resolve(folder, sourceRoot || "", source)),
+  );
+  const parts = [];
+  let [source, line, column] = [0, 0, 0];
+  mappings.split(";").forEach((texts, lineNumber) => {
+    let columnNumber = 0;
+    for (const text of texts.split(",").filter(Boolean)) {
+      const numbers = [];
+      let [value, shift] = [0, 0];
+      for (const letter of text) {
+        const digit = digits.indexOf(letter);
+        value += (digit & 31) << shift;
+        shift += 5;
+        if (digit < 32) {
+          numbers.push(value & 1 ? -(value >> 1) : value >> 1);
+          [value, shift] = [0, 0];
+        }
+      }
+      columnNumber += numbers[0];
+      const part = { lineNumber, columnNumber };
+      // Without the others it's code that the build tool has added.
+      if (numbers.length > 1) {
+        source += numbers[1];
+        line += numbers[2];
+        column += numbers[3];
+        Object.assign(part, { file: files[source], line: line + 1, column });
+      }
+      parts.push(part);
+    }
+  });
+  return parts;
+}
+
+/** The parts of a script that was built from other files. */
+function readMap(url, script) {
+  const data = /^data:[^,]*,/.exec(url);
+  try {
+    if (data) {
+      const text = url.slice(data[0].length);
+      const json = data[0].includes("base64") ? Buffer.from(text, "base64") : decodeURIComponent(text);
+      return decode(JSON.parse(json), path.dirname(script));
+    }
+    const file = path.resolve(path.dirname(script), decodeURIComponent(url));
+    return decode(JSON.parse(fs.readFileSync(file, "utf8")), path.dirname(file));
+  } catch {
+    // Such as a package that names a map and doesn't come with it.
+  }
+}
+
+/** The last part that starts at the place or before it, in the same line. */
+function partAt(parts, { lineNumber, columnNumber }) {
+  let [low, high] = [0, parts.length];
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    const part = parts[middle];
+    const isAfter = part.lineNumber - lineNumber || part.columnNumber - columnNumber;
+    if (isAfter > 0) high = middle;
+    else low = middle + 1;
+  }
+  const part = parts[low - 1];
+  return part && part.lineNumber === lineNumber ? part : undefined;
+}
+
+function follow({ scriptId, url, sourceMapURL }) {
+  if (!url.startsWith("file:") && !path.isAbsolute(url)) return;
+  const script = url.startsWith("file:") ? fileURLToPath(url) : url;
+  if (script.includes(`${path.sep}node_modules${path.sep}`)) return;
+  const map = sourceMapURL && readMap(sourceMapURL, script);
+  const files = new Set(map ? map.map((part) => part.file) : [plain(script)]);
+  const wanted = [...files].filter((file) => edited.has(file));
+  if (!wanted.length) return;
+
+  const start = { scriptId, lineNumber: 0, columnNumber: 0 };
+  const { locations } = ask("Debugger.getPossibleBreakpoints", { start });
+  for (const file of wanted) {
+    const { name, lines } = edited.get(file);
+    const own = map && map.filter((part) => part.file === file);
+    if (own && isMinified(own)) continue;
+    // Without a map it's what Node runs, where it has replaced types with spaces.
+    const source = map
+      ? fs.readFileSync(path.join(root, name), "utf8")
+      : ask("Debugger.getScriptSource", { scriptId }).scriptSource;
+    const texts = source.split("\n").map((text) => text.trimEnd());
+    const code = own && new Set(own.map((part) => part.line));
+    /** The places in each line of the source. */
+    const places = new Map();
+    for (const place of locations) {
+      // The end of a function, which has no code of its own.
+      if (place.type === "return") continue;
+      const direct = { file, line: place.lineNumber + 1, column: place.columnNumber };
+      const from = map ? partAt(map, place) : direct;
+      if (!from || from.file !== file) continue;
+      if (!places.has(from.line)) places.set(from.line, []);
+      places.get(from.line).push({ place, column: from.column });
+    }
+    for (const line of lines) {
+      const text = (texts[line - 1] || "").trim();
+      const isCode = /\w/.test(text) && !/^(\/\/|\/?\*)/.test(text) && (!code || code.has(line));
+      if (!isCode) continue;
+      const found = places.get(line) || around(line, texts, places);
+      for (const { place, column } of found) watch(place, name, `${line}:${column}`);
+    }
+    note("loaded", name, 0);
+  }
+}
+
+/** Then a branch often has no place of its own any more, and would count as run. */
+function isMinified(parts) {
+  const count = (key) => new Set(parts.map((part) => part[key])).size;
+  return count("lineNumber") * 2 < count("line");
+}
+
+/** Where to look for a line that has no place of its own. */
+function around(line, texts, places) {
+  const inside = () => {
+    const after = [...places.keys()].filter((other) => other > line);
+    return after.length ? places.get(Math.min(...after)).slice(0, 1) : [];
+  };
+  const text = (line) => texts[line - 1];
+  // The start of a function or a branch counts as run if what's in it ran.
+  if (/\)[^()]*\{$|\($|^\s*(\} ?)?(else|try|finally|case|default|do)\b/.test(text(line))) return inside();
+  // In a long statement it's the line that this one is indented under.
+  let indent = text(line).search(/\S/);
+  for (let above = line - 1; above > 0 && indent > 0; above--) {
+    const start = text(above).search(/\S/);
+    if (start < 0 || start >= indent) continue;
+    if (places.has(above)) return places.get(above).slice(-1);
+    // One of the parameters of a function.
+    if (text(above).endsWith("(")) return inside();
+    indent = start;
+  }
+  return [];
+}
+
+const watched = new Map();
+
+function watch({ scriptId, lineNumber, columnNumber }, name, place) {
+  note("code", name, place);
+  const key = `${scriptId}:${lineNumber}:${columnNumber}`;
+  if (!watched.has(key)) {
+    const location = { scriptId, lineNumber, columnNumber };
+    const condition = `globalThis[Symbol.for("backend-checker")]("${key}")`;
+    const { breakpointId } = ask("Debugger.setBreakpoint", { location, condition });
+    watched.set(key, { breakpointId, places: [] });
+  }
+  watched.get(key).places.push([name, place]);
+}
+
+function onRun(key) {
+  const { breakpointId, places } = watched.get(key);
+  // Once is enough, and it keeps loops fast.
+  ask("Debugger.removeBreakpoint", { breakpointId });
+  for (const [name, place] of places) note("ran", name, place);
+  return false;
+}
+
+Object.defineProperty(globalThis, Symbol.for("backend-checker"), { value: onRun });
+session.connect();
+session.on("Debugger.scriptParsed", ({ params }) => {
+  try {
+    follow(params);
+  } catch {
+    // The app has to go on. The file isn't noted as loaded then.
+  }
+});
+session.post("Debugger.enable");

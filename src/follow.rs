@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::{env, fs};
@@ -14,7 +14,7 @@ use crate::sqlite::Copy;
 /// Finds out which of the edited lines an app runs, gives it a copy of its SQLite file and listens to
 /// its statements, without a change to the app.
 pub struct Follower {
-    /// For the Python script and what it writes down.
+    /// For the scripts and what they write down.
     folder: PathBuf,
     jvm: Option<Listener>,
     pub env: BTreeMap<String, OsString>,
@@ -36,18 +36,23 @@ impl Follower {
             jvm: None,
             env: BTreeMap::new(),
         };
-        let written_in = |language: &str| -> Lines {
-            let files = edited.iter().filter(|(file, _)| ending(file) == language);
+        let written_in = |endings: &[&str]| -> Lines {
+            let files = edited.iter();
+            let files = files.filter(|(file, _)| endings.contains(&ending(file)));
             files
                 .map(|(file, lines)| (file.clone(), lines.clone()))
                 .collect()
         };
-        let (python, java) = (written_in("py"), written_in("java"));
+        let (python, java) = (written_in(&["py"]), written_in(&["java"]));
+        let node = written_in(&["cjs", "cts", "js", "jsx", "mjs", "mts", "ts", "tsx"]);
         if !python.is_empty() || database.is_some() {
             follower.follow_python(app, project, &python, database)?;
         }
         if !java.is_empty() {
             follower.follow_java(app, project, java)?;
+        }
+        if !node.is_empty() {
+            follower.follow_node(app, project, &node)?;
         }
         Ok(follower)
     }
@@ -60,13 +65,9 @@ impl Follower {
         database: Option<(&Copy, u16)>,
     ) -> Result<()> {
         fs::create_dir_all(&self.folder)?;
-        let files: BTreeMap<_, Vec<_>> = edited
-            .iter()
-            .map(|(file, lines)| (file, lines.keys().collect()))
-            .collect();
         let database = database
             .map(|(database, port)| json!({ "originals": database.originals, "copy": database.path, "port": port }));
-        let input = json!({ "root": project, "files": files, "database": database });
+        let input = json!({ "root": project, "files": numbers(edited), "database": database });
         fs::write(self.folder.join("input.json"), input.to_string())?;
         let script = self.folder.join("sitecustomize.py");
         fs::write(script, include_str!("follow.py"))?;
@@ -77,6 +78,22 @@ impl Follower {
         let folders = env::split_paths(&usual).filter(|path| !path.as_os_str().is_empty());
         let path = env::join_paths([self.folder.clone()].into_iter().chain(folders))?;
         self.env.insert(PATH.into(), path);
+        Ok(())
+    }
+
+    fn follow_node(&mut self, app: &App, project: &Path, edited: &Lines) -> Result<()> {
+        fs::create_dir_all(&self.folder)?;
+        let input = json!({ "root": project, "files": numbers(edited) });
+        fs::write(self.folder.join("node.json"), input.to_string())?;
+        let script = self.folder.join("follow.js");
+        fs::write(&script, include_str!("follow.js"))?;
+
+        const OPTIONS: &str = "NODE_OPTIONS";
+        let mut options = usual_value(app, OPTIONS);
+        // A backslash would be an escape in the quotes.
+        let script = script.display().to_string().replace('\\', "/");
+        options.push(format!(" --require \"{script}\""));
+        self.env.insert(OPTIONS.into(), options);
         Ok(())
     }
 
@@ -106,23 +123,43 @@ impl Follower {
     pub fn finish(mut self) -> Followed {
         let mut followed = self.jvm.take().map(Listener::finish).unwrap_or_default();
         let notes = fs::read_to_string(self.folder.join("notes")).unwrap_or_default();
+        // In Node one line can have more than one place, such as `12:4` and `12:20`.
+        let (mut code, mut ran) = (HashSet::new(), HashSet::new());
         for note in notes.lines() {
             let mut parts = note.splitn(3, '\t');
-            let (Some(what), Some(line), Some(file)) = (parts.next(), parts.next(), parts.next())
+            let (Some(what), Some(place), Some(file)) = (parts.next(), parts.next(), parts.next())
             else {
                 continue;
             };
-            let place = (file.to_string(), line.parse().unwrap_or_default());
             match what {
                 "started" => drop(followed.started.insert("py")),
-                "loaded" => drop(followed.loaded.insert(place.0)),
-                "code" => drop(followed.code.insert(place)),
-                "ran" => drop(followed.ran.insert(place)),
+                "loaded" => drop(followed.loaded.insert(file.into())),
+                "code" => drop(code.insert((file, place))),
+                "ran" => drop(ran.insert((file, place))),
                 _ => {}
             }
         }
+        let line = |(file, place): &(&str, &str)| {
+            let line = place.split(':').next().unwrap_or_default();
+            (file.to_string(), line.parse().unwrap_or_default())
+        };
+        let not_ran: HashSet<_> = code.difference(&ran).map(line).collect();
+        let (ran_partly, all_ran): (Vec<_>, Vec<_>) = ran
+            .iter()
+            .map(line)
+            .partition(|place| not_ran.contains(place));
+        followed.code.extend(code.iter().map(line));
+        followed.ran.extend(all_ran);
+        followed.ran_partly.extend(ran_partly);
         followed
     }
+}
+
+fn numbers(edited: &Lines) -> BTreeMap<&String, Vec<&u32>> {
+    let files = edited.iter();
+    files
+        .map(|(file, lines)| (file, lines.keys().collect()))
+        .collect()
 }
 
 /// What the app would get without the change made here.

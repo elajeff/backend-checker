@@ -89,6 +89,77 @@ def drop(id):
     );
 }
 
+/// `notes.ts` is built into a file with one line more and a source map. Every edit has a part that
+/// `GET /notes/1` doesn't run.
+#[test]
+#[ignore = "needs Node"]
+fn lists_edited_node_lines_that_no_request_ran() {
+    let requests = "[[request]]\nsend = \"GET /notes/1\"\n";
+    let project = Project::new("node", requests, "{}");
+    let settings = fs::read_to_string(project.0.join("backend-checker.toml")).unwrap();
+    let start = settings
+        .lines()
+        .find(|line| line.starts_with("start"))
+        .unwrap();
+    let settings = settings.replace(start, "build = 'node build.js'\nstart = 'node app.js'");
+    project.write("backend-checker.toml", &settings);
+    project.write(".gitignore", "built.js*");
+    project.write(
+        "build.js",
+        "\
+const fs = require('fs');
+const code = fs.readFileSync('notes.ts', 'utf8');
+const mappings = ';AAAA' + ';AACA'.repeat(code.split('\\n').length - 1);
+fs.writeFileSync('built.js.map', JSON.stringify({ version: 3, sources: ['notes.ts'], mappings }));
+fs.writeFileSync('built.js', `'use strict';\\n${code}\\n//# sourceMappingURL=built.js.map`);
+",
+    );
+    let app = "\
+const { find } = require('./built.js');
+require('http').createServer((request, response) => {
+  if (request.url !== '/health') response.statusCode = find(request.url.slice(7));
+  response.end();
+}).listen(process.env.PORT, '127.0.0.1');
+";
+    let notes = "\
+exports.find = (id) => {
+  return save({
+    id: id,
+  });
+};
+function save(note) {
+  if (note.id === '3') {
+    return 404;
+  }
+  return 200;
+}
+";
+    project.write("app.js", app);
+    project.write("notes.ts", notes);
+    project.git("add .");
+    project.git("-c user.name=test -c user.email=test@example.com commit --quiet -m node");
+    project.write(
+        "app.js",
+        &app.replace(
+            "  response.end",
+            "  if (request.url === '/notes/2') response.statusCode = 500;\n  response.end",
+        ),
+    );
+    project.write(
+        "notes.ts",
+        &notes.replace("id: id", "id: `${id}`").replace(
+            "    return 404;",
+            "    // Only in January\n    note.id = '4';\n    return 403;",
+        ),
+    );
+    let output = project.check();
+    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    assert_eq!(
+        text,
+        "0 of 1 requests changed\n\nNo request ran these edited lines:\n  app.js:4 (part of it): if (request.url === '/notes/2') response.statusCode = 500;\n  notes.ts:9-10: note.id = '4';\n"
+    );
+}
+
 /// Every edit has a part that `GET /notes/1` doesn't run.
 #[test]
 #[ignore = "needs Java 17"]

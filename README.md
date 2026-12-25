@@ -40,7 +40,7 @@ Ria and Ola can now delete each other's comments. None of that project's own tes
 - Lists requests that take much longer than before, at least three times as long and 100 ms more. Both versions run again to be sure.
 - Tells a new id from a wrong one. Ids that were in your data have to stay the same, and new ones have to turn up in the same places. Times made during a run are compared with its start.
 - Runs by itself after an AI tool edits something, if you turn that on.
-- Lists the edited lines that none of your requests ran, for backends in Java or in Python 3.12 or newer. In other languages it says that it can't tell.
+- Lists the edited lines that none of your requests ran, for backends in Java, in Python 3.12 or newer, or in Node. In other languages it says that it can't tell.
 - Lists the endpoints none of your requests go to, if the app has an OpenAPI description.
 
 ## Running it
@@ -182,7 +182,7 @@ That took 45 seconds on top of the edit. The new requests stay in the file for t
 
 It also gets the requests that already failed before the edit, once each. It marks the ones that are meant to fail, corrects the ones that are written wrong, and tells you if the backend has the bug. It doesn't change the backend.
 
-In languages where it can't follow the lines, such as TypeScript, the AI compares the edit with your requests itself. It tells you what they don't seem to reach and offers to add some.
+In languages where it can't follow the lines, such as Go, the AI compares the edit with your requests itself. It tells you what they don't seem to reach and offers to add some.
 
 If nothing changed, every edited line ran and no request failed, you don't hear from it. It only runs in projects with a `backend-checker.toml`. If much of the repository isn't the backend, list the backend's paths in `watch` and edits elsewhere are skipped:
 
@@ -243,7 +243,7 @@ I wrote those mistakes myself, so I also had a script make 300 small breaks: a f
 
 I went through all 115 that weren't reported. None had a different answer or query that backend checker overlooked. Most of them need a request I didn't have: a name of 256 characters, a page that's exactly full, or an update that sends only one field.
 
-In the Python and Java backends, no request ran the line of 47 breaks. The list of edited lines that no request ran had 41 of them. In the other six my script had put a `;` or an empty line in place of the code, and they were listed once I deleted the line instead. It never listed a line that had run.
+In the Python and Java backends, no request ran the line of 47 breaks. The list of edited lines that no request ran had 41 of them. In the other six my script had put a `;` or an empty line in place of the code, and they were listed once I deleted the line instead. It never listed a line that had run. In the RealWorld API it listed all 9, with source maps turned on in its build and the removed lines deleted.
 
 I also gave Claude the lines of the 88 breaks that only needed another request, without saying what was broken. The requests it wrote showed 57 of them.
 
@@ -275,7 +275,7 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 | `src/compare.rs`, `src/answers.rs` | Finding the requests that changed, and what's different in their answers |
 | `src/values.rs` | Telling new ids and times from wrong ones |
 | `src/edits.rs`, `src/follow.rs` | Finding the edited lines, and which of them ran |
-| `src/follow.py`, `src/jvm.rs` | Following the lines in Python and Java, and opening the copy of a SQLite file |
+| `src/follow.py`, `src/follow.js`, `src/jvm.rs` | Following the lines in Python, Node and Java, and opening the copy of a SQLite file |
 | `src/endpoints.rs`, `src/report.rs`, `src/progress.rs` | Endpoints without a request, the report, and how far a check is |
 | `examples/test_app.rs`, `tests/` | A small backend for the tests, and the tests |
 
@@ -298,7 +298,6 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 
 ## To do
 
-- [ ] Follow the edited lines in Node
 - [ ] Gradle in `init`
 - [ ] Notice every start command that also builds
 - [ ] Try the automatic checks in Gemini CLI, Cursor and Copilot

@@ -110,11 +110,12 @@ If a request gets a status of 400 or more from both versions, or no answer, the 
 
 ## Edited lines that didn't run
 
-After the report comes a list of the edited lines that didn't run while the requests were sent. For now that works for Java, and for Python 3.12 and newer. Edited files in other languages, such as TypeScript or Go, are listed as files where it can't tell.
+After the report comes a list of the edited lines that didn't run while the requests were sent. For now that works for Java, Python 3.12 and newer, and Node. Edited files in other languages, such as Go or Ruby, are listed as files where it can't tell.
 
 - A line that ran while the app was starting counts as run.
 - For a line that was only removed, it looks at whether the old version ran it. Those have `(removed)` behind them.
 - A line in the middle of a long statement, such as the second line of an SQL text, counts as run if the statement ran. Decorators, annotations and the start of a method count as run if the method ran.
+- In Node each statement and call counts on its own. If only some of them ran, the line has `(part of it)` behind its number, such as `if (id === 2) remove(id)` when the id was never 2.
 - Comments and blank lines aren't listed. Neither are tests: files in a folder called `test`, `tests`, `__tests__` or `spec`, files named like `test_notes.py`, `notes_test.go`, `notes.test.ts` or `notes.spec.ts`, and `conftest.py`.
 - With `watch` set, only those paths are looked at.
 - A line that ran isn't always tested. `if count > 100:` runs with any count, but only 100 and 101 show whether it should have been `>=`.
@@ -122,6 +123,8 @@ After the report comes a list of the edited lines that didn't run while the requ
 - What a rule on a Java field does, such as `@Size(max = 120)`, can't be told from the lines that ran, so it isn't listed.
 
 The app needs no change for this. In Python, a small script is put in `PYTHONPATH`, and Python tells it once about every line that runs. Python doesn't read that variable if it's started with `-I` or `-E`, and then the files are listed as ones where it can't tell.
+
+In Node, a small script is loaded with `--require` in `NODE_OPTIONS`. It uses Node's own debugger to put a breakpoint on each edited line that doesn't stop anything. If the code is built first, such as with `tsc` or esbuild, turn on source maps in the build (`"sourceMap": true`, `--sourcemap`). Without them, or if the build is minified, the files are listed as ones where it can't tell. That also happens if the start command sets `NODE_OPTIONS` itself, and to files the app never loads.
 
 In Java, the JVM's debugger interface is turned on with `JAVA_TOOL_OPTIONS`, and each edited line gets a breakpoint that doesn't stop anything. It connects to backend checker on this machine and isn't open to others. The start command can't have a debugger of its own.
 

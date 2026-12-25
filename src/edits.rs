@@ -12,7 +12,8 @@ const CODE: [&str; 19] = [
 ];
 
 /// The languages where it can tell which lines ran.
-pub const FOLLOWED: &str = "Java and in Python 3.12 or newer";
+pub const FOLLOWED: &str =
+    "Java, in Python 3.12 or newer, and in Node if built code has source maps";
 
 /// Line numbers and their text, by file. The paths are relative to the app's folder.
 pub type Lines = BTreeMap<String, BTreeMap<u32, String>>;
@@ -28,12 +29,15 @@ pub struct Edits {
 /// What an app did with the edited lines of its version.
 #[derive(Clone, Default)]
 pub struct Followed {
-    /// Endings of the languages that it did follow.
+    /// Endings of the languages where it would know about every file that's loaded. In Node a build
+    /// can leave out where its code came from.
     pub started: HashSet<&'static str>,
     pub loaded: HashSet<String>,
     /// Lines that can run. Comments and the like can't.
     pub code: HashSet<(String, u32)>,
     pub ran: HashSet<(String, u32)>,
+    /// Lines with more than one statement or call, where only some of them ran.
+    pub ran_partly: HashSet<(String, u32)>,
 }
 
 impl Edits {
@@ -120,7 +124,9 @@ pub fn not_followed(edits: &Edits, old: &Followed, new: &Followed) -> Vec<String
         .into_iter()
         .flat_map(|(lines, followed)| {
             let files = lines.keys();
-            files.filter(|file| !followed.started.contains(ending(file)))
+            files.filter(|file| {
+                !followed.loaded.contains(*file) && !followed.started.contains(ending(file))
+            })
         });
     // A file can have both new and removed lines.
     let files: BTreeSet<_> = files.cloned().collect();
@@ -145,6 +151,9 @@ pub fn not_run(edits: &Edits, old: &Followed, new: &Followed) -> Vec<String> {
             let mut close = |part: Option<(u32, u32, &str)>| {
                 if let Some((start, end, text)) = part {
                     let end = match start == end {
+                        true if followed.ran_partly.contains(&(file.clone(), start)) => {
+                            " (part of it)".into()
+                        }
                         true => String::new(),
                         false => format!("-{end}"),
                     };
@@ -213,6 +222,7 @@ diff --git tests/test_notes.py tests/test_notes.py
                 loaded: ["app/notes.py".into()].into(),
                 code: places(code),
                 ran: places(ran),
+                ran_partly: HashSet::new(),
             }
         };
         let (old, new) = (followed(&[20], &[]), followed(&[3, 5, 6, 7], &[3, 7]));
