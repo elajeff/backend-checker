@@ -104,7 +104,23 @@ function partAt(parts, { lineNumber, columnNumber }) {
   return part && part.lineNumber === lineNumber ? part : undefined;
 }
 
-function follow({ scriptId, url, sourceMapURL }) {
+/** Every statement and call between two places in a script, or up to its end. */
+function findPlaces(start, end) {
+  const places = [];
+  for (;;) {
+    // Node only returns the first 1000. Past the last one, it returns that one again.
+    const { locations } = ask("Debugger.getPossibleBreakpoints", end ? { start, end } : { start });
+    const next = locations.filter(
+      (place) => place.lineNumber > start.lineNumber || place.columnNumber >= start.columnNumber,
+    );
+    if (!next.length) return places;
+    places.push(...next);
+    const { lineNumber, columnNumber } = next[next.length - 1];
+    start = { ...start, lineNumber, columnNumber: columnNumber + 1 };
+  }
+}
+
+function follow({ scriptId, url, sourceMapURL, endLine }) {
   if (!url.startsWith("file:") && !path.isAbsolute(url)) return;
   const script = url.startsWith("file:") ? fileURLToPath(url) : url;
   if (script.includes(`${path.sep}node_modules${path.sep}`)) return;
@@ -113,8 +129,6 @@ function follow({ scriptId, url, sourceMapURL }) {
   const wanted = [...files].filter((file) => edited.has(file));
   if (!wanted.length) return;
 
-  const start = { scriptId, lineNumber: 0, columnNumber: 0 };
-  const { locations } = ask("Debugger.getPossibleBreakpoints", { start });
   const { scriptSource } = ask("Debugger.getScriptSource", { scriptId });
   for (const file of wanted) {
     const { name, lines } = edited.get(file);
@@ -123,10 +137,15 @@ function follow({ scriptId, url, sourceMapURL }) {
     const texts = source.split("\n").map((text) => text.trimEnd());
     const own = map && map.filter((part) => part.file === file);
     if (own && isRewritten(own, texts, scriptSource.split("\n"))) continue;
+    // A bundle has far more code than this file.
+    const [first, last] = own ? [own[0], own[own.length - 1]] : [{ lineNumber: 0, columnNumber: 0 }];
+    const start = { scriptId, lineNumber: first.lineNumber, columnNumber: first.columnNumber };
+    const isToEnd = !last || last.lineNumber >= endLine;
+    const end = isToEnd ? undefined : { scriptId, lineNumber: last.lineNumber + 1, columnNumber: 0 };
     const code = own && new Set(own.map((part) => part.line));
     /** The places in each line of the source. */
     const places = new Map();
-    for (const place of locations) {
+    for (const place of findPlaces(start, end)) {
       // The end of a function, which has no code of its own.
       if (place.type === "return") continue;
       const direct = { file, line: place.lineNumber + 1, column: place.columnNumber };
