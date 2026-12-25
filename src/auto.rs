@@ -187,7 +187,8 @@ last edit in these files, since it only follows edited lines in {FOLLOWED}:
 
 Compare the edit with those requests, and leave the code and the requests as they are. Then tell \
 the user in one or two plain sentences what the check found and which part of the edit no request \
-seems to reach, if any. Offer to add requests for that part.
+seems to reach, if any. Offer to add requests for that part. If it's code for Node that's built \
+first, also offer to turn on source maps in that build, so the lines can be followed next time.
 
 If the files aren't part of the backend, tell the user that instead, and offer to list the \
 backend's paths as `watch` in `[app]`, so that edits elsewhere are skipped."
