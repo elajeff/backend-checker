@@ -11,8 +11,8 @@ use crate::jvm::Listener;
 use crate::settings::App;
 use crate::sqlite::Copy;
 
-/// Finds out which of the edited lines an app runs and gives it a copy of its SQLite file, without
-/// a change to the app.
+/// Finds out which of the edited lines an app runs, gives it a copy of its SQLite file and listens to
+/// its statements, without a change to the app.
 pub struct Follower {
     /// For the Python script and what it writes down.
     folder: PathBuf,
@@ -21,13 +21,14 @@ pub struct Follower {
 }
 
 impl Follower {
-    /// For the version in `project`. `name` keeps the runs apart.
+    /// For the version in `project`. `name` keeps the runs apart. The statements of the `database`
+    /// go to the port with it.
     pub fn start(
         app: &App,
         project: &Path,
         name: &str,
         edited: &Lines,
-        database: Option<&Copy>,
+        database: Option<(&Copy, u16)>,
     ) -> Result<Self> {
         let folder = format!("backend-checker-{}-{name}", std::process::id());
         let mut follower = Self {
@@ -53,7 +54,7 @@ impl Follower {
         app: &App,
         project: &Path,
         edited: &Lines,
-        database: Option<&Copy>,
+        database: Option<(&Copy, u16)>,
     ) -> Result<()> {
         fs::create_dir_all(&self.folder)?;
         let files: BTreeMap<_, Vec<_>> = edited
@@ -61,7 +62,7 @@ impl Follower {
             .map(|(file, lines)| (file, lines.keys().collect()))
             .collect();
         let database = database
-            .map(|database| json!({ "originals": database.originals, "copy": database.path }));
+            .map(|(database, port)| json!({ "originals": database.originals, "copy": database.path, "port": port }));
         let input = json!({ "root": project, "files": files, "database": database });
         fs::write(self.folder.join("input.json"), input.to_string())?;
         let script = self.folder.join("sitecustomize.py");

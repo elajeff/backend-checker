@@ -6,7 +6,7 @@ Shows what your backend does differently after an edit. It runs the last commit 
 
 I write a lot of code with AI tools. A diff shows which lines an edit changed, and the tests show whether the things I thought of still work. Neither tells me that a page now loads every row twice, or that an endpoint stopped checking who's asking.
 
-Built with Rust. It works with any backend that speaks HTTP, whatever language it's written in. The database part needs PostgreSQL.
+Built with Rust. It works with any backend that speaks HTTP, whatever language it's written in. It copies PostgreSQL and SQLite databases. With SQLite, the queries are only compared in Python apps so far.
 
 ## What it looks like
 
@@ -34,7 +34,7 @@ Ria and Ola can now delete each other's comments. None of that project's own tes
 - Checks out the last commit next to your files, then builds and starts both. `--against <commit>` compares with another one.
 - Gives each version its own copy of your database. The original is only read.
 - Sends the requests from your settings file, as different users if you want. It can record them while you use the app.
-- Compares the status, the headers, every JSON field and the SQL each request ran, with the values in it. A small proxy in front of PostgreSQL notes the statements, so the app needs no plugin.
+- Compares the status, the headers, every JSON field and the SQL each request ran, with the values in it. A small proxy in front of PostgreSQL notes the statements, and Python tells which ones SQLite gets, so the app needs no plugin.
 - Runs the old version twice. Whatever differs between those two runs, such as a random value or a scheduled job, isn't reported.
 - Counts queries that come long after their answer, such as the ones of a worker, over the whole run. If an edit adds or removes one, it's listed under `In the background`.
 - Lists requests that take much longer than before, at least three times as long and 100 ms more. Both versions run again to be sure.
@@ -300,7 +300,8 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 - [ ] Notice every start command that also builds
 - [ ] Try the automatic checks in Gemini CLI, Cursor and Copilot
 - [ ] Post the result on GitHub pull requests
-- [ ] Compare queries in SQLite and MySQL, not only PostgreSQL
+- [ ] Compare SQLite queries in apps that aren't in Python
+- [ ] MySQL
 - [ ] Name the part of an edit that caused each change
 - [ ] Downloads for Intel Macs and ARM Linux
 

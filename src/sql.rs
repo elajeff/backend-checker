@@ -24,8 +24,9 @@ static NAMES: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// The statement without its values, so the same query with another id counts as the same.
-/// `None` for what a driver sends by itself: an empty statement, tidying up its prepared ones, or
-/// `SELECT 1` to see if a connection still works after a pause.
+/// `None` for what a driver sends by itself: an empty statement, tidying up its prepared ones,
+/// `SELECT 1` to see if a connection still works after a pause, or `SELECT QUOTE(...)`, which Django
+/// asks SQLite in debug mode to write a statement down.
 pub fn shape(sql: &str) -> Option<String> {
     let shape = VALUES.replace_all(sql, |found: &Captures| {
         if let Some(name) = found.name("name") {
@@ -39,7 +40,9 @@ pub fn shape(sql: &str) -> Option<String> {
     let shape = LISTS.replace_all(&shape, "(?)");
     let shape = shape.split_whitespace().collect::<Vec<_>>().join(" ");
     let shape = shape.trim_end_matches([';', ' ']);
-    let by_driver = ["", "SELECT ?"].contains(&shape) || shape.starts_with("DEALLOCATE");
+    let by_driver = ["", "SELECT ?"].contains(&shape)
+        || shape.starts_with("DEALLOCATE")
+        || shape.starts_with("SELECT QUOTE(?)");
     (!by_driver).then(|| NAMES.replace(shape, "$1 ?").to_string())
 }
 
@@ -104,5 +107,6 @@ mod tests {
         assert_eq!(shape(" ; "), None);
         assert_eq!(shape("DEALLOCATE ALL"), None);
         assert_eq!(shape("SELECT 1"), None);
+        assert_eq!(shape("SELECT QUOTE('a'), QUOTE(2)"), None);
     }
 }

@@ -3,7 +3,7 @@ use std::path::Path;
 use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 
 use crate::app::RunningApp;
 use crate::checkout;
@@ -79,13 +79,16 @@ impl<'a> Version<'a> {
                 vec![("{db_port}", port.to_string()), ("{db_name}", name)]
             }
             Some(Source::Sqlite(file)) => {
+                proxy = Some(Proxy::for_sqlite()?);
                 let path = &copy.insert(file.copy(name, folder)?).path;
                 // Backslashes would be escapes in some of the texts this goes into.
                 vec![("{db_file}", path.display().to_string().replace('\\', "/"))]
             }
             None => Vec::new(),
         };
-        let follower = Follower::start(&settings.app, folder, name, edited, copy.as_ref())?;
+        let database = copy.as_ref().zip(proxy.as_ref());
+        let database = database.map(|(copy, proxy)| (copy, proxy.port));
+        let follower = Follower::start(&settings.app, folder, name, edited, database)?;
         let app = RunningApp::start(&settings.app, folder, &places, &follower.env);
         let is_sent_to_copy = settings.app.uses("{db_file}") || follower.noted("copy");
         if copy.is_some() && !is_sent_to_copy {
@@ -218,10 +221,11 @@ impl<'a> Version<'a> {
         }
         run.followed = self.follower.finish();
         if let Some(proxy) = self.proxy {
-            let rest = proxy
-                .finish()
-                .context("the app never connected to its copy of the database")?;
-            run.transactions.extend(rest);
+            let rest = proxy.finish();
+            if rest.is_none() && !is_sqlite {
+                bail!("the app never connected to its copy of the database");
+            }
+            run.transactions.extend(rest.into_iter().flatten());
         }
         Ok(run)
     }

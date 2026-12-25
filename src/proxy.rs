@@ -41,7 +41,8 @@ pub struct Statement {
     pub parameters: Vec<String>,
 }
 
-/// Sits between the app and Postgres and notes the statements that go through.
+/// Sits between the app and Postgres and notes the statements that go through. With SQLite nothing
+/// goes through, and `follow.py` tells it the statements.
 pub struct Proxy {
     pub port: u16,
     log: Arc<Mutex<Log>>,
@@ -56,8 +57,29 @@ struct Log {
     connections: Vec<JoinHandle<()>>,
 }
 
+impl Log {
+    /// Call this when something is sent. Returns the moment it belongs to.
+    fn sent(&mut self) -> Moment {
+        self.last_message = Some(Instant::now());
+        match self.moment {
+            Moment::After(done) if done.elapsed() > LATEST => Moment::Idle,
+            moment => moment,
+        }
+    }
+}
+
 impl Proxy {
     pub fn start(database_port: u16) -> Result<Self> {
+        Self::listen(move |client, log| pass_on(client, database_port, log))
+    }
+
+    pub fn for_sqlite() -> Result<Self> {
+        Self::listen(read_told)
+    }
+
+    fn listen(
+        handle: impl Fn(TcpStream, &Mutex<Log>) -> io::Result<()> + Copy + Send + 'static,
+    ) -> Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let port = listener.local_addr()?.port();
         // An app that connects to `localhost` tries this one first, and on Windows it takes two
@@ -71,7 +93,7 @@ impl Proxy {
                     let log = Arc::clone(&shared);
                     // A dropped connection ends in an error here, and the app sees it too.
                     let connection = thread::spawn(move || {
-                        let _ = pass_on(client, database_port, &log);
+                        let _ = handle(client, &log);
                     });
                     shared.lock().unwrap().connections.push(connection);
                 }
@@ -193,14 +215,7 @@ fn read_statements(
             rest = after.get(1..).unwrap_or_default();
             String::from_utf8_lossy(text).into_owned()
         };
-        let moment = {
-            let mut log = log.lock().unwrap();
-            log.last_message = Some(Instant::now());
-            match log.moment {
-                Moment::After(done) if done.elapsed() > LATEST => Moment::Idle,
-                moment => moment,
-            }
-        };
+        let moment = log.lock().unwrap().sent();
         match header[0] {
             // Query
             b'Q' => {
@@ -261,6 +276,39 @@ fn read_answers(
         client.write_all(&header)?;
         client.write_all(&body)?;
     }
+}
+
+/// Reads the statements of a connection to a SQLite file, each after its length. An empty one means
+/// that another connection starts. The app waits for the answer, so none of them can be taken for one
+/// of the next request.
+fn read_told(mut client: TcpStream, log: &Mutex<Log>) -> io::Result<()> {
+    client.set_nodelay(true)?;
+    let mut pending = Pending::default();
+    let mut is_open = false;
+    let mut length = [0; 4];
+    while client.read_exact(&mut length).is_ok() {
+        let sql = String::from_utf8_lossy(&read_body(&mut client, length)?).into_owned();
+        let mut words = sql.split_whitespace().map(str::to_uppercase);
+        match words.next().as_deref() {
+            Some("BEGIN") => is_open = true,
+            Some("COMMIT" | "END") | None => is_open = false,
+            Some("ROLLBACK") if words.all(|word| word != "TO") => is_open = false,
+            _ => {}
+        }
+        let mut log = log.lock().unwrap();
+        let moment = log.sent();
+        let parameters = Vec::new();
+        pending
+            .transaction
+            .push((moment, Statement { sql, parameters }));
+        if !is_open {
+            log.transactions.extend(pending.take());
+        }
+        drop(log);
+        client.write_all(&[0])?;
+    }
+    log.lock().unwrap().transactions.extend(pending.take());
+    Ok(())
 }
 
 type Reader<'a> = BufReader<&'a TcpStream>;
