@@ -8,9 +8,10 @@ static VALUES: LazyLock<Regex> = LazyLock::new(|| {
         r#"(?xs)
         (?<name> "[^"]*")
         | (?<comment> /\*.*?\*/ | --[^\n]*)
-        | [eE]?'(?<text>(?:[^'\\]|''|\\.)*)'
+        | \b[eE]'(?<escaped>(?:[^'\\]|''|\\.)*)'
+        | '(?<text>(?:[^']|'')*)'
         | \$(?<parameter>\d+)
-        | \b\d+(?:\.\d+)?\b
+        | \b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b
         "#,
     )
     .unwrap()
@@ -48,7 +49,7 @@ pub fn values(sql: &str, parameters: &[String]) -> Vec<String> {
         if found.name("name").is_some() || found.name("comment").is_some() {
             return None;
         }
-        if let Some(text) = found.name("text") {
+        if let Some(text) = found.name("text").or(found.name("escaped")) {
             return Some(text.as_str().replace("''", "'"));
         }
         let parameter = found.name("parameter").and_then(|number| {
@@ -84,6 +85,11 @@ mod tests {
         same(
             "DELETE FROM a WHERE id IN (1, 2,$3)",
             "DELETE FROM a WHERE id IN (?)",
+        );
+        // A backslash only escapes something after an E.
+        same(
+            r"SELECT a = 'C:\', E'it\'s' FROM b WHERE c < 2.0e+30",
+            "SELECT a = ?, ? FROM b WHERE c < ?",
         );
         same("SAVEPOINT \"s139872_x1\"", "SAVEPOINT ?");
         same("ROLLBACK TO SAVEPOINT sp1390;", "ROLLBACK TO SAVEPOINT ?");
