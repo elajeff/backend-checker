@@ -37,16 +37,30 @@ function ask(method, params) {
   return answer;
 }
 
-/** Where each part of the generated code comes from, in the order of the generated code. */
-function decode({ mappings, sources, sourceRoot }, folder) {
+/** A path in a source map that's in `folder`. */
+function sourceFile(source, folder) {
+  // webpack's are in the folder it was started in, such as `webpack://app/./src/notes.ts`.
+  const inRoot = /^webpack:\/\/[^/]*\/(.*)/.exec(source);
+  if (inRoot) return plain(inRoot[1]);
+  if (source.startsWith("file:")) return plain(fileURLToPath(source));
+  // Next.js has folders such as `[id]`, and writes them as `%5Bid%5D`.
+  const name = source.replace(/(%[\da-f]{2})+/gi, decodeURIComponent);
+  return plain(path.resolve(folder, name));
+}
+
+/** Where each part of the generated code comes from, in the order of the generated code. `from` is
+ * where the code starts that the map is for. */
+function decode(map, folder, from = { line: 0, column: 0 }) {
+  if (map.sections) return map.sections.flatMap(({ map, offset }) => decode(map, folder, offset));
+  const { mappings, sources } = map;
   const digits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-  const files = sources.map((source) =>
-    plain(source.startsWith("file:") ? fileURLToPath(source) : path.resolve(folder, sourceRoot || "", source)),
-  );
-  const parts = [];
+  const files = sources.map((source) => sourceFile(source || "", path.resolve(folder, map.sourceRoot || "")));
+  // Or what's before the first part would belong to the map before this one.
+  const parts = [{ lineNumber: from.line, columnNumber: from.column }];
   let [source, line, column] = [0, 0, 0];
-  mappings.split(";").forEach((texts, lineNumber) => {
-    let columnNumber = 0;
+  mappings.split(";").forEach((texts, index) => {
+    const lineNumber = from.line + index;
+    let columnNumber = index ? 0 : from.column;
     for (const text of texts.split(",").filter(Boolean)) {
       const numbers = [];
       let [value, shift] = [0, 0];
