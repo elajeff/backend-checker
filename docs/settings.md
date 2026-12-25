@@ -31,6 +31,8 @@ In `cmd` a program path needs backslashes: `start = '.venv\Scripts\python.exe -m
 
 The last commit is checked out in `.git/backend-checker`. Folders in `share` are linked into it, so both versions use the same ones. That's fine for dependencies, but not for build output.
 
+Next.js refuses links that lead out of its root folder, so the build gets the folder that contains both. If `next.config` sets `outputFileTracingRoot` or `turbopack.root` itself, that one is used and the build can fail.
+
 A version that's still built from the last check isn't built again. It is if the `build` command or something in `share` has changed.
 
 Once the file is complete, change something a request returns and run a check. If it says 0 changed, the edit doesn't get into the build. In the RealWorld API, `nx build` took the old output from its cache, and `nx build --skip-nx-cache` fixed that.

@@ -31,7 +31,8 @@ pub struct RunningApp {
 }
 
 impl RunningApp {
-    pub fn build(app: &App, folder: &Path) -> Result<()> {
+    /// `root` is a folder outside of `folder` that has everything the build needs.
+    pub fn build(app: &App, folder: &Path, root: Option<&Path>) -> Result<()> {
         let Some(build) = &app.build else {
             return Ok(());
         };
@@ -47,6 +48,11 @@ impl RunningApp {
             .stdin(Stdio::null())
             .stdout(output.try_clone()?)
             .stderr(output);
+        if let Some(root) = root {
+            // Next.js doesn't build with a linked `node_modules` outside of its root. This is how
+            // hosts such as Vercel tell it, and the app's own settings go before it.
+            command.env("NEXT_PRIVATE_OUTPUT_TRACE_ROOT", root);
+        }
         let mut child = spawn(command.into()).with_context(|| format!("can't run {build}"))?;
         let status = child.wait()?;
         has_stopped(child.id());

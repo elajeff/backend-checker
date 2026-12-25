@@ -335,8 +335,10 @@ fn shares_files_that_are_not_in_git() {
     fs::create_dir(project.0.join("packages")).unwrap();
     project.write("packages/one.txt", "1");
     let settings = fs::read_to_string(project.0.join("backend-checker.toml")).unwrap();
-    let share = "[app]\nshare = [\"routes.json\", \"packages\"]";
-    project.write("backend-checker.toml", &settings.replace("[app]", share));
+    let list = if cfg!(windows) { "set" } else { "env" };
+    let share =
+        format!("[app]\nshare = [\"routes.json\", \"packages\"]\nbuild = \"{list} > built.txt\"");
+    project.write("backend-checker.toml", &settings.replace("[app]", &share));
 
     // The second run finds the copy and the link from the first one.
     for _ in 0..2 {
@@ -349,6 +351,13 @@ fn shares_files_that_are_not_in_git() {
         fs::read_to_string(old.join("packages/one.txt")).unwrap(),
         "1"
     );
+    // Next.js only follows the links into this folder.
+    let built = fs::read_to_string(old.join("built.txt")).unwrap();
+    let root = built
+        .lines()
+        .find_map(|line| line.strip_prefix("NEXT_PRIVATE_OUTPUT_TRACE_ROOT="));
+    let root = Path::new(root.unwrap()).canonicalize().unwrap();
+    assert_eq!(root, project.0.canonicalize().unwrap());
 }
 
 #[test]
