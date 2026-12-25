@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
-use crate::database::Source;
+use crate::database::{Server, Source};
+use crate::sqlite;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -22,15 +23,18 @@ pub struct Settings {
     pub requests: Vec<Request>,
 }
 
-/// The Postgres database to copy for each version. The original is only read.
+/// The database to copy for each version. The original is only read.
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Database {
-    pub url: String,
+#[serde(rename_all = "lowercase")]
+pub enum Database {
+    /// Of a Postgres database.
+    Url(String),
+    /// Of SQLite, relative to the folder of the app.
+    File(PathBuf),
 }
 
 /// How to start the backend. `start` and `env` can contain `{port}`, the port it has to listen
-/// on, and with a database also `{db_port}` and `{db_name}`.
+/// on, and with a database also `{db_port}` and `{db_name}`, or `{db_file}` for SQLite.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct App {
@@ -115,15 +119,22 @@ impl App {
     pub fn ready_path(&self) -> &str {
         self.ready.as_deref().unwrap_or("/")
     }
+
+    pub fn uses(&self, name: &str) -> bool {
+        self.start.contains(name) || self.env.values().any(|value| value.contains(name))
+    }
 }
 
 impl Settings {
     /// Has to live longer than the copies made from it.
     pub fn open_database(&self, project: &Path) -> Result<Option<Source>> {
-        let database = self.database.as_ref();
-        database
-            .map(|database| Source::open(&database.url, project))
-            .transpose()
+        Ok(match &self.database {
+            Some(Database::Url(url)) => {
+                Some(Source::Postgres(Box::new(Server::open(url, project)?)))
+            }
+            Some(Database::File(path)) => Some(Source::Sqlite(sqlite::File::open(path, project)?)),
+            None => None,
+        })
     }
 
     pub fn load(path: &Path) -> Result<Self> {
@@ -137,11 +148,8 @@ impl Settings {
             fs::read_to_string(path).with_context(|| format!("can't read {}", path.display()))?;
         let settings: Self =
             toml::from_str(&text).with_context(|| format!("can't use {}", path.display()))?;
-        let uses = |name: &str| {
-            settings.app.start.contains(name)
-                || settings.app.env.values().any(|value| value.contains(name))
-        };
-        if settings.database.is_some() && !(uses("{db_port}") && uses("{db_name}")) {
+        let is_postgres = matches!(settings.database, Some(Database::Url(_)));
+        if is_postgres && !(settings.app.uses("{db_port}") && settings.app.uses("{db_name}")) {
             // The app would connect to its usual database, and the requests would change it.
             bail!("`start` or `env` has to pass {{db_port}} and {{db_name}} to the app");
         }

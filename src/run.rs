@@ -3,7 +3,7 @@ use std::path::Path;
 use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 
 use crate::app::RunningApp;
 use crate::checkout;
@@ -13,7 +13,7 @@ use crate::follow::Follower;
 use crate::progress;
 use crate::proxy::{Moment, Proxy, Transaction};
 use crate::requests::{Answer, Session};
-use crate::settings::{Request, Settings};
+use crate::settings::{Database, Request, Settings};
 
 /// Some apps still send statements after they've answered. They belong to that request, so the next
 /// one waits until nothing was sent for this long.
@@ -71,14 +71,30 @@ impl<'a> Version<'a> {
         edited: &Lines,
     ) -> Result<Self> {
         progress::show(name, "starting");
-        let copy = database.map(|source| source.copy(name)).transpose()?;
-        let proxy = database
-            .map(|source| Proxy::start(source.port()))
-            .transpose()?;
-        let follower = Follower::start(&settings.app, folder, name, edited)?;
-        let port = proxy.as_ref().map(|proxy| proxy.port);
-        let database = port.zip(copy.as_deref());
-        let app = RunningApp::start(&settings.app, folder, database, &follower.env)?;
+        let (mut proxy, mut copy) = (None, None);
+        let places = match database {
+            Some(Source::Postgres(server)) => {
+                let name = server.copy(name)?;
+                let port = proxy.insert(Proxy::start(server.port())?).port;
+                vec![("{db_port}", port.to_string()), ("{db_name}", name)]
+            }
+            Some(Source::Sqlite(file)) => {
+                let path = &copy.insert(file.copy(name, folder)?).path;
+                // Backslashes would be escapes in some of the texts this goes into.
+                vec![("{db_file}", path.display().to_string().replace('\\', "/"))]
+            }
+            None => Vec::new(),
+        };
+        let follower = Follower::start(&settings.app, folder, name, edited, copy.as_ref())?;
+        let app = RunningApp::start(&settings.app, folder, &places, &follower.env);
+        let is_sent_to_copy = settings.app.uses("{db_file}") || follower.noted("copy");
+        if copy.is_some() && !is_sent_to_copy {
+            bail!(
+                "the app would open its own database file. Let it read the path from a variable, and \
+                 set that in [app.env], such as `DATABASE_URL = \"file:{{db_file}}\"`"
+            );
+        }
+        let app = app?;
         let mut session = Session::new(
             app.url.clone(),
             settings.users.clone(),
@@ -196,6 +212,10 @@ impl<'a> Version<'a> {
     pub fn stop(self) -> Result<Run> {
         let mut run = self.run;
         drop(self.app);
+        let is_sqlite = matches!(self.settings.database, Some(Database::File(_)));
+        if is_sqlite && !self.settings.app.uses("{db_file}") && !self.follower.noted("opened") {
+            bail!("the app never opened its copy of the database");
+        }
         run.followed = self.follower.finish();
         if let Some(proxy) = self.proxy {
             let rest = proxy

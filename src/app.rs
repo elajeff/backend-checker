@@ -59,22 +59,18 @@ impl RunningApp {
         Ok(())
     }
 
-    /// `env` goes on top of the environment in the settings.
+    /// `places` are the names to fill in, and `env` goes on top of the environment in the settings.
     pub fn start(
         app: &App,
         folder: &Path,
-        database: Option<(u16, &str)>,
+        places: &[(&str, String)],
         env: &BTreeMap<String, OsString>,
     ) -> Result<Self> {
         let port = free_port()?;
         let fill = |text: &str| {
             let text = text.replace("{port}", &port.to_string());
-            match database {
-                Some((port, name)) => text
-                    .replace("{db_port}", &port.to_string())
-                    .replace("{db_name}", name),
-                None => text,
-            }
+            let fill = |text: String, (name, value): &(&str, String)| text.replace(name, value);
+            places.iter().fold(text, fill)
         };
         let log = std::env::temp_dir().join(format!("backend-checker-{port}.log"));
         let output = File::create(&log)?;

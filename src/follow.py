@@ -1,5 +1,6 @@
 """Python imports this by itself at startup, because it's called sitecustomize.py and its folder is
-in PYTHONPATH. It notes which of the edited lines have code and which of those run."""
+in PYTHONPATH. It notes which of the edited lines have code and which of those run, and opens a copy
+in place of the project's SQLite file."""
 
 import ast
 import json
@@ -38,17 +39,10 @@ def places(source, path, edited):
     return found
 
 
-def follow(folder):
-    with open(os.path.join(folder, "edited.json"), encoding="utf-8") as file:
-        edited = json.load(file)
+def follow(edited, note):
     files = {os.path.abspath(os.path.join(edited["root"], name)): name for name in edited["files"]}
     files = {os.path.normcase(path): name for path, name in files.items()}
-    # The app is stopped without a chance to write anything at the end.
-    notes = open(os.path.join(folder, "notes"), "a", encoding="utf-8", buffering=1)
     loaded = {}
-
-    def note(what, name="", line=0):
-        notes.write(f"{what}\t{line}\t{name}\n")
 
     def on_line(code, line):
         name = files.get(os.path.normcase(code.co_filename))
@@ -72,5 +66,51 @@ def follow(folder):
     sys.monitoring.set_events(3, sys.monitoring.events.LINE)
 
 
-if sys.version_info >= (3, 12):
-    follow(os.path.dirname(os.path.abspath(__file__)))
+def use_copy(database, note):
+    import sqlite3
+    from urllib.parse import quote, unquote
+
+    def plain(path):
+        return os.path.normcase(os.path.realpath(path))
+
+    copy = database["copy"]
+    own = {plain(path) for path in database["originals"]}
+    connect = sqlite3.connect
+
+    def connect_to_copy(database, *args, **options):
+        path, query = os.fsdecode(database), None
+        # Such as `file:///C:/app/db.sqlite3?mode=ro`.
+        if options.get("uri") and path.startswith("file:"):
+            path, _, query = path[5:].partition("?")
+            path = unquote(path[2:] if path.startswith("//") else path)
+            if os.name == "nt" and path[2:3] == ":":
+                path = path[1:]
+        # The app can have the path of the copy from `{db_file}` too.
+        if plain(path) in own | {plain(copy)}:
+            note("opened")
+            database = copy
+            if query is not None:
+                path = quote(copy.replace(os.sep, "/").lstrip("/"), safe="/:")
+                database = f"file:///{path}?{query}"
+        return connect(database, *args, **options)
+
+    sqlite3.connect = sqlite3.dbapi2.connect = connect_to_copy
+    note("copy")
+
+
+def main(folder):
+    with open(os.path.join(folder, "input.json"), encoding="utf-8") as file:
+        given = json.load(file)
+    # The app is stopped without a chance to write anything at the end.
+    notes = open(os.path.join(folder, "notes"), "a", encoding="utf-8", buffering=1)
+
+    def note(what, name="", line=0):
+        notes.write(f"{what}\t{line}\t{name}\n")
+
+    if given["database"]:
+        use_copy(given["database"], note)
+    if given["files"] and sys.version_info >= (3, 12):
+        follow(given, note)
+
+
+main(os.path.dirname(os.path.abspath(__file__)))

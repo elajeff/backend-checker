@@ -21,6 +21,7 @@ mod requests;
 mod run;
 mod settings;
 mod sql;
+mod sqlite;
 mod switch;
 mod values;
 

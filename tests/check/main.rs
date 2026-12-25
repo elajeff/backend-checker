@@ -4,6 +4,7 @@ mod find;
 mod init;
 mod lines;
 mod record;
+mod sqlite;
 
 use std::fs;
 use std::path::{Path, PathBuf};
