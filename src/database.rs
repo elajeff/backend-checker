@@ -9,9 +9,17 @@ use anyhow::{Context, Result, bail};
 use postgres::config::Host;
 use postgres::{Client, Config, NoTls};
 
+use crate::sqlite;
+
+/// Where the copies for the versions come from.
+pub enum Source {
+    Postgres(Box<Server>),
+    Sqlite(sqlite::File),
+}
+
 /// A copy of the project's database, which itself is only read. Every version gets a copy of this
 /// one, so they start with the same data, whatever a dev server does to the original meanwhile.
-pub struct Source {
+pub struct Server {
     server: Config,
     name: String,
     /// Different in each project folder, since only checks in the same folder wait for each other.
@@ -23,7 +31,7 @@ pub struct Source {
     copies: Mutex<Vec<DatabaseCopy>>,
 }
 
-impl Source {
+impl Server {
     pub fn open(url: &str, project: &Path) -> Result<Self> {
         let mut server: Config = url.parse().context("can't use the database url")?;
         let name = server
@@ -83,7 +91,7 @@ impl Source {
     }
 }
 
-impl Drop for Source {
+impl Drop for Server {
     fn drop(&mut self) {
         let copies = self.copies.get_mut().unwrap();
         // All at once, or Postgres would save the ones to disk that are deleted next.

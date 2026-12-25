@@ -266,14 +266,14 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 | `src/find.rs` | Going through the commits to find a change |
 | `src/auto.rs`, `src/switch.rs` | Checking after an AI edit, and turning that on and off |
 | `src/init.rs`, `src/init/database.rs` | Writing the first settings file, and finding the database for it |
-| `src/checkout.rs`, `src/app.rs`, `src/database.rs` | Checking out a version, starting an app, copying the database |
+| `src/checkout.rs`, `src/app.rs`, `src/database.rs`, `src/sqlite.rs` | Checking out a version, starting an app, copying the database |
 | `src/record.rs`, `src/recording.rs` | Recording requests, and writing them as settings |
 | `src/requests.rs`, `src/run.rs` | Sending the requests to one version |
 | `src/proxy.rs`, `src/parameters.rs`, `src/sql.rs` | Noting the SQL statements and the values in them |
 | `src/compare.rs`, `src/answers.rs` | Finding the requests that changed, and what's different in their answers |
 | `src/values.rs` | Telling new ids and times from wrong ones |
 | `src/edits.rs`, `src/follow.rs` | Finding the edited lines, and which of them ran |
-| `src/follow.py`, `src/jvm.rs` | Following the lines in Python and Java |
+| `src/follow.py`, `src/jvm.rs` | Following the lines in Python and Java, and opening the copy of a SQLite file |
 | `src/endpoints.rs`, `src/report.rs`, `src/progress.rs` | Endpoints without a request, the report, and how far a check is |
 | `examples/test_app.rs`, `tests/` | A small backend for the tests, and the tests |
 

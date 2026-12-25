@@ -3,7 +3,7 @@ use std::fs;
 use crate::automatic::{auto, auto_check};
 use crate::*;
 
-fn python() -> &'static str {
+pub fn python() -> &'static str {
     if cfg!(windows) { "python" } else { "python3" }
 }
 

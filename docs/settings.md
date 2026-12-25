@@ -25,7 +25,7 @@ If the app doesn't start, it says why and leaves the file for you to correct. A 
 | `ready_seconds` | How long to wait for `ready`. 60 by default |
 | `answer_seconds` | How long to wait for each answer. After three requests without one, the rest aren't sent. 30 by default |
 
-`start` and `env` can contain `{port}`, `{db_port}` and `{db_name}`. The app has to listen on `{port}`.
+`start` and `env` can contain `{port}`, and `{db_port}` and `{db_name}` for PostgreSQL or `{db_file}` for SQLite. The app has to listen on `{port}`.
 
 In `cmd` a program path needs backslashes: `start = '.venv\Scripts\python.exe -m uvicorn app.main:app --port {port}'`. The single quotes keep TOML from reading them as escapes.
 
@@ -40,10 +40,23 @@ Once the file is complete, change something a request returns and run a check. I
 | Key | Meaning |
 | --- | --- |
 | `url` | The PostgreSQL database to copy, such as `postgresql://app:app@127.0.0.1:5432/app` |
+| `file` | The SQLite file to copy instead, such as `db.sqlite3`. Relative to `folder` |
+
+### PostgreSQL
 
 The user in `url` has to be allowed to create databases, and there has to be a database called `postgres` on the server. The copies are dropped after the run. If something is connected to the database, `pg_dump` and `psql` have to be on your `PATH`, unless PostgreSQL runs in Docker. The server has to be on this machine.
 
 The app has to connect with `{db_port}`, which goes through the proxy. Encryption has to be off or optional. If the driver insists on it, add `sslmode=disable` to its URL.
+
+### SQLite
+
+A Python app opens the copy by itself, even if the path is written in its code. This works for everything that uses Python's own `sqlite3`, such as Django and SQLAlchemy. A small script in `PYTHONPATH` opens the copy whenever the app asks for the file.
+
+Any other app has to read the path from a variable, and `[app.env]` sets it, such as `DATABASE_URL = "file:{db_file}"`. If an app does neither, the check stops before the first request.
+
+Your dev server can keep running. What it has written but not moved into the file yet, in `-wal` or `-journal`, is copied too.
+
+### Before the first request
 
 `idle_seconds` goes at the top of the file, above `[app]`. It's how long to watch the app before the first request, to learn what it sends on its own. 1 by default. Raise it if the app is still busy with its own work by then. If a query seems to have changed, the app is also watched for 5 seconds after the last request, since a scheduled job or a query that comes late can look like a change.
 
