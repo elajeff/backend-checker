@@ -115,15 +115,14 @@ function follow({ scriptId, url, sourceMapURL }) {
 
   const start = { scriptId, lineNumber: 0, columnNumber: 0 };
   const { locations } = ask("Debugger.getPossibleBreakpoints", { start });
+  const { scriptSource } = ask("Debugger.getScriptSource", { scriptId });
   for (const file of wanted) {
     const { name, lines } = edited.get(file);
-    const own = map && map.filter((part) => part.file === file);
-    if (own && isMinified(own)) continue;
     // Without a map it's what Node runs, where it has replaced types with spaces.
-    const source = map
-      ? fs.readFileSync(path.join(root, name), "utf8")
-      : ask("Debugger.getScriptSource", { scriptId }).scriptSource;
+    const source = map ? fs.readFileSync(path.join(root, name), "utf8") : scriptSource;
     const texts = source.split("\n").map((text) => text.trimEnd());
+    const own = map && map.filter((part) => part.file === file);
+    if (own && isRewritten(own, texts, scriptSource.split("\n"))) continue;
     const code = own && new Set(own.map((part) => part.line));
     /** The places in each line of the source. */
     const places = new Map();
@@ -147,10 +146,18 @@ function follow({ scriptId, url, sourceMapURL }) {
   }
 }
 
-/** Then a branch often has no place of its own any more, and would count as run. */
-function isMinified(parts) {
-  const count = (key) => new Set(parts.map((part) => part[key])).size;
-  return count("lineNumber") * 2 < count("line");
+/** Whether the build has joined statements, such as `if (a) b = 1` to `a && (b = 1)`. Then a branch
+ * has no place of its own, and would count as run. */
+function isRewritten(parts, texts, built) {
+  const lines = new Set(parts.map((part) => part.line));
+  const kept = new Set();
+  for (const { line, column, lineNumber, columnNumber } of parts) {
+    const word = /^(if|return)\b/.exec(texts[line - 1].slice(column, column + 7));
+    // esbuild's maps point at the spaces before it.
+    const after = built[lineNumber].slice(columnNumber).trimStart();
+    if (word && after.startsWith(word[0])) kept.add(line);
+  }
+  return [...lines].some((line) => /^\s*(if|return)\b/.test(texts[line - 1]) && !kept.has(line));
 }
 
 /** Where to look for a line that has no place of its own. */
