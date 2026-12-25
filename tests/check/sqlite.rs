@@ -64,9 +64,13 @@ fn gives_each_version_a_copy_of_an_sqlite_file() {
     assert_eq!(text, "0 of 2 requests changed\n");
 
     project.write("app.py", &APP.replace("'new'", "'newer'"));
-    let output = project.check();
+    let output = project.run(&["--full"]);
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(text.contains("1.0: \"new\" -> \"newer\""), "{text}");
+    assert!(
+        text.contains("value 1: new -> newer in INSERT INTO notes VALUES (?)"),
+        "{text}"
+    );
     let after = fs::read(project.0.join("data/notes.db-wal")).unwrap();
     assert!(before == after, "a check changed the project's own data");
 }

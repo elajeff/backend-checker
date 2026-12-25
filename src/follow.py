@@ -1,6 +1,6 @@
 """Python imports this by itself at startup, because it's called sitecustomize.py and its folder is
-in PYTHONPATH. It notes which of the edited lines have code and which of those run, and opens a copy
-in place of the project's SQLite file."""
+in PYTHONPATH. It notes which of the edited lines have code and which of those run. It also opens a
+copy in place of the project's SQLite file and tells which statements that gets."""
 
 import ast
 import json
@@ -66,6 +66,35 @@ def follow(edited, note):
     sys.monitoring.set_events(3, sys.monitoring.events.LINE)
 
 
+class Statements:
+    """Tells the check which statements a connection runs. Each one waits for the answer, or it could
+    get there after the app has answered the request."""
+
+    # Some apps open the file for every request, and Windows runs out of sockets if each time gets a
+    # new one.
+    free = []
+
+    def __init__(self, port):
+        import socket
+
+        try:
+            self.socket = self.free.pop()
+        except IndexError:
+            self.socket = socket.create_connection(("127.0.0.1", port))
+            self.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        # The connection before could have left a transaction open.
+        self("")
+
+    def __call__(self, sql):
+        text = sql.encode(errors="replace")
+        # The length counts its own four bytes, as in the messages of Postgres.
+        self.socket.sendall((len(text) + 4).to_bytes(4, "big") + text)
+        self.socket.recv(1)
+
+    def __del__(self):
+        self.free.append(self.socket)
+
+
 def use_copy(database, note):
     import sqlite3
     from urllib.parse import quote, unquote
@@ -73,7 +102,7 @@ def use_copy(database, note):
     def plain(path):
         return os.path.normcase(os.path.realpath(path))
 
-    copy = database["copy"]
+    copy, port = database["copy"], database["port"]
     own = {plain(path) for path in database["originals"]}
     connect = sqlite3.connect
 
@@ -86,15 +115,21 @@ def use_copy(database, note):
             if os.name == "nt" and path[2:3] == ":":
                 path = path[1:]
         # The app can have the path of the copy from `{db_file}` too.
-        if plain(path) in own | {plain(copy)}:
-            note("opened")
-            database = copy
-            if query is not None:
-                path = quote(copy.replace(os.sep, "/").lstrip("/"), safe="/:")
-                database = f"file:///{path}?{query}"
-        return connect(database, *args, **options)
+        if plain(path) not in own | {plain(copy)}:
+            return connect(database, *args, **options)
+        note("opened")
+        database = copy
+        if query is not None:
+            path = quote(copy.replace(os.sep, "/").lstrip("/"), safe="/:")
+            database = f"file:///{path}?{query}"
+        connection = connect(database, *args, **options)
+        connection.set_trace_callback(Statements(port))
+        return connection
 
     sqlite3.connect = sqlite3.dbapi2.connect = connect_to_copy
+    if hasattr(os, "fork"):
+        # Two processes can't share one.
+        os.register_at_fork(after_in_child=Statements.free.clear)
     note("copy")
 
 

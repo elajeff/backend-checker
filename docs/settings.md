@@ -50,9 +50,9 @@ The app has to connect with `{db_port}`, which goes through the proxy. Encryptio
 
 ### SQLite
 
-A Python app opens the copy by itself, even if the path is written in its code. This works for everything that uses Python's own `sqlite3`, such as Django and SQLAlchemy. A small script in `PYTHONPATH` opens the copy whenever the app asks for the file.
+A Python app opens the copy by itself, even if the path is written in its code. This works for everything that uses Python's own `sqlite3`, such as Django and SQLAlchemy. A small script in `PYTHONPATH` opens the copy whenever the app asks for the file, and tells the check which queries it gets.
 
-Any other app has to read the path from a variable, and `[app.env]` sets it, such as `DATABASE_URL = "file:{db_file}"`. If an app does neither, the check stops before the first request.
+Any other app has to read the path from a variable, and `[app.env]` sets it, such as `DATABASE_URL = "file:{db_file}"`. If an app does neither, the check stops before the first request. Its queries aren't compared, only the answers.
 
 Your dev server can keep running. What it has written but not moved into the file yet, in `-wal` or `-journal`, is copied too.
 
