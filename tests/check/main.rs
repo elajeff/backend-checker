@@ -53,7 +53,7 @@ impl Project {
         let answer = ureq::get(format!("http://127.0.0.1:{port}/folder")).call();
         answer.is_ok_and(|mut answer| {
             let text = answer.body_mut().read_to_string().unwrap();
-            serde_json::from_str::<PathBuf>(&text).unwrap() == folder
+            serde_json::from_str::<PathBuf>(&text).is_ok_and(|other| other == folder)
         })
     }
 
