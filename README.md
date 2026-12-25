@@ -40,7 +40,7 @@ Ria and Ola can now delete each other's comments. None of that project's own tes
 - Lists requests that take much longer than before, at least three times as long and 100 ms more. Both versions run again to be sure.
 - Tells a new id from a wrong one. Ids that were in your data have to stay the same, and new ones have to turn up in the same places. Times made during a run are compared with its start.
 - Runs by itself after an AI tool edits something, if you turn that on.
-- Lists the edited lines that none of your requests ran, for backends in Java or in Python 3.12 or newer.
+- Lists the edited lines that none of your requests ran, for backends in Java or in Python 3.12 or newer. In other languages it says that it can't tell.
 - Lists the endpoints none of your requests go to, if the app has an OpenAPI description.
 
 ## Running it
@@ -182,6 +182,8 @@ That took 45 seconds on top of the edit. The new requests stay in the file for t
 
 It also gets the requests that already failed before the edit, once each. It marks the ones that are meant to fail, corrects the ones that are written wrong, and tells you if the backend has the bug. It doesn't change the backend.
 
+In languages where it can't follow the lines, such as TypeScript, the AI compares the edit with your requests itself. It tells you what they don't seem to reach and offers to add some.
+
 If nothing changed, every edited line ran and no request failed, you don't hear from it. It only runs in projects with a `backend-checker.toml`. If much of the repository isn't the backend, list the backend's paths in `watch` and edits elsewhere are skipped:
 
 ```toml
@@ -296,6 +298,7 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 
 ## To do
 
+- [ ] Follow the edited lines in Node
 - [ ] Gradle in `init`
 - [ ] Notice every start command that also builds
 - [ ] Try the automatic checks in Gemini CLI, Cursor and Copilot

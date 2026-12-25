@@ -1,9 +1,18 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 
 use anyhow::Result;
 
 use crate::checkout::git;
+
+/// Endings of files with code that a backend can run.
+const CODE: [&str; 19] = [
+    "cjs", "cs", "cts", "ex", "exs", "go", "java", "js", "jsx", "kt", "mjs", "mts", "php", "py",
+    "rb", "rs", "scala", "ts", "tsx",
+];
+
+/// The languages where it can tell which lines ran.
+pub const FOLLOWED: &str = "Java and in Python 3.12 or newer";
 
 /// Line numbers and their text, by file. The paths are relative to the app's folder.
 pub type Lines = BTreeMap<String, BTreeMap<u32, String>>;
@@ -19,7 +28,7 @@ pub struct Edits {
 /// What an app did with the edited lines of its version.
 #[derive(Clone, Default)]
 pub struct Followed {
-    /// Endings of the languages that could be followed.
+    /// Endings of the languages that it did follow.
     pub started: HashSet<&'static str>,
     pub loaded: HashSet<String>,
     /// Lines that can run. Comments and the like can't.
@@ -69,7 +78,7 @@ impl Edits {
                     true => (&mut edits.removed, old_file, removed),
                     false => (&mut edits.new, new_file, added),
                 };
-                if ["py", "java"].contains(&ending(file)) && !is_test(file) {
+                if CODE.contains(&ending(file)) && !is_test(file) {
                     side.entry(file.into()).or_default().extend(edited);
                 }
             }
@@ -89,7 +98,7 @@ fn hunk(line: &str) -> Option<((u32, u32), (u32, u32))> {
     Some((range(old)?, range(new)?))
 }
 
-fn ending(file: &str) -> &str {
+pub fn ending(file: &str) -> &str {
     file.rsplit_once('.').unwrap_or_default().1
 }
 
@@ -97,10 +106,25 @@ fn is_test(file: &str) -> bool {
     let (folders, name) = file.rsplit_once('/').unwrap_or(("", file));
     folders
         .split('/')
-        .any(|name| name == "test" || name == "tests")
+        .any(|name| ["test", "tests", "__tests__", "spec"].contains(&name))
         || name.starts_with("test_")
-        || name.ends_with("_test.py")
+        || ["_test.", ".test.", ".spec."]
+            .iter()
+            .any(|part| name.contains(part))
         || name == "conftest.py"
+}
+
+/// The edited files in a language that wasn't followed, so nobody knows if their lines ran.
+pub fn not_followed(edits: &Edits, old: &Followed, new: &Followed) -> Vec<String> {
+    let files = [(&edits.new, new), (&edits.removed, old)]
+        .into_iter()
+        .flat_map(|(lines, followed)| {
+            let files = lines.keys();
+            files.filter(|file| !followed.started.contains(ending(file)))
+        });
+    // A file can have both new and removed lines.
+    let files: BTreeSet<_> = files.cloned().collect();
+    files.into_iter().collect()
 }
 
 /// The edited lines that didn't run in either version, with neighbours in one entry.
@@ -109,6 +133,7 @@ pub fn not_run(edits: &Edits, old: &Followed, new: &Followed) -> Vec<String> {
     for (lines, followed, note) in [(&edits.new, new, ""), (&edits.removed, old, " (removed)")] {
         for (file, lines) in lines {
             if !followed.loaded.contains(file) {
+                // Otherwise it's in `not_followed`.
                 if followed.started.contains(ending(file)) {
                     found.push(format!("{file}{note}: the app never loads this file"));
                 }

@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::check::{Comparison, Failed, compare_versions};
 use crate::checkout::{self, git};
-use crate::edits::Edits;
+use crate::edits::{Edits, FOLLOWED};
 use crate::settings::{App, Settings};
 use crate::switch;
 
@@ -155,16 +155,48 @@ fn text(results: &[(PathBuf, Comparison)], old: &str, file: &Path) -> Result<Opt
         if !result.not_run.is_empty() {
             messages.push(ask_for_requests(&result.not_run, config, old));
         }
+        if !result.not_followed.is_empty() {
+            messages.push(ask_what_is_untested(result, config));
+        }
     }
     Ok((!messages.is_empty()).then(|| messages.join("\n\n")))
 }
 
+fn first_lines(lines: &[String]) -> String {
+    let mut text = lines[..lines.len().min(MOST_LINES)].join("\n  ");
+    if lines.len() > MOST_LINES {
+        text += &format!("\n  and {} more", lines.len() - MOST_LINES);
+    }
+    text
+}
+
+/// Without this, an edit that no request ran would look like one that changed nothing.
+fn ask_what_is_untested(result: &Comparison, config: &Path) -> String {
+    let found = match result.is_different() {
+        true => "found the changes above",
+        false => "found no change",
+    };
+    let files = first_lines(&result.not_followed);
+    let config = config.display();
+    format!(
+        "\
+backend-checker {found} with the requests in {config}. But it can't tell if any of them ran the \
+last edit in these files, since it only follows edited lines in {FOLLOWED}:
+
+  {files}
+
+Compare the edit with those requests, and leave the code and the requests as they are. Then tell \
+the user in one or two plain sentences what the check found and which part of the edit no request \
+seems to reach, if any. Offer to add requests for that part.
+
+If the files aren't part of the backend, tell the user that instead, and offer to list the \
+backend's paths as `watch` in `[app]`, so that edits elsewhere are skipped."
+    )
+}
+
 /// `old` is the version from before the edit.
 fn ask_for_requests(not_run: &[String], config: &Path, old: &str) -> String {
-    let mut lines = not_run[..not_run.len().min(MOST_LINES)].join("\n  ");
-    if not_run.len() > MOST_LINES {
-        lines += &format!("\n  and {} more", not_run.len() - MOST_LINES);
-    }
+    let lines = first_lines(not_run);
     let config = config.display();
     format!(
         "\
