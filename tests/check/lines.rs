@@ -127,7 +127,10 @@ fs.writeFileSync('built.js.map', JSON.stringify({ version: 3, sources: ['notes.t
 fs.writeFileSync('built.js', `${built}\\n//# sourceMappingURL=built.js.map`);
 ",
     );
-    let app = "\
+    // Node only tells the first 1000 places in a script at once.
+    let app = "unused();\n".repeat(1200);
+    let app = format!("function unused() {{\n{app}}}\n")
+        + "\
 const { find } = require('./built.js');
 require('http').createServer((request, response) => {
   if (request.url !== '/health') response.statusCode = find(request.url.slice(7));
@@ -147,7 +150,7 @@ function save(note) {
   return 200;
 }
 ";
-    project.write("app.js", app);
+    project.write("app.js", &app);
     project.write("notes.ts", notes);
     project.git("add .");
     project.git("-c user.name=test -c user.email=test@example.com commit --quiet -m node");
@@ -169,7 +172,7 @@ function save(note) {
     let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
     assert_eq!(
         text,
-        "0 of 1 requests changed\n\nNo request ran these edited lines:\n  app.js:4 (part of it): if (request.url === '/notes/2') response.statusCode = 500;\n  notes.ts:9-10: note.id = '4';\n"
+        "0 of 1 requests changed\n\nNo request ran these edited lines:\n  app.js:1206 (part of it): if (request.url === '/notes/2') response.statusCode = 500;\n  notes.ts:9-10: note.id = '4';\n"
     );
 }
 
