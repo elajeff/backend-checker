@@ -88,7 +88,7 @@ pub fn build(app: &App, folder: &Path) -> Result<()> {
     }
     let git_folder = PathBuf::from(git(folder, &["rev-parse", "--absolute-git-dir"])?);
     let Ok(version) = fs::read_to_string(git_folder.join(VERSION)) else {
-        return RunningApp::build(app, folder);
+        return RunningApp::build(app, folder, None);
     };
     let mut shared = DefaultHasher::new();
     for path in &app.share {
@@ -108,12 +108,33 @@ pub fn build(app: &App, folder: &Path) -> Result<()> {
     if built.exists() {
         fs::remove_file(&built)?;
     }
-    RunningApp::build(app, folder)?;
+    RunningApp::build(app, folder, root_of_links(app, folder)?.as_deref())?;
     // The next checkout undoes what a build does to files that are in Git.
     if git(folder, &["status", "--porcelain", "--untracked-files=no"])?.is_empty() {
         fs::write(&built, wanted)?;
     }
     Ok(())
+}
+
+/// The closest folder that contains the copy and everything it links to.
+fn root_of_links(app: &App, copy: &Path) -> Result<Option<PathBuf>> {
+    let copy = copy.canonicalize()?;
+    let mut root = copy.as_path();
+    for path in &app.share {
+        let target = copy.join(path).canonicalize()?;
+        while !target.starts_with(root) {
+            // On another drive.
+            let Some(parent) = root.parent() else {
+                return Ok(None);
+            };
+            root = parent;
+        }
+    }
+    Ok((root != copy).then(|| {
+        let root = root.display().to_string();
+        // Windows puts this in front, and most programs can't read it.
+        root.trim_start_matches(r"\\?\").into()
+    }))
 }
 
 /// Adds what tells if something in `path` has changed. Reading every file of a `node_modules` would

@@ -34,7 +34,7 @@ pub fn record(config: &Path, port: u16) -> Result<()> {
     let _lock = checkout::lock(&folder)?;
     let server = Server::http(("127.0.0.1", port))
         .map_err(|error| anyhow!("can't listen on port {port}: {error}"))?;
-    RunningApp::build(&settings.app, &folder)?;
+    RunningApp::build(&settings.app, &folder, None)?;
     let database = settings.open_database(&folder)?;
     let database = database.as_ref();
     let exchanges = listen(&settings, database, &folder, &server, port)?;
