@@ -105,6 +105,30 @@ fn automatic_checks_ask_once_about_a_request_that_already_failed() {
 }
 
 #[test]
+fn automatic_checks_say_when_they_cannot_follow_an_edit() {
+    let request = "[[request]]\nsend = \"GET /items\"\n";
+    let project = Project::new("not-followed", request, &item_routes(200));
+    auto(&project, "on");
+    project.write("notes.test.ts", "test()\n");
+    assert_eq!(auto_check(&project), (Some(0), String::new()));
+
+    project.write("notes.ts", "save('new')\n");
+    let (code, text) = auto_check(&project);
+    assert_eq!(code, Some(2));
+    assert!(text.contains("found no change"), "{text}");
+    assert!(text.contains("\n\n  notes.ts\n\n"), "{text}");
+    assert_eq!(auto_check(&project), (Some(0), String::new()));
+
+    let output = project.check();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        text,
+        "0 of 1 requests changed\n\nCan't tell if a request ran the edits in these files:\n  notes.ts\nEdited lines are only followed in Java and in Python 3.12 or newer.\n"
+    );
+}
+
+#[test]
 fn automatic_checks_see_edits_committed_in_the_same_answer() {
     let request = "[[request]]\nsend = \"GET /items\"\n";
     let project = Project::new("committed", request, &item_routes(200));

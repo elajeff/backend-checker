@@ -36,6 +36,13 @@ pub fn check(config: &Path, against: &str, full: bool) -> Result<u8> {
             println!("  {line}");
         }
     }
+    if !result.not_followed.is_empty() {
+        println!("\nCan't tell if a request ran the edits in these files:");
+        for file in &result.not_followed {
+            println!("  {file}");
+        }
+        println!("Edited lines are only followed in {}.", edits::FOLLOWED);
+    }
     if let Some(openapi) = &result.openapi {
         let (names, total) = endpoints::unchecked(openapi, &settings.requests)?;
         if !names.is_empty() {
@@ -71,6 +78,8 @@ pub struct Comparison {
     pub not_checked: Vec<String>,
     /// Edited lines that nothing ran, so the comparison says nothing about them.
     pub not_run: Vec<String>,
+    /// Edited files where that isn't known.
+    pub not_followed: Vec<String>,
     /// Requests that failed in both versions and aren't meant to.
     pub already_failed: Vec<Failed>,
     openapi: Option<String>,
@@ -130,9 +139,12 @@ pub fn compare_versions(
     }
     stopped.dedup();
     // The requests that weren't sent could have run them.
-    let not_run = match stopped.is_empty() {
-        true => edits::not_run(edits, &old.followed, &new.followed),
-        false => Vec::new(),
+    let (not_run, not_followed) = match stopped.is_empty() {
+        true => (
+            edits::not_run(edits, &old.followed, &new.followed),
+            edits::not_followed(edits, &old.followed, &new.followed),
+        ),
+        false => Default::default(),
     };
     Ok(Comparison {
         changed,
@@ -140,6 +152,7 @@ pub fn compare_versions(
         sent: old.answers.len(),
         not_checked: [stopped, not_saved(settings, &old)].concat(),
         not_run,
+        not_followed,
         already_failed: already_failed(settings, &old, &new),
         openapi: new.openapi,
     })

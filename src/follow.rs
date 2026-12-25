@@ -6,7 +6,7 @@ use std::{env, fs};
 use anyhow::Result;
 use serde_json::json;
 
-use crate::edits::{Followed, Lines};
+use crate::edits::{Followed, Lines, ending};
 use crate::jvm::Listener;
 use crate::settings::App;
 use crate::sqlite::Copy;
@@ -36,10 +36,13 @@ impl Follower {
             jvm: None,
             env: BTreeMap::new(),
         };
-        let (python, java): (Lines, Lines) = edited
-            .clone()
-            .into_iter()
-            .partition(|(file, _)| file.ends_with(".py"));
+        let written_in = |language: &str| -> Lines {
+            let files = edited.iter().filter(|(file, _)| ending(file) == language);
+            files
+                .map(|(file, lines)| (file.clone(), lines.clone()))
+                .collect()
+        };
+        let (python, java) = (written_in("py"), written_in("java"));
         if !python.is_empty() || database.is_some() {
             follower.follow_python(app, project, &python, database)?;
         }

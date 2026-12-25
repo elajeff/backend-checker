@@ -110,18 +110,18 @@ If a request gets a status of 400 or more from both versions, or no answer, the 
 
 ## Edited lines that didn't run
 
-After the report comes a list of the edited lines that didn't run while the requests were sent. For now that works for Java, and for Python 3.12 and newer.
+After the report comes a list of the edited lines that didn't run while the requests were sent. For now that works for Java, and for Python 3.12 and newer. Edited files in other languages, such as TypeScript or Go, are listed as files where it can't tell.
 
 - A line that ran while the app was starting counts as run.
 - For a line that was only removed, it looks at whether the old version ran it. Those have `(removed)` behind them.
 - A line in the middle of a long statement, such as the second line of an SQL text, counts as run if the statement ran. Decorators, annotations and the start of a method count as run if the method ran.
-- Comments and blank lines aren't listed. Neither are tests: files in a folder called `test` or `tests`, `test_*.py`, `*_test.py` and `conftest.py`.
+- Comments and blank lines aren't listed. Neither are tests: files in a folder called `test`, `tests`, `__tests__` or `spec`, files named like `test_notes.py`, `notes_test.go`, `notes.test.ts` or `notes.spec.ts`, and `conftest.py`.
 - With `watch` set, only those paths are looked at.
 - A line that ran isn't always tested. `if count > 100:` runs with any count, but only 100 and 101 show whether it should have been `>=`.
 - It doesn't change the exit code.
 - What a rule on a Java field does, such as `@Size(max = 120)`, can't be told from the lines that ran, so it isn't listed.
 
-The app needs no change for this. In Python, a small script is put in `PYTHONPATH`, and Python tells it once about every line that runs. Python doesn't read that variable if it's started with `-I` or `-E`, and then nothing is listed.
+The app needs no change for this. In Python, a small script is put in `PYTHONPATH`, and Python tells it once about every line that runs. Python doesn't read that variable if it's started with `-I` or `-E`, and then the files are listed as ones where it can't tell.
 
 In Java, the JVM's debugger interface is turned on with `JAVA_TOOL_OPTIONS`, and each edited line gets a breakpoint that doesn't stop anything. It connects to backend checker on this machine and isn't open to others. The start command can't have a debugger of its own.
 
@@ -154,6 +154,7 @@ In Java, the JVM's debugger interface is turned on with `JAVA_TOOL_OPTIONS`, and
 - The files are saved as a commit under `refs/worktree/backend-checker`, which isn't on any branch and isn't pushed. Ignored files aren't in it.
 - Both versions run from checkouts in `.git/backend-checker`. Whatever they need from outside Git has to be in `share`.
 - If some edited lines didn't run, the AI is asked to add requests for up to 20 of them and to run the check once more. An edit that only touches `backend-checker.toml` doesn't start another check.
+- If it can't tell which lines ran, the AI is asked to compare the edit with the requests and tell you what they don't seem to reach. It only offers to add requests. If the files aren't part of the backend, it offers to set `watch`.
 - If requests already failed before the edit, the AI is asked to look at up to 20 of them. It adds `status` to the ones that are meant to fail and corrects wrong requests. If the backend is wrong, it only tells you. It's asked once per request.
 - The AI gets the short report. The one with every change is in `.git/backend-checker/report.txt`.
 - If the check can't run, for example because the database is off, the AI gets the error once per edit.
