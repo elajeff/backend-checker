@@ -126,7 +126,9 @@ After the report comes a list of the edited lines that didn't run while the requ
 
 The app needs no change for this. In Python, a small script is put in `PYTHONPATH`, and Python tells it once about every line that runs. Python doesn't read that variable if it's started with `-I` or `-E`, and then the files are listed as ones where it can't tell.
 
-In Node, a small script is loaded with `--require` in `NODE_OPTIONS`. It uses Node's own debugger to put a breakpoint on each edited line that doesn't stop anything. If the code is built first, such as with `tsc` or esbuild, turn on source maps in the build (`"sourceMap": true`, `--sourcemap`). Without them, or if the build is minified, the files are listed as ones where it can't tell. That also happens if the start command sets `NODE_OPTIONS` itself, and to files the app never loads.
+In Node, a small script is loaded with `--require` in `NODE_OPTIONS`. It uses Node's own debugger to put a breakpoint on each edited line that doesn't stop anything. If the code is built first, such as with `tsc` or esbuild, turn on source maps in the build (`"sourceMap": true`, `--sourcemap`). Without them, or if the build is minified, the files are listed as ones where it can't tell. Next.js needs `next build --debug-prerender` for this, which `init` writes if your version has it. It's a build for finding mistakes, so if you run the check yourself, build again before you deploy `.next`.
+
+It can't tell either if the start command sets `NODE_OPTIONS` itself, or for files the app never loads.
 
 In Java, the JVM's debugger interface is turned on with `JAVA_TOOL_OPTIONS`, and each edited line gets a breakpoint that doesn't stop anything. It connects to backend checker on this machine and isn't open to others. The start command can't have a debugger of its own.
 

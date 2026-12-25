@@ -235,10 +235,25 @@ fn find_backend(folder: &Path, above: &[String]) -> Result<Found> {
             .or_else(|| script("start"))
             .or_else(|| Some(format!("node {}", package["main"].as_str()?)))
             .or_else(|| script("dev"));
+        // Next.js rewrites and joins the code in a normal build, and then nothing can tell which
+        // lines run. Older versions don't have the option.
+        let builds_next = package["scripts"]["build"].as_str().is_some_and(|build| {
+            let last = build.rsplit("&&").next().unwrap_or_default();
+            last.trim().starts_with("next build")
+        });
+        let has_option = above.iter().any(|above| {
+            let next = folder.join(format!("{above}node_modules/next/dist/bin/next"));
+            fs::read_to_string(next).is_ok_and(|text| text.contains("--debug-prerender"))
+        });
+        let build = script("build").map(|build| match (builds_next && has_option, manager) {
+            (true, "npm") => build + " -- --debug-prerender",
+            (true, _) => build + " --debug-prerender",
+            (false, _) => build,
+        });
         if let Some(start) = start {
             return Ok(Found {
                 kind: "a Node app",
-                build: script("build"),
+                build,
                 start,
                 env: port("PORT"),
                 ..Found::default()

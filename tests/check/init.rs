@@ -61,6 +61,24 @@ url = "{url}"
 }
 
 #[test]
+fn builds_next_js_so_that_lines_can_be_followed() {
+    let project = Project::new("init-next", "", "{}");
+    fs::remove_file(project.0.join("backend-checker.toml")).unwrap();
+    project.write(".gitignore", "node_modules\n");
+    let scripts =
+        r#"{ "scripts": { "build": "node one.js && next build", "start": "next start" } }"#;
+    project.write("package.json", scripts);
+    fs::create_dir_all(project.0.join("node_modules/next/dist/bin")).unwrap();
+    project.write("node_modules/next/dist/bin/next", "--debug-prerender");
+
+    // There's no real Next.js to build with, but it writes the file before it says so.
+    project.run(&["init"]);
+    let settings = fs::read_to_string(project.0.join("backend-checker.toml")).unwrap();
+    let build = "\nbuild = \"npm run build -- --debug-prerender\"\n";
+    assert!(settings.contains(build), "{settings}");
+}
+
+#[test]
 #[ignore = "needs Python"]
 fn writes_the_settings_of_a_django_app() {
     let project = Project::new("init-django", "", "{}");
