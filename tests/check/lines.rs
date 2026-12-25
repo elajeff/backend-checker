@@ -89,7 +89,7 @@ def drop(id):
     );
 }
 
-/// `notes.ts` is built into a file with one line more and a source map. Every edit has a part that
+/// `notes.ts` is built into one long line with a source map, like tsx does it. Every edit has a part that
 /// `GET /notes/1` doesn't run.
 #[test]
 #[ignore = "needs Node"]
@@ -108,10 +108,23 @@ fn lists_edited_node_lines_that_no_request_ran() {
         "build.js",
         "\
 const fs = require('fs');
-const code = fs.readFileSync('notes.ts', 'utf8');
-const mappings = ';AAAA' + ';AACA'.repeat(code.split('\\n').length - 1);
-fs.writeFileSync('built.js.map', JSON.stringify({ version: 3, sources: ['notes.ts'], mappings }));
-fs.writeFileSync('built.js', `'use strict';\\n${code}\\n//# sourceMappingURL=built.js.map`);
+const lines = fs.readFileSync('notes.ts', 'utf8').split('\\n');
+const digits = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+const encode = (value) => {
+  let [rest, text] = [value < 0 ? -value * 2 + 1 : value * 2, ''];
+  for (; rest > 31; rest >>= 5) text += digits[(rest & 31) + 32];
+  return text + digits[rest];
+};
+let [built, mappings, last] = ['', [], [0, 0, 0, 0]];
+lines.forEach((line, index) => {
+  if (!line.trim() || line.includes('//')) return;
+  const place = [built.length, 0, index, line.search(/\\S/)];
+  mappings.push(place.map((value, i) => encode(value - last[i])).join(''));
+  last = place;
+  built += `${line.trim()} `;
+});
+fs.writeFileSync('built.js.map', JSON.stringify({ version: 3, sources: ['notes.ts'], mappings: mappings.join() }));
+fs.writeFileSync('built.js', `${built}\\n//# sourceMappingURL=built.js.map`);
 ",
     );
     let app = "\
