@@ -84,5 +84,8 @@ fn refuses_an_app_that_would_open_its_own_file() {
     let output = project.check();
     let text = String::from_utf8(output.stderr).unwrap();
     assert_eq!(output.status.code(), Some(2));
-    assert!(text.contains("would open its own database file"), "{text}");
+    assert!(
+        text.contains("nothing tells the app to open the copy"),
+        "{text}"
+    );
 }

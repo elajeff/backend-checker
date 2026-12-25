@@ -93,8 +93,10 @@ impl<'a> Version<'a> {
         let is_sent_to_copy = settings.app.uses("{db_file}") || follower.noted("copy");
         if copy.is_some() && !is_sent_to_copy {
             bail!(
-                "the app would open its own database file. Let it read the path from a variable, and \
-                 set that in [app.env], such as `DATABASE_URL = \"file:{{db_file}}\"`"
+                "nothing tells the app to open the copy of its database file, so the requests would \
+                 change the original. Let it read the path from a variable, and set that in \
+                 [app.env], such as `DATABASE_URL = \"file:{{db_file}}\"`. If the app doesn't use \
+                 that file, remove [database]"
             );
         }
         let app = app?;

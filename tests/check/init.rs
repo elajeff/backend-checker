@@ -92,4 +92,20 @@ HTTPServer(('127.0.0.1', int(sys.argv[2])), SimpleHTTPRequestHandler).serve_fore
         settings,
         "[app]\nstart = \"python src/manage.py runserver {port} --noreload\"\n"
     );
+
+    // The same with SQLite.
+    fs::remove_file(project.0.join("backend-checker.toml")).unwrap();
+    project.write(
+        "src/shop/settings.py",
+        &engine.replace("postgresql", "sqlite3"),
+    );
+    project.write("src/shop.db", "SQLite format 3\0");
+    project.write(".env", "DATABASE_URL=sqlite:///./src/shop.db?timeout=9\n");
+    let output = project.run(&["init"]);
+    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    assert!(output.status.success(), "{text}");
+    let settings = fs::read_to_string(project.0.join("backend-checker.toml")).unwrap();
+    let database =
+        "DATABASE_URL = \"sqlite:///{db_file}?timeout=9\"\n\n[database]\nfile = \"src/shop.db\"\n";
+    assert!(settings.ends_with(database), "{settings}");
 }

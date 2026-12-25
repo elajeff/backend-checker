@@ -13,7 +13,7 @@ use crate::check::ONLY_ONE_STARTED;
 use crate::checkout::{self, git};
 use crate::edits::Lines;
 use crate::run::Version;
-use crate::settings::Settings;
+use crate::settings::{Database, Settings};
 
 /// Dependencies and settings that are usually not in Git.
 const SHARED: [&str; 6] = [
@@ -39,7 +39,7 @@ struct Found {
     is_jar: bool,
     openapi: Option<&'static str>,
     env: BTreeMap<String, String>,
-    database: Option<String>,
+    database: Option<Database>,
 }
 
 /// Writes a settings file for the backend in the folder of `config`, and starts it once to see if
@@ -68,16 +68,17 @@ pub fn init(config: &Path) -> Result<()> {
         .collect();
     if let Some(database) = database::find(folder, &above)? {
         found.env.extend(database.env);
-        found.database = Some(database.url);
+        found.database = Some(database.place);
     }
 
     println!("Found {}.", found.kind);
     match &found.database {
-        Some(url) => println!(
+        Some(Database::Url(url)) => println!(
             "Found the database {}.",
             url.rsplit('/').next().unwrap_or_default()
         ),
-        None if let Some(file) = database::in_django_settings(folder) => println!(
+        Some(Database::File(file)) => println!("Found the database {}.", file.display()),
+        None if let Some(file) = database::in_django_settings(folder, "postg") => println!(
             "\
 {file} uses PostgreSQL, but no .env file has the address. Until the copy gets its own database, \
 requests change yours. Let that file read the name and the port from the environment:
@@ -96,8 +97,8 @@ Then add this to backend-checker.toml, with your own login and name in the url:
 "
         ),
         None => println!(
-            "Found no PostgreSQL database. If the app uses one, add it as [database] before the \
-             first check, or the requests change it."
+            "Found no PostgreSQL or SQLite database. If the app uses one, add it as [database] \
+             before the first check, or the requests change it."
         ),
     }
     println!("Building and starting a copy, to see if that works.");
@@ -325,9 +326,14 @@ impl Found {
         for (name, value) in &self.env {
             text += &format!("{name} = {}\n", quoted(value));
         }
-        if let Some(url) = &self.database {
-            text += &format!("\n[database]\nurl = {}\n", quoted(url));
-        }
+        let database = match &self.database {
+            Some(Database::Url(url)) => format!("\n[database]\nurl = {}\n", quoted(url)),
+            Some(Database::File(file)) => {
+                format!("\n[database]\nfile = {}\n", quoted(&file.to_string_lossy()))
+            }
+            None => String::new(),
+        };
+        text += &database;
         text
     }
 }

@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read;
 use std::path::Path;
 
 use anyhow::{Result, bail};
@@ -7,10 +8,11 @@ use regex::Regex;
 
 use crate::checkout::git;
 use crate::requests::percent_encode;
+use crate::settings::Database as Place;
 
 /// The project's database, and the variables that point the app to its copy.
 pub struct Database {
-    pub url: String,
+    pub place: Place,
     pub env: BTreeMap<String, String>,
 }
 
@@ -33,7 +35,10 @@ pub fn find(folder: &Path, above: &[String]) -> Result<Option<Database>> {
     if let Some(database) = in_several_variables(&variables)? {
         return Ok(Some(database));
     }
-    in_spring_settings(folder, &variables)
+    if let Some(database) = in_spring_settings(folder, &variables)? {
+        return Ok(Some(database));
+    }
+    in_sqlite_file(folder, &variables)
 }
 
 fn in_one_variable(variables: &Variables) -> Result<Option<Database>> {
@@ -46,7 +51,7 @@ fn in_one_variable(variables: &Variables) -> Result<Option<Database>> {
     let (scheme, user, options) = (&address.scheme, &address.user, &address.options);
     let copy = format!("{scheme}{user}127.0.0.1:{{db_port}}/{{db_name}}{options}");
     Ok(Some(Database {
-        url: address.url(name)?,
+        place: Place::Url(address.url(name)?),
         env: [(name.clone(), copy)].into(),
     }))
 }
@@ -79,7 +84,7 @@ fn in_several_variables(variables: &Variables) -> Result<Option<Database>> {
             options: String::new(),
         };
         return Ok(Some(Database {
-            url: address.url(&port_name)?,
+            place: Place::Url(address.url(&port_name)?),
             env: [
                 (port_name, "{db_port}".into()),
                 (database_name, "{db_name}".into()),
@@ -113,7 +118,7 @@ fn in_spring_settings(folder: &Path, variables: &Variables) -> Result<Option<Dat
             let options = &address.options;
             let copy = format!("jdbc:postgresql://127.0.0.1:{{db_port}}/{{db_name}}{options}");
             return Ok(Some(Database {
-                url: address.url(file)?,
+                place: Place::Url(address.url(file)?),
                 env: [("SPRING_DATASOURCE_URL".into(), copy)].into(),
             }));
         }
@@ -121,11 +126,59 @@ fn in_spring_settings(folder: &Path, variables: &Variables) -> Result<Option<Dat
     Ok(None)
 }
 
-/// The file with Django's settings, if it names PostgreSQL. The address is often written there too,
-/// and then no variable can point the app to the copy.
-pub fn in_django_settings(folder: &Path) -> Option<String> {
-    let engine = r#"["']django\.(db|contrib\.gis\.db)\.backends\.post"#;
-    let files = git(folder, &["grep", "-lE", engine, "--", "*.py"]).ok()?;
+fn in_sqlite_file(folder: &Path, variables: &Variables) -> Result<Option<Database>> {
+    let files = [
+        "ls-files",
+        "-co",
+        "--exclude=node_modules",
+        "--exclude=.venv",
+        "--exclude=venv",
+        "*.db",
+        "*.sqlite",
+        "*.sqlite3",
+    ];
+    let files = git(folder, &files)?;
+    let is_sqlite = |file: &&str| {
+        let mut start = [0; 16];
+        let file = File::open(folder.join(file));
+        file.and_then(|mut file| file.read_exact(&mut start))
+            .is_ok_and(|()| &start == b"SQLite format 3\0")
+    };
+    let files = files.lines().filter(|file| !file.contains("test"));
+    let Some(file) = files
+        .filter(is_sqlite)
+        .min_by_key(|file| (file.matches('/').count(), *file))
+    else {
+        return Ok(None);
+    };
+    // Such as `sqlite:///./app.db`, or `file:./dev.db` for Prisma, which starts in its own folder.
+    let address = Regex::new(r"^(sqlite[+\w]*:(?:///)?|file:|)([^?]+)(\?.*)?$").unwrap();
+    let copy = |value: &str| {
+        let parts = address.captures(value)?;
+        let is_same = Path::new(&parts[2]).file_name() == Path::new(file).file_name();
+        let options = parts.get(3).map_or("", |part| part.as_str());
+        is_same.then(|| format!("{}{{db_file}}{options}", &parts[1]))
+    };
+    let env: Variables = variables
+        .iter()
+        .filter_map(|(name, value)| Some((name.clone(), copy(value)?)))
+        .collect();
+    // Many use SQLite on this machine and PostgreSQL on the server, but then both are in there.
+    let uses = |engine| in_django_settings(folder, engine).is_some();
+    if env.is_empty() && uses("postg") && !uses("sqlite3") {
+        return Ok(None);
+    }
+    Ok(Some(Database {
+        place: Place::File(file.into()),
+        env,
+    }))
+}
+
+/// The file with Django's settings, if it names a database `engine` that starts like this. The
+/// address is often written there too, and then no variable can point the app to a copy in PostgreSQL.
+pub fn in_django_settings(folder: &Path, engine: &str) -> Option<String> {
+    let engine = format!(r#"["']django\.(db|contrib\.gis\.db)\.backends\.{engine}"#);
+    let files = git(folder, &["grep", "-lE", &engine, "--", "*.py"]).ok()?;
     files.lines().next().map(String::from)
 }
 
