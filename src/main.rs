@@ -28,6 +28,7 @@ mod run;
 mod settings;
 mod sql;
 mod sqlite;
+mod status;
 mod switch;
 mod values;
 
@@ -41,6 +42,7 @@ Usage: backend-checker [options]
        backend-checker record <port> [--config <file>]
        backend-checker find <commit> [options]
        backend-checker accept [<request>...] [--all] [--note <why>] [--config <file>]
+       backend-checker status [--config <file>]
        backend-checker auto [on|off] [--here]
        backend-checker init
        backend-checker requests [--config <file>]
@@ -55,6 +57,7 @@ Usage: backend-checker [options]
                       changed something
   accept <request>    don't list this change again, since it's meant to be there. It
                       takes what the last check found, and --all takes every change
+  status              print what the last check found
   auto on             check by itself after an AI tool edits something
   auto off            stop doing that
   --here              turn it on or off in this project only
@@ -74,6 +77,7 @@ enum Command {
     Init,
     Requests,
     Record(u16),
+    Status,
 }
 
 fn main() -> ExitCode {
@@ -93,6 +97,8 @@ fn run() -> Result<u8> {
     app::stop_all_on_ctrl_c()?;
     let mut config = PathBuf::from("backend-checker.toml");
     let mut full = false;
+    // The skill of the plugin adds it.
+    let mut plugin = false;
     let mut against = String::from("HEAD");
     let mut command = Command::Check;
     let (mut requests, mut all, mut note) = (Vec::new(), false, None);
@@ -124,7 +130,7 @@ fn run() -> Result<u8> {
                     Some(other) => bail!("unknown option {other}\n\n{USAGE}"),
                 };
                 match word.as_deref() {
-                    None => switch::show()?,
+                    None => println!("{}", switch::text(&std::env::current_dir()?, false)?),
                     Some("on") => switch::turn(true, only_here)?,
                     Some("off") => switch::turn(false, only_here)?,
                     Some(other) => bail!("auto is `on` or `off`, not {other}"),
@@ -135,10 +141,16 @@ fn run() -> Result<u8> {
             // the other tools read JSON.
             "auto-asked" => {
                 // An error would stop the message from getting to the AI.
-                let _ = auto::asked();
+                let _ = auto::asked(args.next().as_deref() == Some("--plugin"));
                 return Ok(0);
             }
-            "auto-check" => return auto::run(args.next().as_deref() == Some("--json")),
+            "auto-check" => {
+                let options: Vec<_> = args.collect();
+                let has = |name| options.iter().any(|option| option == name);
+                return auto::run(has("--json"), has("--plugin"));
+            }
+            "status" => command = Command::Status,
+            "--plugin" => plugin = true,
             "--against" => against = args.next().context("--against needs a commit")?,
             "--config" => config = args.next().context("--config needs a file")?.into(),
             "--full" => full = true,
@@ -165,6 +177,7 @@ fn run() -> Result<u8> {
         Command::Find(since) => Ok(find::find(&config, &since, full)?.into()),
         Command::Init => init::init(&config).map(|()| 0),
         Command::Requests => routes::add_requests(&config).map(|_| 0),
+        Command::Status => status::show(&config, plugin).map(|()| 0),
         Command::Record(port) => record::record(&config, port).map(|()| 0),
     }
 }

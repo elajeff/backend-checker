@@ -219,13 +219,15 @@ In Java, the JVM's debugger interface is turned on with `JAVA_TOOL_OPTIONS`, and
 | Grok Build (desktop) | `~/.cursor/hooks.json` | `stop` |
 | Copilot | `~/.copilot/hooks/backend-checker.json` | `agentStop` |
 
+The plugin brings its own hooks, for Claude Code, Codex and Antigravity. With it, checks are on unless `backend-checker.auto` is `false`. If you use both, the second one finds nothing new to check.
+
 `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `COPILOT_HOME` are used if they're set. Whether it's on is in Git's config as `backend-checker.auto`, so a project's own value goes before the global one.
 
 Grok Build was called Cursor and still uses that folder. Its terminal version, `grok`, ignores what a hook prints after an answer, so the AI there wouldn't hear about a change.
 
 - Each check compares with the files at the last automatic check, so an edit is reported once, even if it's committed right away. The first one compares with the last commit.
 - You get a line after every check, except when only tests or docs were edited. Codex and Gemini CLI print it themselves, the others have the AI say it.
-- `UserPromptSubmit` keeps your last 5 messages to the AI in `.git/backend-checker/asked.json`, at most 2000 characters of each, until the next check. The AI gets them with the changes, to tell which ones you asked for.
+- `UserPromptSubmit`, or `Stop` in Antigravity, keeps your last 5 messages to the AI in `.git/backend-checker/asked.json`, at most 2000 characters of each, until the next check. The AI gets them with the changes, to tell which ones you asked for.
 - The files are saved as a commit under `refs/worktree/backend-checker`, which isn't on any branch and isn't pushed. Ignored files aren't in it.
 - Both versions run from checkouts in `.git/backend-checker`. Whatever they need from outside Git has to be in `share`.
 - If some edited lines didn't run, the AI is asked to add requests for up to 20 of them and to run the check once more. An edit that only touches `backend-checker.toml` doesn't start another check.

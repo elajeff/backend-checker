@@ -113,6 +113,21 @@ pub fn save(config: &Path, project: &Path, changed: &[Changed]) -> Result<()> {
     Ok(fs::write(file, all.to_string())?)
 }
 
+/// The requests with changes that were accepted since the last commit, and why.
+pub fn since_commit(config: &Path, project: &Path) -> Result<Vec<String>> {
+    let head = git(project, &["rev-parse", "HEAD"])?;
+    let entries = read(config)?.accepted.into_iter();
+    let mut lines: Vec<_> = entries
+        .filter(|entry| entry.since == head)
+        .map(|Entry { request, note, .. }| match note {
+            Some(note) => format!("{request}: {note}"),
+            None => request,
+        })
+        .collect();
+    lines.dedup();
+    Ok(lines)
+}
+
 /// Accepts what the last check found, for these requests or for all of them.
 pub fn accept(
     config: &Path,

@@ -144,7 +144,8 @@ pub fn turn(on: bool, only_here: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn show() -> Result<()> {
+/// Whether checks run by themselves in this folder. With `plugin`, its hooks are there too.
+pub fn text(folder: &Path, plugin: bool) -> Result<String> {
     let mut names = Vec::new();
     for tool in &TOOLS {
         let file = tool.folder()?.join(tool.file);
@@ -152,16 +153,22 @@ pub fn show() -> Result<()> {
             names.push(tool.name);
         }
     }
-    if names.is_empty() || !is_on(&env::current_dir()?) {
-        println!("Automatic checks are off here.");
-    } else {
-        println!("Automatic checks are on here, for {}.", names.join(", "));
+    if plugin {
+        names.push("the plugin");
     }
-    Ok(())
+    if names.is_empty() || !is_on(folder, plugin) {
+        return Ok("Automatic checks are off here.".into());
+    }
+    Ok(format!(
+        "Automatic checks are on here, for {}.",
+        names.join(", ")
+    ))
 }
 
-pub fn is_on(folder: &Path) -> bool {
-    git(folder, &["config", "--type=bool", "--get", SETTING]).is_ok_and(|value| value == "true")
+/// Somebody who installs the plugin wants the checks, so there they only have to be not turned off.
+pub fn is_on(folder: &Path, plugin: bool) -> bool {
+    let value = git(folder, &["config", "--type=bool", "--get", SETTING]);
+    value.map_or(plugin, |value| value == "true")
 }
 
 impl Tool {

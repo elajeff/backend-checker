@@ -227,13 +227,25 @@ This goes through the commits after `v1.2` and prints the ones that changed some
 
 ### After every AI edit
 
+Install the plugin in the AI tool you use. It needs the program too, and offers to install it if it isn't there.
+
+| Tool | Install | Command in the chat |
+| --- | --- | --- |
+| Claude Code | `/plugin marketplace add elajeff/backend-checker`, then `/plugin install backend-checker@backend-checker` | `/backend-checker:backend-checker` |
+| Codex | `codex plugin marketplace add elajeff/backend-checker`, then `codex plugin add backend-checker@backend-checker`. Allow its hooks with `/hooks` | `$backend-checker` |
+| Antigravity | Clone this repository, then `agy plugin install ./backend-checker/plugin` | `/backend-checker` |
+
+The command shows if the checks are on, when the last one ran, its verdict, and a table with the values before and after and the lines that did it. You can also write what you want after it, such as `set it up here`, `check now` or `turn it off here`. In a terminal, `backend-checker status` prints the same.
+
+Without the plugin, this turns the checks on in every tool you've used on this machine, but there's no command in the chat:
+
 ```sh
 backend-checker auto on
 ```
 
 From then on it checks whenever the AI has changed files and finished its answer. You get a line in the chat after every check, such as `Backend checked: 23 requests, nothing changed.`
 
-If the backend does something else than before the edit, the AI tells you what a user of the app would notice and which edit does it. With Claude Code and Codex it also gets what you wrote since the last check, and lists the changes you didn't ask for first. If one of them is fine, say so, and the AI [accepts it](#changes-you-want).
+If the backend does something else than before the edit, the AI tells you what a user of the app would notice and which edit does it. With Claude Code, Codex and Antigravity it also gets what you wrote since the last check, and lists the changes you didn't ask for first. If one of them is fine, say so, and the AI [accepts it](#changes-you-want).
 
 I had Claude replace a loop with a lookup, and the loop also checked the owner:
 
@@ -270,11 +282,11 @@ With it off, run `backend-checker` yourself or ask the AI to.
 | Claude Code | You can go on | Yes |
 | Codex | It waits. Allow the hook once with `/hooks` | Yes |
 | Copilot | It waits | Yes, in VS Code |
-| Antigravity | It waits | Not yet |
+| Antigravity | It waits | Not yet, neither the plugin nor `auto on` |
 | Gemini CLI | It waits | Not yet |
 | Grok Build, formerly Cursor (desktop app only) | It waits | Not yet |
 
-`auto on` adds it to the ones you've used on this machine. The last three are built from their documentation. If you use one of them, tell me how it went.
+The last three are built from their documentation. If you use one of them, tell me how it went.
 
 Your dev server can keep running. If something is connected to the database, it's copied with `pg_dump` from PostgreSQL's container, or from your machine if it doesn't run in Docker.
 
@@ -349,6 +361,8 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 | `src/checkout.rs`, `src/app.rs`, `src/database.rs`, `src/sqlite.rs` | Checking out a version, starting an app, copying the database |
 | `src/record.rs`, `src/recording.rs` | Recording requests, and writing them as settings |
 | `src/routes.rs` | Writing the first requests from the app's OpenAPI description |
+| `src/status.rs` | What the last check found |
+| `plugin/` | The plugin for Claude Code, Codex and Antigravity |
 | `src/requests.rs`, `src/run.rs` | Sending the requests to one version |
 | `src/proxy.rs`, `src/log.rs`, `src/parameters.rs`, `src/sql.rs` | Noting the SQL statements and the values in them |
 | `src/compare.rs`, `src/answers.rs` | Finding the requests that changed, and what's different in their answers |

@@ -12,6 +12,7 @@ use crate::checkout::{self, git};
 use crate::compare::cut_at;
 use crate::edits::{Edits, FOLLOWED, can_matter};
 use crate::settings::{App, Settings};
+use crate::status;
 use crate::switch;
 
 /// The files as they were at the last automatic check. `refs/worktree` isn't shared between
@@ -28,7 +29,7 @@ const LONGEST_PROMPT: usize = 2000;
 
 /// Runs as a hook when an AI has finished its answer. The tool passes the hook's input on stdin.
 /// Returns the exit code.
-pub fn run(json: bool) -> Result<u8> {
+pub fn run(json: bool, plugin: bool) -> Result<u8> {
     let input: Value = serde_json::from_reader(io::stdin()).context("can't read the hook input")?;
     // Grok Build sends a status and Antigravity a reason. After an answer that was stopped, the
     // user doesn't want another one.
@@ -42,6 +43,13 @@ pub fn run(json: bool) -> Result<u8> {
     let mut lines = Vec::new();
     let mut messages = Vec::new();
     for folder in folders(&input)? {
+        if !switch::is_on(&folder, plugin) {
+            continue;
+        }
+        // Antigravity has no event for it, and sends it now.
+        if let Some(prompt) = input["lastUserInput"].as_str() {
+            keep_prompt(&folder, prompt)?;
+        }
         match check(&folder) {
             Ok(None) => {}
             Ok(Some(Found { line, message })) => {
@@ -121,23 +129,32 @@ fn folders(input: &Value) -> Result<Vec<PathBuf>> {
 }
 
 /// Keeps what the user asked the AI for, until the next check. Runs as a hook when they send it.
-pub fn asked() -> Result<()> {
+pub fn asked(plugin: bool) -> Result<()> {
     let input: Value = serde_json::from_reader(io::stdin())?;
-    let prompt = input["prompt"].as_str().unwrap_or_default().trim();
-    // Tools send some messages of their own this way, such as `<task-notification>`.
-    if prompt.is_empty() || prompt.starts_with('<') {
-        return Ok(());
-    }
+    let prompt = input["prompt"].as_str().unwrap_or_default();
     for folder in folders(&input)? {
-        if switch::is_on(&folder) && !find_settings(&folder)?.is_empty() {
-            let file = checkout::data_folder(&folder)?.join(ASKED);
-            let mut prompts = read_prompts(&file);
-            prompts.push(cut_at(prompt, LONGEST_PROMPT));
-            let start = prompts.len().saturating_sub(MOST_PROMPTS);
-            fs::write(file, json!(prompts[start..]).to_string())?;
+        if switch::is_on(&folder, plugin) {
+            keep_prompt(&folder, prompt)?;
         }
     }
     Ok(())
+}
+
+fn keep_prompt(folder: &Path, prompt: &str) -> Result<()> {
+    let prompt = prompt.trim();
+    // Tools send some messages of their own this way, such as `<task-notification>`.
+    if prompt.is_empty() || prompt.starts_with('<') || find_settings(folder)?.is_empty() {
+        return Ok(());
+    }
+    let file = checkout::data_folder(folder)?.join(ASKED);
+    let mut prompts = read_prompts(&file);
+    let prompt = cut_at(prompt, LONGEST_PROMPT);
+    // With the plugin and `auto on`, the hook runs twice.
+    if prompts.last() != Some(&prompt) {
+        prompts.push(prompt);
+    }
+    let start = prompts.len().saturating_sub(MOST_PROMPTS);
+    Ok(fs::write(file, json!(prompts[start..]).to_string())?)
 }
 
 fn read_prompts(file: &Path) -> Vec<String> {
@@ -155,9 +172,6 @@ struct Found {
 
 /// Checks what changed since the last automatic check, if anything did.
 fn check(folder: &Path) -> Result<Option<Found>> {
-    if !switch::is_on(folder) {
-        return Ok(None);
-    }
     let Ok(head) = git(folder, &["rev-parse", "HEAD"]) else {
         return Ok(None);
     };
@@ -199,6 +213,8 @@ fn check(folder: &Path) -> Result<Option<Found>> {
     if results.is_empty() {
         return Ok(None);
     }
+    let compared = results.iter().map(|(_, result)| result);
+    status::save(folder, compared.clone())?;
     let data = checkout::data_folder(folder)?;
     let changes = text(&results, &old, &data.join("report.txt"), &prompts)?;
     let failures = ask_about_failures(&results, &old, &data.join("failed.txt"))?;
@@ -208,40 +224,9 @@ fn check(folder: &Path) -> Result<Option<Found>> {
         return Ok(None);
     }
     Ok(Some(Found {
-        line: line(&results),
+        line: status::line(compared),
         message: (!messages.is_empty()).then(|| messages.join("\n\n")),
     }))
-}
-
-/// Such as `Backend checked: 2 of 23 requests changed.` The AI could leave something out, and this
-/// is counted here.
-fn line(results: &[(PathBuf, Comparison)]) -> String {
-    let sum = |count: fn(&Comparison) -> usize| -> usize {
-        results.iter().map(|(_, result)| count(result)).sum()
-    };
-    let sent = sum(|result| result.sent);
-    let changed = sum(|result| result.changed.len());
-    let slower = sum(|result| result.slower.len());
-    let requests = if sent == 1 { "request" } else { "requests" };
-    let mut text = match changed {
-        0 => format!("Backend checked: {sent} {requests}, nothing changed"),
-        _ => format!("Backend checked: {changed} of {sent} {requests} changed"),
-    };
-    if slower > 0 {
-        text += &format!(", {slower} got slower");
-    }
-    let accepted = sum(|result| result.accepted);
-    if accepted > 0 {
-        text += &format!(", {accepted} accepted before");
-    }
-    let not_run = sum(|result| result.not_run.len() + result.not_followed.len());
-    if not_run > 0 {
-        text += ", but not every edit was tried";
-    }
-    if sum(|result| result.not_checked.len()) > 0 {
-        text += ", but not all of it could be compared";
-    }
-    text + "."
 }
 
 /// Compares two commits, unless nothing in `watch` was edited.

@@ -1,0 +1,23 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          { "type": "command", "command": "backend-checker auto-asked --plugin || exit 0" }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "backend-checker auto-check --json --plugin || exit 0",
+            "timeout": 600,
+            "statusMessage": "Checking the backend"
+          }
+        ]
+      }
+    ]
+  }
+}
