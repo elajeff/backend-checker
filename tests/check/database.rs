@@ -255,6 +255,10 @@ fn shows_a_removed_query_that_came_after_the_last_request() {
     }"#;
     let project = Project::new("later", "[[request]]\nsend = \"POST /notes\"\n", routes);
     add_database(&project, "bc_later");
+    // Without the wait before the first request, all three runs are done at the same time.
+    let settings = fs::read_to_string(project.0.join("backend-checker.toml")).unwrap();
+    let settings = format!("idle_seconds = 0\n{settings}");
+    project.write("backend-checker.toml", &settings);
     let later = r#", "later": "INSERT INTO notes (title) VALUES ('a')""#;
     project.write("routes.json", &routes.replace(later, ""));
 

@@ -103,6 +103,9 @@ impl Comparison {
     }
 }
 
+/// How long to look for queries that come after the last request, if nothing else is different.
+const LEAST_IDLE: Duration = Duration::from_secs(1);
+
 pub fn compare_versions(
     settings: &Settings,
     project: &Path,
@@ -196,6 +199,7 @@ pub fn run_versions(
     // They all go on until the last one is done. A scheduled job can look like a changed statement,
     // and one that comes late can still be on its way.
     let total = settings.sent().count();
+    let least = database.map_or(Duration::ZERO, |_| LEAST_IDLE);
     loop {
         let idle = versions.each_ref().map(Version::idle);
         let [old, again, new] = versions.each_mut().map(|version| version.so_far());
@@ -205,7 +209,8 @@ pub fn run_versions(
             true => idle.into_iter().min().unwrap(),
             false => idle[0],
         };
-        if !compare::has_statements(&changed) || watched > LATEST {
+        let is_same = !compare::has_statements(&changed);
+        if is_same && idle.iter().all(|idle| *idle >= least) || watched > LATEST {
             break;
         }
         progress::show("old", "watching for background queries");
