@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::{Context, Result};
 
@@ -12,9 +13,11 @@ pub struct File {
     path: PathBuf,
     original: PathBuf,
     copies: PathBuf,
+    /// How many copies there were so far.
+    count: AtomicUsize,
 }
 
-/// The copy for one version.
+/// The copy for one run of a version. It's deleted with this.
 pub struct Copy {
     pub path: PathBuf,
     /// The files that the app would open without it.
@@ -27,6 +30,7 @@ impl File {
             path: path.into(),
             original: project.join(path),
             copies: checkout::data_folder(project)?.join("sqlite"),
+            count: AtomicUsize::new(0),
         };
         // An interrupted run leaves its copies behind.
         file.delete_copies();
@@ -34,9 +38,11 @@ impl File {
         Ok(file)
     }
 
-    /// Makes a copy for the version that runs in `folder`. If it ran before, that copy goes.
+    /// Makes a copy for the version that runs in `folder`. Windows can keep the last one open for a
+    /// moment after its app was stopped, so each has its own folder.
     pub fn copy(&self, version: &str, folder: &Path) -> Result<Copy> {
-        let path = self.copy_for(version);
+        let number = self.count.fetch_add(1, Ordering::Relaxed);
+        let path = self.copy_for(&format!("{version}{number}"));
         copy(&self.copy_for("data"), &path)?;
         Ok(Copy {
             path,
@@ -53,6 +59,13 @@ impl File {
     }
 }
 
+impl Drop for Copy {
+    fn drop(&mut self) {
+        // If it's still open, it goes with the others at the end.
+        let _ = fs::remove_dir_all(self.path.parent().unwrap());
+    }
+}
+
 impl Drop for File {
     fn drop(&mut self) {
         self.delete_copies();
@@ -61,9 +74,6 @@ impl Drop for File {
 
 fn copy(from: &Path, to: &Path) -> Result<()> {
     let folder = to.parent().unwrap();
-    if folder.exists() {
-        fs::remove_dir_all(folder).with_context(|| format!("can't delete {}", folder.display()))?;
-    }
     fs::create_dir_all(folder)?;
     fs::copy(from, to).with_context(|| format!("can't copy {}", from.display()))?;
     // What isn't in the file itself yet, while something has it open.
@@ -78,4 +88,28 @@ fn copy(from: &Path, to: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_second_run_does_not_need_the_folder_of_the_first() {
+        let folder = std::env::temp_dir().join("backend-checker-own-copies");
+        fs::create_dir_all(folder.join("data")).unwrap();
+        fs::write(folder.join("data/copy.sqlite3"), "notes").unwrap();
+        let file = File {
+            path: "app.db".into(),
+            original: folder.join("app.db"),
+            copies: folder.clone(),
+            count: AtomicUsize::new(0),
+        };
+        let copy = || file.copy("new", &folder).unwrap();
+        let (first, second) = (copy(), copy());
+        let path = first.path.clone();
+        drop(first);
+        assert!(!path.exists());
+        assert!(second.path.exists());
+    }
 }
