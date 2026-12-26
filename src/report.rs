@@ -1,13 +1,14 @@
 use std::collections::BTreeSet;
 
 use crate::check::Failed;
-use crate::compare::{Changed, Difference, Kind, Slower, cut_at};
+use crate::compare::{Because, Changed, Difference, Kind, Slower, cut_at};
 
 const MOST_ENTRIES: usize = 10;
 /// These get one line each.
 const MOST_OTHERS: usize = 10;
 const MOST_LINES: usize = 6;
 const MOST_REQUESTS: usize = 5;
+const MOST_EDITS: usize = 3;
 const LONGEST_STATEMENT: usize = 160;
 
 /// Requests that changed in the same way, printed once.
@@ -15,6 +16,7 @@ struct Entry<'a> {
     lines: Lines,
     rank: usize,
     requests: Vec<&'a str>,
+    because: Option<&'a Because>,
 }
 
 struct Lines {
@@ -34,7 +36,10 @@ pub fn text(changed: &[Changed], sent: usize, full: bool) -> String {
         .iter()
         .partition(|changed| !full && !changed.missing.is_empty());
     for Changed {
-        request, changes, ..
+        request,
+        changes,
+        because,
+        ..
     } in others
     {
         let lines = match full {
@@ -42,12 +47,16 @@ pub fn text(changed: &[Changed], sent: usize, full: bool) -> String {
             false => short_lines(changes),
         };
         let mut entries_so_far = entries.iter_mut();
-        match entries_so_far.find(|entry| entry.lines.what == lines.what) {
+        let because = because.as_ref();
+        let is_same =
+            |entry: &&mut Entry| entry.lines.what == lines.what && entry.because == because;
+        match entries_so_far.find(is_same) {
             Some(entry) => entry.requests.push(request),
             None => entries.push(Entry {
                 lines,
                 rank: rank(changes),
                 requests: vec![request],
+                because,
             }),
         }
     }
@@ -61,6 +70,9 @@ pub fn text(changed: &[Changed], sent: usize, full: bool) -> String {
         }
         for line in &entry.lines.texts {
             text += &format!("  {line}\n");
+        }
+        if let Some(because) = entry.because {
+            text += &format!("  {}\n", cause(because, full));
         }
         text += "\n";
     }
@@ -263,6 +275,27 @@ fn fitting(mut lines: Vec<(String, String)>, total: usize) -> Lines {
     }
 }
 
+fn cause(because: &Because, full: bool) -> String {
+    if because.edits.is_empty() {
+        return "cause not found".into();
+    }
+    let shown = if full { usize::MAX } else { MOST_EDITS };
+    let mut edits: Vec<_> = because.edits.iter().map(String::as_str).collect();
+    let more = count(edits.len().saturating_sub(shown), "more", "more");
+    edits.truncate(shown);
+    edits.extend(more.as_deref());
+    format!(
+        "{}because of {}{}",
+        if because.is_partly { "partly " } else { "" },
+        if because.is_wide {
+            "one or more of "
+        } else {
+            ""
+        },
+        edits.join(", ")
+    )
+}
+
 fn count(changes: usize, one: &str, more: &str) -> Option<String> {
     match changes {
         0 => None,
@@ -408,6 +441,7 @@ mod tests {
             request: request.into(),
             changes: changes.to_vec(),
             missing: Vec::new(),
+            because: None,
             is_unsure: false,
         }
     }

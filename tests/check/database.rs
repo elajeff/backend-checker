@@ -51,7 +51,7 @@ fn gives_each_version_its_own_copy_of_the_database() {
     );
 
     let output = project.check();
-    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    let text = without_causes(&[output.stdout, output.stderr].concat());
     // Both versions got the ids 1 and 2, so only the changed query shows up.
     assert_eq!(
         text,
@@ -72,7 +72,7 @@ Add --full to see every change.
     let add = "INSERT INTO notes (title) VALUES ('b')";
     connected.batch_execute(add).unwrap();
     let output = project.check();
-    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    let text = without_causes(&[output.stdout, output.stderr].concat());
     assert!(text.contains("0.0: \"b\" -> \"1\""), "{text}");
 
     let copies = "SELECT 1 FROM pg_database WHERE datname LIKE 'bc_copies_%_backend_checker_%'";
@@ -224,7 +224,7 @@ fn shows_queries_that_changed_behind_the_same_answer() {
     project.write("routes.json", &edited);
 
     let output = project.check();
-    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    let text = without_causes(&[output.stdout, output.stderr].concat());
     assert_eq!(
         text,
         "POST /notes\n  -1x BEGIN\n  -1x COMMIT\n\n1 of 1 requests changed\n"
@@ -245,7 +245,7 @@ fn counts_queries_that_come_after_the_answer() {
     project.write("routes.json", &edited);
 
     let output = project.check();
-    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    let text = without_causes(&[output.stdout, output.stderr].concat());
     // On a busy machine, the query can come after the next request has started.
     let change = "\n  -1x SELECT title FROM notes\n\n1 of 2 requests changed\n";
     assert!(text.ends_with(change), "{text}");
@@ -283,7 +283,7 @@ fn waits_for_queries_after_the_last_answer() {
     project.write("routes.json", &edited);
 
     let output = project.check();
-    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    let text = without_causes(&[output.stdout, output.stderr].concat());
     assert_eq!(
         text,
         "POST /notes\n  -1x SELECT title FROM notes\n\n1 of 1 requests changed\n"
@@ -307,7 +307,7 @@ fn shows_a_removed_query_that_came_after_the_last_request() {
     project.write("routes.json", &routes.replace(later, ""));
 
     let output = project.check();
-    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    let text = without_causes(&[output.stdout, output.stderr].concat());
     assert_eq!(
         text,
         "In the background\n  -1x INSERT INTO notes (title) VALUES (?)\n\n0 of 1 requests changed\n"

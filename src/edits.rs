@@ -92,7 +92,7 @@ impl Edits {
 }
 
 /// The start and length of both sides in `@@ -12,3 +14 @@`.
-fn hunk(line: &str) -> Option<((u32, u32), (u32, u32))> {
+pub fn hunk(line: &str) -> Option<((u32, u32), (u32, u32))> {
     let (old, rest) = line.strip_prefix("@@ -")?.split_once(" +")?;
     let (new, _) = rest.split_once(" @@")?;
     let range = |text: &str| {
@@ -110,6 +110,11 @@ fn is_code(file: &str) -> bool {
     // MyBatis reads its SQL from there. In a Java project's own folder it's `pom.xml` and the like.
     let has_sql = ending(file) == "xml" && format!("/{file}").contains("/src/main/");
     has_sql || CODE.contains(&ending(file))
+}
+
+/// Whether the app can work differently after an edit to this file.
+pub fn can_matter(file: &str) -> bool {
+    !is_test(file) && !file.ends_with("backend-checker.toml") && !file.ends_with(".md")
 }
 
 fn is_test(file: &str) -> bool {

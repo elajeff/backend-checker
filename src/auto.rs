@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 
+use crate::cause::Parts;
 use crate::check::{Comparison, Failed, compare_versions};
 use crate::checkout::{self, git};
 use crate::edits::{Edits, FOLLOWED};
@@ -133,10 +134,11 @@ fn compare(settings: &Settings, config: &Path, old: &str, new: &str) -> Result<O
     if !watch.is_empty() && git(&project, &diff)?.is_empty() {
         return Ok(None);
     }
-    let before = checkout::check_out(&project, old, share, None)?;
-    let after = checkout::check_out(&project, new, share, Some(&before))?;
+    let before = checkout::check_out(&project, old, share, &[])?;
+    let after = checkout::check_out(&project, new, share, &[&before])?;
     let edits = Edits::between(&project, old, new, watch)?;
-    compare_versions(settings, &project, &before, &after, &edits).map(Some)
+    let parts = Parts::between(&project, old, new, watch)?;
+    compare_versions(settings, &project, [&before, &after], &edits, &parts).map(Some)
 }
 
 /// What to tell the AI, if anything. Every change goes into `file`.

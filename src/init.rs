@@ -231,7 +231,7 @@ fn try_out(folder: &Path, found: &mut Found) -> Result<()> {
     let mut settings: Settings = toml::from_str(&found.to_toml())?;
     let _lock = checkout::lock(folder)?;
     let files = checkout::snapshot(folder)?;
-    let copy = checkout::check_out(folder, &files, &settings.app.share, None)?;
+    let copy = checkout::check_out(folder, &files, &settings.app.share, &[])?;
     checkout::build(&settings.app, &copy)?;
     if found.is_jar {
         let jar = find_jar(&copy.join("target")).context("the build left no jar in target")?;

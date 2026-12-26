@@ -60,6 +60,8 @@ pub struct Version<'a> {
     follower: Follower,
     _copy: Option<Copy>,
     pub session: Session,
+    /// To stop after this one.
+    pub most_requests: usize,
     /// Requests to wait longer after.
     pub long_waits: HashSet<usize>,
     /// When it was done with the last request.
@@ -134,6 +136,7 @@ impl<'a> Version<'a> {
             follower,
             _copy: copy,
             session,
+            most_requests: settings.sent().count(),
             long_waits: HashSet::new(),
             idle_since: Instant::now(),
             run: Run::default(),
@@ -179,7 +182,8 @@ impl<'a> Version<'a> {
         self.run.openapi = openapi.map(|path| self.session.get(path)).transpose()?;
         let started = SystemTime::now().duration_since(UNIX_EPOCH)?;
         let total = self.settings.sent().count();
-        for (index, request) in self.settings.sent().enumerate() {
+        let requests = self.settings.sent().take(self.most_requests);
+        for (index, request) in requests.enumerate() {
             progress::show(self.name, &format!("request {} of {total}", index + 1));
             self.log.set_moment(Moment::Request(index));
             let sent = Instant::now();

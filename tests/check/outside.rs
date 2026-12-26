@@ -52,7 +52,7 @@ fn holds_calls_to_other_services_back_and_compares_them() {
             .replace("${paid.status} ", "${paid.status}, "),
     );
     let output = project.run(&["--full"]);
-    let text = String::from_utf8(output.stdout).unwrap();
+    let text = without_causes(&output.stdout);
     let expected = "\
 GET /pay
   answer: \"200 {} 200{}\" -> \"200, {} 200{}\"
@@ -147,7 +147,7 @@ fn holds_calls_back_in_python() {
     let project = project("outside-python", &start, "app.py", PYTHON_APP);
     project.write("app.py", &PYTHON_APP.replace("pay() + run", "run"));
     let output = project.check();
-    let text = String::from_utf8(output.stdout).unwrap();
+    let text = without_causes(&output.stdout);
     let expected = "\
 GET /pay
   answer: \"{}HTTP/1.1 200 \\r\\n\" -> \"HTTP/1.1 200 \\r\\n\"
@@ -194,13 +194,13 @@ fn takes_emails_and_compares_them() {
     let start = format!("{} app.py", python());
     let project = project("outside-mail", &start, "app.py", MAIL_APP);
     let output = project.check();
-    let text = String::from_utf8(output.stdout).unwrap();
+    let text = without_causes(&output.stdout);
     assert!(text.starts_with("0 of 1 requests changed\n"), "{text}");
 
     let edited = MAIL_APP.replace("send('Ria')", "send('None')");
     project.write("app.py", &edited.replace(", 'boss@app.example'", ""));
     let output = project.check();
-    let text = String::from_utf8(output.stdout).unwrap();
+    let text = without_causes(&output.stdout);
     let expected = "\
 GET /pay
   text.0: \"Hi Ria\" -> \"Hi None\" in an email
@@ -269,7 +269,7 @@ fn holds_calls_and_emails_back_in_java() {
     let edited = JAVA_APP.replace("100}", "900}").replace("nPaid", "nThanks");
     project.write("App.java", &edited);
     let output = project.check();
-    let text = String::from_utf8(output.stdout).unwrap();
+    let text = without_causes(&output.stdout);
     let expected = "\
 GET /pay
   amount: 100 -> 900 in POST https://pay.example/payments

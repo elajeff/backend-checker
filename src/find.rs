@@ -44,8 +44,8 @@ pub fn find(config: &Path, since: &str, full: bool) -> Result<bool> {
     };
 
     let share = &settings.app.share;
-    let old_folder = checkout::check_out(&project, since, share, None)?;
-    let new_folder = checkout::check_out(&project, &last.id, share, Some(&old_folder))?;
+    let old_folder = checkout::check_out(&project, since, share, &[])?;
+    let new_folder = checkout::check_out(&project, &last.id, share, &[&old_folder])?;
     eprintln!("Running {since} and {}", last.title);
     let database = settings.open_database(&project)?;
     let progress = Progress::new("");
@@ -145,8 +145,8 @@ impl Search<'_> {
         if !unsure.is_empty() {
             let last = &commits[commits.len() - 1];
             eprintln!("Running {} and the one before it again", last.title);
-            let old_folder = self.build(since, None)?;
-            let new_folder = self.build(&last.id, Some(&old_folder))?;
+            let old_folder = self.build(since, &[])?;
+            let new_folder = self.build(&last.id, &[&old_folder])?;
             let [third, second] = check::run_again(
                 self.settings,
                 self.database,
@@ -170,7 +170,7 @@ impl Search<'_> {
         Ok(true)
     }
 
-    fn build(&self, commit: &str, in_use: Option<&Path>) -> Result<PathBuf> {
+    fn build(&self, commit: &str, in_use: &[&Path]) -> Result<PathBuf> {
         let app = &self.settings.app;
         let folder = checkout::check_out(&self.project, commit, &app.share, in_use)?;
         checkout::build(app, &folder)?;
@@ -187,7 +187,7 @@ impl Search<'_> {
                 continue;
             }
             eprintln!("Running {}", commit.title);
-            let run = self.build(&commit.id, None).and_then(|folder| {
+            let run = self.build(&commit.id, &[]).and_then(|folder| {
                 let (settings, database) = (self.settings, self.database);
                 let run = Version::run(settings, database, &folder, "old", &Lines::new())?;
                 if is_late {

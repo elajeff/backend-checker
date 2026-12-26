@@ -41,11 +41,24 @@ pub struct Changed {
     pub index: usize,
     pub request: String,
     pub changes: Vec<Difference>,
+    /// None if it wasn't looked for, such as for a request that only fails because another one did.
+    pub because: Option<Because>,
     /// Values the request needs that only the new version's answers didn't have.
     pub missing: Vec<String>,
     /// It could be a statement that came at another time, or a list in a random order, so it takes a
     /// second run to tell.
     pub is_unsure: bool,
+}
+
+/// The edits that changes come from, as far as undoing them showed it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Because {
+    /// Such as `src/notes.js:42`.
+    pub edits: Vec<String>,
+    /// For some changes there was no time to find out which of the edits it is.
+    pub is_wide: bool,
+    /// Some changes were still there.
+    pub is_partly: bool,
 }
 
 /// Two runs of one version, or the same one twice.
@@ -146,6 +159,7 @@ pub fn changed(settings: &Settings, unchanged: Runs, old: Runs, new: Runs) -> Ve
                 index,
                 request: request.label(),
                 missing,
+                because: None,
                 is_unsure: changes.iter().any(is_unsure),
                 changes,
             });
@@ -161,6 +175,7 @@ pub fn changed(settings: &Settings, unchanged: Runs, old: Runs, new: Runs) -> Ve
                 request: "In the background".into(),
                 changes,
                 missing: Vec::new(),
+                because: None,
                 is_unsure: true,
             });
         }

@@ -16,15 +16,33 @@ Someone simplifies `deleteComment` in the [RealWorld example API](https://github
 DELETE /api/articles/{ola_slug}/comments/{ola_comment} as ria
 DELETE /api/articles/{ria_slug}/comments/{ria_comment} as ola
   status 404 -> 200
-  8 statements changed
+  6 statements changed
+  because of src/app/routes/article/article.service.ts:528
 
 GET /api/articles/{ola_slug}/comments as ola
-  comments: 1 -> 0 items, gone: {"id":2,"body":"hi","createdAt":"2026-12-22T21:37:20.280Z","updatedAt":"2026-12-...
+  comments: 1 -> 0 items, gone: {"id":2,"body":"hi","createdAt":"2026-12-26T16:05:30.622Z","updatedAt":"2026-12-...
   3 statements changed
+  because of src/app/routes/article/article.service.ts:528
 
 DELETE /api/articles/{ria_slug}/comments/{ria_comment} as ria
   status 200 -> 404
-  8 statements changed
+  6 statements changed
+  because of src/app/routes/article/article.service.ts:528
+```
+
+and below that, the lines behind it:
+
+```
+It doesn't happen without these edits:
+  src/app/routes/article/article.service.ts:528
+    - const comment = await prisma.comment.findFirst({
+    -   where: {
+    -     id,
+    -     author: {
+    -       id: userId,
+    -     },
+    - and 10 more lines
+    + const comment = await prisma.comment.findUnique({ where: { id } });
 ```
 
 Ria and Ola can now delete each other's comments. None of that project's own tests notice.
@@ -39,6 +57,7 @@ Ria and Ola can now delete each other's comments. None of that project's own tes
 - Runs the old version twice. Whatever differs between those two runs, such as a random value or a scheduled job, isn't reported.
 - Counts queries that come long after their answer, such as the ones of a worker, over the whole run. If an edit adds or removes one, it's listed under `In the background`.
 - Lists requests that take much longer than before, at least three times as long and 100 ms more. Both versions run again to be sure.
+- Names the edited lines behind each change. It undoes parts of the edit and sends the requests again, and only names lines if the change is gone without them. If it finds none, it says `cause not found`.
 - Tells a new id from a wrong one. Ids that were in your data have to stay the same, and new ones have to turn up in the same places. Times made during a run are compared with its start.
 - Runs by itself after an AI tool edits something, if you turn that on.
 - Lists the edited lines that none of your requests ran, for backends in Java, in Python 3.12 or newer, or in Node. In other languages it says that it can't tell.
@@ -111,6 +130,12 @@ backend-checker
 It exits with 0 if nothing changed, 1 if something did or got much slower, and 2 on an error or if an answer lacks a value it has to save.
 
 A change that many requests have in common is printed once, with the values of the first one. If a request fails after the edit, the later ones that need its id or token are only named, since they'd fail whatever the edit did to them. `--full` prints every change of every request.
+
+### What caused a change
+
+If the edit has several parts, more versions run after the check, two at a time, each without some of the parts. A change that's gone in one of them comes from the parts that are missing there. The search ends after 16 versions or a minute. If that's too short, or a version doesn't start without some of the parts, the report says `because of one or more of` and lists what's left.
+
+If the new version doesn't start at all, it looks for the edit that broke it in the same way.
 
 ### Requests that got slower
 
@@ -247,6 +272,18 @@ I went through all 115 that weren't reported. None had a different answer or que
 
 In the Python and Java backends, no request ran the line of 47 breaks. The list of edited lines that no request ran had 41 of them. In the other six my script had put a `;` or an empty line in place of the code, and they were listed once I deleted the line instead. It never listed a line that had run. In the RealWorld API it listed all 9, with source maps turned on in its build and the removed lines deleted.
 
+To see if it names the right lines, I put one to three of the reported breaks into the first three backends at once, next to a few harmless edits. That made 104 edits with 527 parts, and 1550 requests changed.
+
+| Requests | What the report named |
+| --- | --- |
+| 1398 | Every break that changed the request |
+| 84 | One break that changed it, with another one hidden behind it |
+| 30 | `one or more of`, with the right one among them |
+| 14 | `cause not found` |
+| 24 | Other edits too |
+
+Two in the last group are lists that Petclinic returns in random order, so the named edit has nothing to do with them. For the others, a version without some of the parts hadn't started, and I took that as a sign that they're needed. Such a change now gets `one or more of`. The 14 without a cause were all in one edit, and they got one when I ran it again. My computer was busy with other things during this. A check took 47 seconds in the middle, and 17 seconds to 6 minutes overall.
+
 I also gave Claude the lines of the 88 breaks that only needed another request, without saying what was broken. The requests it wrote showed 57 of them.
 
 I ran it 52 times on unchanged code, 13 times per backend and two at a time. It reported nothing in all 52.
@@ -275,6 +312,7 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 | `src/requests.rs`, `src/run.rs` | Sending the requests to one version |
 | `src/proxy.rs`, `src/log.rs`, `src/parameters.rs`, `src/sql.rs` | Noting the SQL statements and the values in them |
 | `src/compare.rs`, `src/answers.rs` | Finding the requests that changed, and what's different in their answers |
+| `src/cause.rs` | Undoing parts of an edit to find what caused a change |
 | `src/values.rs` | Telling new ids and times from wrong ones |
 | `src/edits.rs`, `src/follow.rs` | Finding the edited lines, and which of them ran |
 | `src/outside.rs`, `src/mail.rs`, `src/hold.js`, `src/hold.py` | Holding back emails and calls to other services |
@@ -296,7 +334,7 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 - Without a `[database]` section the app uses its usual database, and the requests change it.
 - Pulling or switching branches looks like one big edit to the automatic checks.
 - Emails and calls to other services are only held back [in Java, Node and Python](docs/settings.md#calls-to-other-services). In other languages a check really sends them, at least three times. Point email and payment settings at something harmless in `env` there.
-- A list that the app returns in random order, such as a Java `Set`, isn't reported if any request got it in two orders from the old version. If that list is in only one or two answers, it can still show up as a change.
+- A list that the app returns in random order, such as a Java `Set`, isn't reported if any request got it in two orders from the old version. If that list is in only one or two answers, it can still show up as a change, and get an edit as its cause that has nothing to do with it.
 - `find` runs the versions one after another, so a scheduled job can land in only one of them and show up as a change.
 
 ## To do
@@ -306,7 +344,6 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 - [ ] Post the result on GitHub pull requests
 - [ ] Compare SQLite queries in apps that aren't in Python
 - [ ] MySQL
-- [ ] Name the part of an edit that caused each change
 - [ ] Downloads for Intel Macs and ARM Linux
 
 ## License
