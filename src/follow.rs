@@ -13,6 +13,7 @@ use crate::settings::App;
 use crate::sqlite::Copy;
 
 const NODE_OPTIONS: &str = "NODE_OPTIONS";
+const JAVA_OPTIONS: &str = "JAVA_TOOL_OPTIONS";
 
 /// Finds out which of the edited lines an app runs, gives it a copy of its SQLite file, listens to its
 /// statements and sends its calls to `Outside`, without a change to the app.
@@ -50,8 +51,9 @@ impl Follower {
         };
         let (python, java) = (written_in(&["py"]), written_in(&["java"]));
         let node = written_in(&["cjs", "cts", "js", "jsx", "mjs", "mts", "ts", "tsx"]);
+        follower.hold_in_java(app, outside)?;
         if !java.is_empty() {
-            follower.follow_java(app, project, java)?;
+            follower.follow_java(project, java)?;
         }
         let input = json!({ "elsewhere": outside.elsewhere, "anywhere": outside.anywhere });
         fs::write(follower.folder.join("outside.json"), input.to_string())?;
@@ -120,15 +122,30 @@ impl Follower {
         Ok(())
     }
 
-    fn follow_java(&mut self, app: &App, project: &Path, edited: Lines) -> Result<()> {
-        const OPTIONS: &str = "JAVA_TOOL_OPTIONS";
+    /// Java has settings for a proxy. It doesn't use one for connections to this computer.
+    fn hold_in_java(&mut self, app: &App, outside: &Outside) -> Result<()> {
+        let trust_store = self.folder.join("trusted.jks");
+        fs::write(&trust_store, &outside.trust_store)?;
+        let trust_store = trust_store.display();
+        let mut options = usual_value(app, JAVA_OPTIONS);
+        options.push(format!(
+            " \"-Djavax.net.ssl.trustStore={trust_store}\" -Djavax.net.ssl.trustStoreType=JKS"
+        ));
+        for proxy in ["http.proxy", "https.proxy", "socksProxy"] {
+            let port = outside.proxy;
+            options.push(format!(" -D{proxy}Host=127.0.0.1 -D{proxy}Port={port}"));
+        }
+        self.env.insert(JAVA_OPTIONS.into(), options);
+        Ok(())
+    }
+
+    fn follow_java(&mut self, project: &Path, edited: Lines) -> Result<()> {
         let listener = Listener::start(project, edited)?;
-        let mut options = usual_value(app, OPTIONS);
+        let options = self.env.entry(JAVA_OPTIONS.into()).or_default();
         options.push(format!(
             " -agentlib:jdwp=transport=dt_socket,server=n,suspend=y,address=127.0.0.1:{}",
             listener.port
         ));
-        self.env.insert(OPTIONS.into(), options);
         self.jvm = Some(listener);
         Ok(())
     }
