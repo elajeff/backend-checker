@@ -142,6 +142,8 @@ def main(folder):
     def note(what, name="", line=0):
         notes.write(f"{what}\t{line}\t{name}\n")
 
+    import backend_checker_hold  # noqa: F401
+
     if given["database"]:
         use_copy(given["database"], note)
     if given["files"] and sys.version_info >= (3, 12):

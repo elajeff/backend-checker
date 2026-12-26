@@ -1,5 +1,6 @@
 use std::fs;
 
+use crate::lines::python;
 use crate::*;
 
 /// Every request tries to pay and to send a message. Nobody can own a name that ends in `.example`.
@@ -30,21 +31,21 @@ require('http').createServer((request, response) => {
 }).listen(process.env.PORT);
 ";
 
+fn project(name: &str, start: &str, file: &str, app: &str) -> Project {
+    let project = Project::new(name, "[[request]]\nsend = 'GET /pay'\n", "{}");
+    let settings = fs::read_to_string(project.0.join("backend-checker.toml")).unwrap();
+    let test_app = format!("\"{}\"", test_app().display());
+    project.write("backend-checker.toml", &settings.replace(&test_app, start));
+    project.write(file, app);
+    project.git("add .");
+    project.git("-c user.name=test -c user.email=test@example.com commit --quiet -m app");
+    project
+}
+
 #[test]
 #[ignore = "needs Node"]
 fn holds_calls_to_other_services_back_and_compares_them() {
-    let requests = "[[request]]\nsend = 'GET /pay'\n";
-    let project = Project::new("outside-node", requests, "{}");
-    let settings = fs::read_to_string(project.0.join("backend-checker.toml")).unwrap();
-    let app = format!("'\"{}\"'", test_app().display());
-    project.write(
-        "backend-checker.toml",
-        &settings.replace(&app, "'node app.js'"),
-    );
-    project.write("app.js", APP);
-    project.git("add .");
-    project.git("-c user.name=test -c user.email=test@example.com commit --quiet -m app");
-
+    let project = project("outside-node", "node app.js", "app.js", APP);
     project.write(
         "app.js",
         &APP.replace("amount: '100'", "amount: '900'")
@@ -63,6 +64,60 @@ These calls to other services were held back:
   POST https://chat.example/messages
   POST https://pay.example/v1/payments/*
 The app got an empty answer. If it needs the real one, add the host to `let_through`.
+";
+    assert!(text.starts_with(expected), "{text}");
+}
+
+/// Nothing on the internet has this address, so a call that isn't held back gets no answer.
+const PYTHON_APP: &str = "\
+import asyncio, http.client, os, socket, ssl
+from http.server import BaseHTTPRequestHandler, HTTPServer
+try:
+    from uvloop import run
+except ImportError:
+    from asyncio import run
+
+def pay():
+    connection = socket.create_connection(('203.0.113.7', 443))
+    call = http.client.HTTPConnection('pay.example')
+    call.sock = ssl.create_default_context().wrap_socket(connection, server_hostname='pay.example')
+    call.request('POST', '/payments', '{\"amount\": 100}', {'Content-Type': 'application/json'})
+    return call.getresponse().read()
+
+async def send():
+    reader, writer = await asyncio.open_connection(
+        '203.0.113.7', 443, ssl=True, server_hostname='chat.example')
+    writer.write(b'POST /messages HTTP/1.1\\r\\nHost: chat.example\\r\\nContent-Length: 4\\r\\n\\r\\npaid')
+    return await reader.readline()
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        answer = pay() + run(send()) if self.path == '/pay' else b''
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(answer)
+
+HTTPServer(('127.0.0.1', int(os.environ['PORT'])), Handler).serve_forever()
+";
+
+#[test]
+#[ignore = "needs Python"]
+fn holds_calls_back_in_python() {
+    let start = format!("{} app.py", python());
+    let project = project("outside-python", &start, "app.py", PYTHON_APP);
+    project.write("app.py", &PYTHON_APP.replace("pay() + run", "run"));
+    let output = project.run(&["--full"]);
+    let text = String::from_utf8(output.stdout).unwrap();
+    let expected = "\
+GET /pay
+  answer: \"{}HTTP/1.1 200 \\r\\n\" -> \"HTTP/1.1 200 \\r\\n\"
+  -1x POST https://pay.example/payments
+
+1 of 1 requests changed
+
+These calls to other services were held back:
+  POST https://chat.example/messages
+  POST https://pay.example/payments
 ";
     assert!(text.starts_with(expected), "{text}");
 }

@@ -69,7 +69,7 @@ Your dev server can keep running. What it has written but not moved into the fil
 
 ## Calls to other services
 
-A check sends every request at least three times. In Node, the app's calls to other computers on ports 80 and 443 go to backend checker instead, so nothing is paid or sent three times.
+A check sends every request at least three times. In Node and Python, the app's calls to other computers on ports 80 and 443 go to backend checker instead, so nothing is paid or sent three times.
 
 - `GET`, `HEAD` and `OPTIONS` go through to the service, since they only read.
 - Everything else is held back. The app gets a 200 with `{}`, or with nothing if it neither sends nor asks for JSON or a form.
@@ -78,9 +78,9 @@ A check sends every request at least three times. In Node, the app's calls to ot
 
 If the app needs the real answer, such as from a login service or a language model, add the host to `let_through`. Then its calls go through each time, and encrypted ones aren't compared.
 
-A certificate that's made for each check lets it read encrypted calls. Only the app in the check trusts it, through `NODE_EXTRA_CA_CERTS`. HTTP/2 and WebSockets aren't supported, so an app that insists on one of them gets an error unless the host is in `let_through`.
+A certificate that's made for each check lets it read encrypted calls. Only the app in the check trusts it, through `NODE_EXTRA_CA_CERTS` in Node and the script from `PYTHONPATH` in Python. HTTP/2 and WebSockets aren't supported, so an app that insists on one of them gets an error unless the host is in `let_through`.
 
-Calls on other ports aren't held back. Neither are emails so far.
+Calls on other ports aren't held back, and neither are emails so far. The same goes for Python packages that connect with a C library, such as `pycurl` and `grpcio`, and for sockets that `gevent` has replaced.
 
 ## `[users]`
 

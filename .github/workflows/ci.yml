@@ -38,4 +38,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal --no-self-update
+      # Many Python servers connect with it.
+      - run: pip install --break-system-packages uvloop
       - run: cargo test --locked -- --ignored
