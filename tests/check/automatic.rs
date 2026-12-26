@@ -192,7 +192,7 @@ fn automatic_checks_answer_each_tool_in_its_format() {
             .contains("status 200 -> 500")
     );
 
-    // Cursor may use the hook that's meant for Claude Code.
+    // Grok Build may use the hook that's meant for Claude Code.
     let mut root = project.0.to_str().unwrap().replace('\\', "/");
     if cfg!(windows) {
         root.insert(0, '/');
@@ -209,6 +209,21 @@ fn automatic_checks_answer_each_tool_in_its_format() {
             .as_str()
             .unwrap()
             .contains("status 500 -> 404")
+    );
+
+    let antigravity = |reason| serde_json::json!({ "cwd": project.0, "terminationReason": reason });
+    project.write("routes.json", &item_routes(410));
+    assert_eq!(
+        answer(&["auto-check", "--json"], antigravity("USER_CANCELED")),
+        serde_json::Value::Null
+    );
+    let text = answer(&["auto-check", "--json"], antigravity("NO_TOOL_CALL"));
+    assert_eq!(text["decision"], "continue");
+    assert!(
+        text["reason"]
+            .as_str()
+            .unwrap()
+            .contains("status 404 -> 410")
     );
 }
 
@@ -235,7 +250,15 @@ fn automatic_checks_can_be_turned_off() {
 }
 "#;
     let home = project.0.join(".git/home");
-    for folder in [".claude", ".codex", ".gemini", ".cursor", ".copilot"] {
+    // Antigravity took over the folder of Gemini CLI.
+    let folders = [
+        ".claude",
+        ".codex",
+        ".gemini/antigravity-cli",
+        ".cursor",
+        ".copilot",
+    ];
+    for folder in folders {
         fs::create_dir_all(home.join(folder)).unwrap();
     }
     fs::write(home.join(".claude/settings.json"), other).unwrap();
@@ -243,7 +266,7 @@ fn automatic_checks_can_be_turned_off() {
     fs::write(home.join(".cursor/hooks.json"), cursor).unwrap();
     let read = |file: &str| fs::read_to_string(home.join(file)).unwrap();
     let (on, off) = (
-        "Automatic checks are on here, for Claude Code, Codex, Gemini CLI, Cursor, Copilot.\n",
+        "Automatic checks are on here, for Claude Code, Codex, Antigravity, Grok Build (desktop), Copilot.\n",
         "Automatic checks are off here.\n",
     );
 
@@ -258,6 +281,11 @@ fn automatic_checks_can_be_turned_off() {
     assert!(read(".claude/settings.json").contains("say done"));
     assert_eq!(read(".cursor/hooks.json").matches("auto-check").count(), 1);
     assert!(read(".cursor/hooks.json").contains("audit.sh"));
+    let antigravity: serde_json::Value =
+        serde_json::from_str(&read(".gemini/config/hooks.json")).unwrap();
+    let hook = &antigravity["backend-checker"]["Stop"][0];
+    assert!(hook["command"].as_str().unwrap().contains("auto-check"));
+    assert!(!home.join(".gemini/settings.json").exists());
     assert_eq!(auto(&project, "off --here"), off);
     assert_eq!(auto_check(&project).0, Some(0));
     assert_eq!(auto(&project, "on --here"), on);
@@ -266,5 +294,6 @@ fn automatic_checks_can_be_turned_off() {
     assert_eq!(read(".claude/settings.json"), other);
     assert_eq!(read(".cursor/hooks.json"), cursor);
     assert!(!home.join(".codex/hooks.json").exists());
+    assert!(!home.join(".gemini/config/hooks.json").exists());
     assert!(!home.join(".copilot/hooks/backend-checker.json").exists());
 }

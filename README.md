@@ -129,7 +129,7 @@ I gave Claude the RealWorld API and this: "Set up backend-checker in this projec
 
 ### Lines your requests don't reach
 
-"0 changed" doesn't mean much if no request gets to the edit. In Java and Python projects those lines are listed below the report. Here I changed the oldest age of a pet in Petclinic from 50 years to 30:
+"0 changed" doesn't mean much if no request gets to the edit. In Java, Python and Node projects those lines are listed below the report. Here I changed the oldest age of a pet in Petclinic from 50 years to 30:
 
 ```
 0 of 52 requests changed
@@ -204,11 +204,12 @@ With it off, run `backend-checker` yourself or ask the AI to.
 | --- | --- | --- |
 | Claude Code | You can go on | Yes |
 | Codex | It waits. Allow the hook once with `/hooks` | Yes |
+| Antigravity | It waits | Not yet |
 | Gemini CLI | It waits | Not yet |
-| Cursor | It waits | Not yet |
+| Grok Build, formerly Cursor (desktop app only) | It waits | Not yet |
 | Copilot | It waits | Not yet |
 
-`auto on` adds it to the ones you've used on this machine. The last three are built from their documentation. If you use one of them, tell me how it went.
+`auto on` adds it to the ones you've used on this machine. The last four are built from their documentation. If you use one of them, tell me how it went.
 
 Your dev server can keep running. If something is connected to the database, it's copied with `pg_dump` from PostgreSQL's container, or from your machine if it doesn't run in Docker.
 
@@ -300,7 +301,7 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 
 - [ ] Gradle in `init`
 - [ ] Notice every start command that also builds
-- [ ] Try the automatic checks in Gemini CLI, Cursor and Copilot
+- [ ] Try the automatic checks in Antigravity, Gemini CLI, Grok Build and Copilot
 - [ ] Post the result on GitHub pull requests
 - [ ] Compare SQLite queries in apps that aren't in Python
 - [ ] MySQL
