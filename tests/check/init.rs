@@ -150,6 +150,17 @@ HTTPServer(('127.0.0.1', int(sys.argv[2])), SimpleHTTPRequestHandler).serve_fore
         "[app]\nstart = \"python src/manage.py runserver {port} --noreload\"\n"
     );
 
+    // With an address that isn't in a `.env` file.
+    fs::remove_file(project.0.join("backend-checker.toml")).unwrap();
+    let url = "DATABASES = {'default': env.db('DATABASE_URL')}\n";
+    project.write("src/shop/settings.py", url);
+    let output = project.run(&["init"]);
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        text.contains("src/shop/settings.py reads DATABASE_URL, but"),
+        "{text}"
+    );
+
     // The same with SQLite.
     fs::remove_file(project.0.join("backend-checker.toml")).unwrap();
     project.write(

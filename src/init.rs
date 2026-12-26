@@ -126,6 +126,18 @@ pub fn init(config: &Path) -> Result<()> {
             url.rsplit('/').next().unwrap_or_default()
         ),
         Some(Database::File(file)) => println!("Found the database {}.", file.display()),
+        None if let Some(file) = database::reads_url(folder) => println!(
+            "\
+{file} reads DATABASE_URL, but no .env file has it. Until the copy gets its own database, requests \
+change yours. If it's PostgreSQL, add this to backend-checker.toml, with your own login and name:
+
+  [app.env]
+  DATABASE_URL = \"postgresql://user:password@127.0.0.1:{{db_port}}/{{db_name}}\"
+
+  [database]
+  url = \"postgresql://user:password@localhost:5432/name\"
+"
+        ),
         None if let Some(file) = database::in_django_settings(folder, "postg") => println!(
             "\
 {file} uses PostgreSQL, but no .env file has the address. Until the copy gets its own database, \
