@@ -117,6 +117,8 @@ fn automatic_checks_say_when_they_cannot_follow_an_edit() {
     assert_eq!(code, Some(2));
     assert!(text.contains("found no change"), "{text}");
     assert!(text.contains("\n\n  notes.ts\n\n"), "{text}");
+    // Later checks compare with this version, so requests added now need the one before.
+    assert!(text.contains(" --against "), "{text}");
     assert_eq!(auto_check(&project), (Some(0), String::new()));
 
     let output = project.check();
@@ -124,7 +126,7 @@ fn automatic_checks_say_when_they_cannot_follow_an_edit() {
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(
         text,
-        "0 of 1 requests changed\n\nCan't tell if a request ran the edits in these files:\n  notes.ts\nEdited lines are only followed in Java, in Python 3.12 or newer, and in Node if built code has source maps.\n"
+        "0 of 1 requests changed\n\nCan't tell if a request ran the edits in these files:\n  notes.ts\nEdited lines are only followed in Java, in Python 3.12 or newer, and in Node if the build has source maps and isn't minified.\n"
     );
 }
 
