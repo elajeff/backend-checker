@@ -441,7 +441,8 @@ impl<T: Clone + Hash + Eq, F: Fn(&[BTreeSet<usize>]) -> Vec<Left<T>>> Search<T, 
         if parts.is_empty() || !self.is_gone(change, &parts.iter().copied().collect()) {
             // Such as an annotation or a setting, which never run.
             parts = (0..self.parts).collect();
-            if !self.is_gone(change, &parts.iter().copied().collect()) {
+            // Nothing was edited if there are none.
+            if parts.is_empty() || !self.is_gone(change, &parts.iter().copied().collect()) {
                 return None;
             }
         }
@@ -635,6 +636,19 @@ mod tests {
             parts: parts.to_vec(),
             is_narrow: true,
         })
+    }
+
+    #[test]
+    fn finds_nothing_without_an_edit() {
+        let mut search = Search {
+            undo: |_: &[BTreeSet<usize>]| Vec::new(),
+            suspects: Vec::new(),
+            parts: 0,
+            tried: HashMap::from([(BTreeSet::new(), Some(HashSet::new()))]),
+            started: Instant::now(),
+            ran_out: false,
+        };
+        assert_eq!(search.cause(&'x'), None);
     }
 
     #[test]
