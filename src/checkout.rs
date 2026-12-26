@@ -96,9 +96,10 @@ pub fn build(app: &App, folder: &Path) -> Result<()> {
     }
     let built = git_folder.join(BUILT);
     let wanted = format!(
-        "{version}\n{}\n{:?}\n{}",
+        "{version}\n{}\n{:?}\n{:?}\n{}",
         folder.display(),
         app.build,
+        app.build_env().collect::<Vec<_>>(),
         shared.finish()
     );
     if fs::read_to_string(&built).is_ok_and(|text| text == wanted) {

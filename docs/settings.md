@@ -20,7 +20,7 @@ If the app doesn't start, it says why and leaves the file for you to correct. A 
 | `folder` | Folder the commands run in, relative to the settings file |
 | `share` | Files and folders that aren't in Git but are needed to run, such as `node_modules`, `.venv` or `.env`. Relative to `folder` |
 | `watch` | Automatic checks only run after an edit to one of these files or folders, such as `["src/main", "pom.xml"]`. Relative to `folder`. Without it, any edit counts. `find` uses it too |
-| `env` | Environment variables for the app, on top of the ones you already have set |
+| `env` | Environment variables for the app, on top of the ones you already have set. The build gets them too, except the ones with a `{...}` value from below |
 | `openapi` | Path where the app serves its OpenAPI description as JSON |
 | `ready_seconds` | How long to wait for `ready`. 60 by default |
 | `answer_seconds` | How long to wait for each answer. After three requests without one, the rest aren't sent. 30 by default |

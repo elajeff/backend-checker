@@ -338,10 +338,12 @@ fn shares_files_that_are_not_in_git() {
     let list = if cfg!(windows) { "set" } else { "env" };
     let share =
         format!("[app]\nshare = [\"routes.json\", \"packages\"]\nbuild = \"{list} > built.txt\"");
-    project.write("backend-checker.toml", &settings.replace("[app]", &share));
+    let settings = settings.replace("[app]", &share);
 
-    // The second run finds the copy and the link from the first one.
-    for _ in 0..2 {
+    // The second run finds the copy and the link from the first one, and builds with the new key.
+    for key in ["real", "test"] {
+        let env = format!("env = {{ KEY = \"{key}\",");
+        project.write("backend-checker.toml", &settings.replace("env = {", &env));
         let output = project.check();
         let text = String::from_utf8(output.stderr).unwrap();
         assert!(output.status.success(), "{text}");
@@ -353,11 +355,11 @@ fn shares_files_that_are_not_in_git() {
     );
     // Next.js only follows the links into this folder.
     let built = fs::read_to_string(old.join("built.txt")).unwrap();
-    let root = built
-        .lines()
-        .find_map(|line| line.strip_prefix("NEXT_PRIVATE_OUTPUT_TRACE_ROOT="));
-    let root = Path::new(root.unwrap()).canonicalize().unwrap();
+    let value = |name: &str| built.lines().find_map(|line| line.strip_prefix(name));
+    let root = value("NEXT_PRIVATE_OUTPUT_TRACE_ROOT=").unwrap();
+    let root = Path::new(root).canonicalize().unwrap();
     assert_eq!(root, project.0.canonicalize().unwrap());
+    assert_eq!((value("KEY="), value("PORT=")), (Some("test"), None));
 }
 
 #[test]

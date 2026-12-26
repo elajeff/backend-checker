@@ -45,6 +45,7 @@ impl RunningApp {
         let mut command = shell(build);
         command
             .current_dir(folder)
+            .envs(app.build_env())
             .stdin(Stdio::null())
             .stdout(output.try_clone()?)
             .stderr(output);
