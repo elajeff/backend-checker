@@ -10,8 +10,9 @@ use crate::checkout;
 use crate::database::Source;
 use crate::edits::{Followed, Lines};
 use crate::follow::Follower;
+use crate::log::{Log, Moment, Transaction};
 use crate::progress;
-use crate::proxy::{Moment, Proxy, Transaction};
+use crate::proxy::Proxy;
 use crate::requests::{Answer, Session};
 use crate::settings::{Database, Request, Settings};
 use crate::sqlite::Copy;
@@ -53,6 +54,7 @@ pub struct Version<'a> {
     // Dropped in this order, since the app is connected to the proxy.
     app: RunningApp,
     proxy: Option<Proxy>,
+    log: Log,
     follower: Follower,
     _copy: Option<Copy>,
     pub session: Session,
@@ -73,15 +75,16 @@ impl<'a> Version<'a> {
         edited: &Lines,
     ) -> Result<Self> {
         progress::show(name, "starting");
+        let log = Log::default();
         let (mut proxy, mut copy) = (None, None);
         let places = match database {
             Some(Source::Postgres(server)) => {
                 let name = server.copy(name)?;
-                let port = proxy.insert(Proxy::start(server.port())?).port;
+                let port = proxy.insert(Proxy::start(server.port(), &log)?).port;
                 vec![("{db_port}", port.to_string()), ("{db_name}", name)]
             }
             Some(Source::Sqlite(file)) => {
-                proxy = Some(Proxy::for_sqlite()?);
+                proxy = Some(Proxy::for_sqlite(&log)?);
                 let path = &copy.insert(file.copy(name, folder)?).path;
                 // Backslashes would be escapes in some of the texts this goes into.
                 vec![("{db_file}", path.display().to_string().replace('\\', "/"))]
@@ -108,18 +111,19 @@ impl<'a> Version<'a> {
             settings.app.answer_seconds,
         );
         session.folders = checkout::own_folders(folder)?;
-        if let Some(proxy) = &proxy {
+        if proxy.is_some() {
             // The app was asked this during startup too, and that isn't background work.
-            proxy.set_moment(Moment::ReadyCheck);
+            log.set_moment(Moment::ReadyCheck);
             session.get(settings.app.ready_path())?;
             sleep(AFTER_ANSWER);
-            proxy.set_moment(Moment::Idle);
+            log.set_moment(Moment::Idle);
         }
         Ok(Self {
             settings,
             name,
             app,
             proxy,
+            log,
             follower,
             _copy: copy,
             session,
@@ -160,9 +164,7 @@ impl<'a> Version<'a> {
 
     /// What it did until now.
     pub fn so_far(&mut self) -> &Run {
-        if let Some(proxy) = &self.proxy {
-            self.run.transactions.extend(proxy.take_transactions());
-        }
+        self.run.transactions.extend(self.log.take_transactions());
         &self.run
     }
 
@@ -174,9 +176,7 @@ impl<'a> Version<'a> {
         let total = self.settings.sent().count();
         for (index, request) in self.settings.sent().enumerate() {
             progress::show(self.name, &format!("request {} of {total}", index + 1));
-            if let Some(proxy) = &self.proxy {
-                proxy.set_moment(Moment::Request(index));
-            }
+            self.log.set_moment(Moment::Request(index));
             let sent = Instant::now();
             self.run.answers.push(self.session.send(request)?);
             self.run.times.push(sent.elapsed());
@@ -191,9 +191,7 @@ impl<'a> Version<'a> {
         // Java also tells from another thread which lines ran, so that comes later too.
         sleep(LONG_WAIT);
         self.idle_since = Instant::now();
-        if let Some(proxy) = &self.proxy {
-            proxy.set_moment(Moment::After(self.idle_since));
-        }
+        self.log.set_moment(Moment::After(self.idle_since));
         progress::show(self.name, "done");
         let ended = SystemTime::now().duration_since(UNIX_EPOCH)?;
         self.run.started = started.as_secs_f64();
@@ -202,14 +200,16 @@ impl<'a> Version<'a> {
     }
 
     fn wait_until_quiet(&self, request: &Request) {
-        let Some(proxy) = &self.proxy else { return };
+        if self.proxy.is_none() {
+            return;
+        }
         let quiet = match request.send.starts_with("GET ") {
             true => QUIET,
             false => QUIET_AFTER_WRITE,
         };
         let answered = Instant::now();
         while answered.elapsed() < AFTER_ANSWER {
-            let last = proxy.last_message().unwrap_or(answered).max(answered);
+            let last = self.log.last_message().unwrap_or(answered).max(answered);
             if last.elapsed() >= quiet {
                 break;
             }
@@ -226,12 +226,12 @@ impl<'a> Version<'a> {
         }
         run.followed = self.follower.finish();
         if let Some(proxy) = self.proxy {
-            let rest = proxy.finish();
-            if rest.is_none() && !is_sqlite {
+            let was_used = proxy.finish();
+            if !was_used && !is_sqlite {
                 bail!("the app never connected to its copy of the database");
             }
-            run.transactions.extend(rest.into_iter().flatten());
         }
+        run.transactions.extend(self.log.take_transactions());
         Ok(run)
     }
 }
