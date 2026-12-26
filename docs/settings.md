@@ -145,17 +145,20 @@ In Java, the JVM's debugger interface is turned on with `JAVA_TOOL_OPTIONS`, and
 
 ## Automatic checks
 
-`backend-checker auto on` adds a hook to the tools below if their folder exists, and `auto off` removes it. Run `auto on` again after installing another tool.
+`backend-checker auto on` adds a hook to the tools below if you have used them, and `auto off` removes it. Run `auto on` again after installing another tool.
 
 | Tool | File | Event |
 | --- | --- | --- |
 | Claude Code | `~/.claude/settings.json` | `Stop` |
 | Codex | `~/.codex/hooks.json` | `Stop` |
+| Antigravity | `~/.gemini/config/hooks.json` | `Stop` |
 | Gemini CLI | `~/.gemini/settings.json` | `AfterAgent` |
-| Cursor | `~/.cursor/hooks.json` | `stop` |
+| Grok Build (desktop) | `~/.cursor/hooks.json` | `stop` |
 | Copilot | `~/.copilot/hooks/backend-checker.json` | `agentStop` |
 
 `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `COPILOT_HOME` are used if they're set. Whether it's on is in Git's config as `backend-checker.auto`, so a project's own value goes before the global one.
+
+Grok Build was called Cursor and still uses that folder. Its terminal version, `grok`, ignores what a hook prints after an answer, so the AI there wouldn't hear about a change.
 
 - Each check compares with the files at the last automatic check, so an edit is reported once, even if it's committed right away. The first one compares with the last commit.
 - The files are saved as a commit under `refs/worktree/backend-checker`, which isn't on any branch and isn't pushed. Ignored files aren't in it.

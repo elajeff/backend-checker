@@ -22,10 +22,12 @@ const MOST_LINES: usize = 20;
 /// Returns the exit code.
 pub fn run(json: bool) -> Result<u8> {
     let input: Value = serde_json::from_reader(io::stdin()).context("can't read the hook input")?;
-    // Only Cursor sends this. It ignores a message after an answer that was stopped.
-    if input["status"]
-        .as_str()
-        .is_some_and(|status| status != "completed")
+    // Grok Build sends a status and Antigravity a reason. After an answer that was stopped, the
+    // user doesn't want another one.
+    let status = input["status"].as_str();
+    let reason = input["terminationReason"].as_str();
+    if status.is_some_and(|status| status != "completed")
+        || matches!(reason, Some("USER_CANCELED" | "ERROR"))
     {
         return Ok(0);
     }
@@ -42,9 +44,11 @@ pub fn run(json: bool) -> Result<u8> {
         return Ok(0);
     }
     let text = messages.join("\n");
-    // Cursor also runs the hooks in Claude Code's settings, so the options don't tell who asks.
+    // Grok Build also runs the hooks in Claude Code's settings, so the options don't tell who asks.
     if input.get("cursor_version").is_some() {
         println!("{}", json!({ "followup_message": text }));
+    } else if reason.is_some() {
+        println!("{}", json!({ "decision": "continue", "reason": text }));
     } else if json {
         println!("{}", json!({ "decision": "block", "reason": text }));
     } else {
@@ -54,7 +58,7 @@ pub fn run(json: bool) -> Result<u8> {
     Ok(0)
 }
 
-/// The folders the AI works in. Cursor has a list, and writes `/c:/project` on Windows.
+/// The folders the AI works in. Grok Build has a list, and writes `/c:/project` on Windows.
 fn folders(input: &Value) -> Result<Vec<PathBuf>> {
     if let Some(folder) = input["cwd"].as_str() {
         return Ok(vec![folder.into()]);

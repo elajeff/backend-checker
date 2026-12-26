@@ -18,20 +18,27 @@ struct Tool {
     name: &'static str,
     /// Environment variable with another path for `folder`.
     variable: Option<&'static str>,
-    /// Exists in the home folder if the tool has been used.
+    /// In the home folder.
     folder: &'static str,
+    /// One of these is in `folder` if the tool has been used. If there are none, `folder` itself
+    /// tells.
+    traces: &'static [&'static str],
     file: &'static str,
+    /// Has the events in `file`.
+    key: &'static str,
     event: &'static str,
     /// Hook files need a version, general settings files don't.
     version: bool,
 }
 
-const TOOLS: [Tool; 5] = [
+const TOOLS: [Tool; 6] = [
     Tool {
         name: "Claude Code",
         variable: Some("CLAUDE_CONFIG_DIR"),
         folder: ".claude",
+        traces: &[],
         file: "settings.json",
+        key: "hooks",
         event: "Stop",
         version: false,
     },
@@ -39,7 +46,9 @@ const TOOLS: [Tool; 5] = [
         name: "Codex",
         variable: Some("CODEX_HOME"),
         folder: ".codex",
+        traces: &[],
         file: "hooks.json",
+        key: "hooks",
         event: "Stop",
         version: false,
     },
@@ -47,15 +56,33 @@ const TOOLS: [Tool; 5] = [
         name: "Gemini CLI",
         variable: None,
         folder: ".gemini",
+        // Antigravity uses the same folder.
+        traces: &["settings.json"],
         file: "settings.json",
+        key: "hooks",
         event: "AfterAgent",
         version: false,
     },
     Tool {
-        name: "Cursor",
+        name: "Antigravity",
+        variable: None,
+        folder: ".gemini",
+        traces: &["antigravity", "antigravity-cli", "antigravity-ide"],
+        file: "config/hooks.json",
+        // Every hook has a name of its own there.
+        key: "backend-checker",
+        event: "Stop",
+        version: false,
+    },
+    Tool {
+        // Was called Cursor, and still uses that folder. The terminal version ignores what a hook
+        // prints after an answer.
+        name: "Grok Build (desktop)",
         variable: None,
         folder: ".cursor",
+        traces: &[],
         file: "hooks.json",
+        key: "hooks",
         event: "stop",
         version: true,
     },
@@ -63,7 +90,9 @@ const TOOLS: [Tool; 5] = [
         name: "Copilot",
         variable: Some("COPILOT_HOME"),
         folder: ".copilot",
+        traces: &[],
         file: "hooks/backend-checker.json",
+        key: "hooks",
         event: "agentStop",
         version: true,
     },
@@ -81,7 +110,7 @@ pub fn turn(on: bool, only_here: bool) -> Result<()> {
     if on {
         let mut names = Vec::new();
         for tool in &TOOLS {
-            if tool.folder()?.exists() {
+            if tool.is_used()? {
                 tool.change_hook(true)?;
                 names.push(tool.name);
             }
@@ -111,7 +140,7 @@ pub fn show() -> Result<()> {
     let mut names = Vec::new();
     for tool in &TOOLS {
         let file = tool.folder()?.join(tool.file);
-        if file.exists() && is_ours(&read(&file)?["hooks"][tool.event]) {
+        if file.exists() && is_ours(&read(&file)?[tool.key][tool.event]) {
             names.push(tool.name);
         }
     }
@@ -135,6 +164,14 @@ impl Tool {
         Ok(env::home_dir().context("no home folder")?.join(self.folder))
     }
 
+    fn is_used(&self) -> Result<bool> {
+        let folder = self.folder()?;
+        Ok(match self.traces {
+            [] => folder.exists(),
+            traces => traces.iter().any(|name| folder.join(name).exists()),
+        })
+    }
+
     /// Adds the hook for this user or removes it. Other hooks and settings stay.
     fn change_hook(&self, add: bool) -> Result<()> {
         let file = self.folder()?.join(self.file);
@@ -150,14 +187,14 @@ impl Tool {
         let hooks = settings
             .as_object_mut()
             .with_context(|| format!("{} isn't a JSON object", file.display()))?
-            .entry("hooks")
+            .entry(self.key)
             .or_insert_with(|| json!({}))
             .as_object_mut()
-            .with_context(|| format!("`hooks` in {} isn't an object", file.display()))?;
+            .with_context(|| format!("`{}` in {} isn't an object", self.key, file.display()))?;
         self.replace_entry(hooks, add)
             .with_context(|| format!("can't change {}", file.display()))?;
         if hooks.is_empty() {
-            settings.as_object_mut().unwrap().shift_remove("hooks");
+            settings.as_object_mut().unwrap().shift_remove(self.key);
         }
 
         // `settings.json` belongs to the tool, the others can go if there's nothing left in them.
@@ -176,7 +213,7 @@ impl Tool {
         let entries = hooks.entry(self.event).or_insert_with(|| json!([]));
         let entries = entries
             .as_array_mut()
-            .with_context(|| format!("`hooks.{}` isn't a list", self.event))?;
+            .with_context(|| format!("`{}.{}` isn't a list", self.key, self.event))?;
         // Some tools have groups of hooks in the list, the others have the hooks themselves.
         entries.retain_mut(|entry| match entry.get_mut("hooks") {
             Some(Value::Array(group)) => {
@@ -196,7 +233,7 @@ impl Tool {
 
     fn entry(&self) -> Result<Value> {
         let (posix, powershell) = commands("auto-check --json")?;
-        // Gemini CLI and Cursor use PowerShell on Windows.
+        // Gemini CLI and Grok Build use PowerShell on Windows.
         let command = if cfg!(windows) { &powershell } else { &posix };
         Ok(match self.name {
             // asyncRewake runs it in the background, and wakes Claude only if it exits with 2.
@@ -219,7 +256,12 @@ impl Tool {
                 "command": command,
                 "timeout": TIMEOUT_SECONDS * 1000,
             }] }),
-            "Cursor" => json!({ "command": command, "timeout": TIMEOUT_SECONDS }),
+            "Antigravity" => json!({
+                "type": "command",
+                "command": posix,
+                "timeout": TIMEOUT_SECONDS,
+            }),
+            "Grok Build (desktop)" => json!({ "command": command, "timeout": TIMEOUT_SECONDS }),
             _ => json!({
                 "type": "command",
                 "bash": posix,
