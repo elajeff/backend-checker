@@ -278,7 +278,7 @@ fn automatic_checks_ask_for_missing_requests() {
         .unwrap();
     let (_, old) = command.split_once("--against ").unwrap();
     let output = project.run(&["--against", old]);
-    let text = String::from_utf8(output.stdout).unwrap();
+    let text = without_causes(&output.stdout);
     assert_eq!(
         text,
         "GET /notes/2\n  status 200 -> 404\n\n1 of 2 requests changed\n"

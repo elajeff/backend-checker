@@ -1,4 +1,5 @@
 mod automatic;
+mod cause;
 mod database;
 mod find;
 mod init;
@@ -72,6 +73,22 @@ impl Project {
         eprint!("{}", String::from_utf8_lossy(&output.stderr));
         output
     }
+}
+
+/// The report without the edits its changes come from, for tests about something else.
+fn without_causes(text: &[u8]) -> String {
+    let text = String::from_utf8(text.to_vec()).unwrap();
+    let paragraphs = text.split("\n\n");
+    let others = paragraphs.filter(|text| !text.starts_with("It doesn't happen without"));
+    let lines: Vec<_> = others
+        .map(|text| {
+            let lines = text
+                .lines()
+                .filter(|line| !line.starts_with("  because of "));
+            lines.collect::<Vec<_>>().join("\n")
+        })
+        .collect();
+    lines.join("\n\n").trim_end().to_string() + "\n"
 }
 
 /// `cargo test` builds the examples into a folder next to the command.
@@ -148,7 +165,7 @@ fn signs_in_and_reuses_what_the_answers_gave() {
             .replace("status\": 0", "status\": 500"),
     );
     let output = project.check();
-    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    let text = without_causes(&[output.stdout, output.stderr].concat());
     let lines: Vec<_> = text
         .lines()
         .filter(|line| !line.is_empty() && !line.starts_with("  answer:"))
@@ -184,7 +201,7 @@ fn compares_with_the_last_commit() {
     let edited = routes.replace(r#"items": { "status": 200"#, r#"items": { "status": 500"#);
     project.write("routes.json", &edited);
     let output = project.check();
-    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    let text = without_causes(&[output.stdout, output.stderr].concat());
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         text,
@@ -209,7 +226,7 @@ fn names_requests_that_miss_a_value_of_the_new_version() {
         "routes.json",
         &routes.replace(r#"201, "body": { "id": 7 }"#, r#"500, "body": "broken""#),
     );
-    let text = String::from_utf8(project.check().stdout).unwrap();
+    let text = without_causes(&project.check().stdout);
     assert_eq!(
         text,
         "\
@@ -257,7 +274,7 @@ fn lists_requests_that_already_failed() {
     let project = Project::new("failed", requests, routes);
     let fixed = routes.replace("fixed\": { \"status\": 500", "fixed\": { \"status\": 200");
     project.write("routes.json", &fixed);
-    let text = String::from_utf8(project.check().stdout).unwrap();
+    let text = without_causes(&project.check().stdout);
     assert_eq!(
         text,
         "GET /fixed

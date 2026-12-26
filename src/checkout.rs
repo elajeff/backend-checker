@@ -1,24 +1,26 @@
 use std::fs::{self, File};
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io::Write;
 use std::path::{Path, PathBuf, absolute};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail};
 
 use crate::app::RunningApp;
+use crate::cause::Blob;
 use crate::settings::App;
 
-/// One for each version of a check. The next check often needs one of them again, so neither
-/// belongs to the old or the new version. They aren't renamed, since build output can contain
-/// its own path.
-const COPIES: [&str; 2] = ["a", "b"];
+/// One for each version of a check, and two to undo parts of the edit in. The next check often needs
+/// one of them again, so none belongs to the old or the new version. They aren't renamed, since
+/// build output can contain its own path.
+const COPIES: [&str; 4] = ["a", "b", "c", "d"];
 
 /// In the copy's Git folder: what's checked out, and what was built last.
 const VERSION: &str = "backend-checker-version";
 const BUILT: &str = "backend-checker-built";
 
-/// Checks out `commit` and returns the folder that matches `project` in it. `in_use` is the folder
-/// of the other version.
+/// Checks out `commit` and returns the folder that matches `project` in it. `in_use` are the folders
+/// of the other versions.
 ///
 /// The copy stays in `.git/backend-checker` between runs, so build output there can be reused.
 /// It's a repository that reads the project's objects and not a worktree, which would show up in
@@ -27,7 +29,7 @@ pub fn check_out(
     project: &Path,
     commit: &str,
     share: &[PathBuf],
-    in_use: Option<&Path>,
+    in_use: &[&Path],
 ) -> Result<PathBuf> {
     let commit = git(
         project,
@@ -37,7 +39,7 @@ pub fn check_out(
     let tree = git(project, &["rev-parse", &format!("{commit}^{{tree}}")])?;
     let data = data_folder(project)?;
     let mut copies: Vec<_> = COPIES.iter().map(|name| data.join(name)).collect();
-    copies.retain(|copy| in_use.is_none_or(|folder| !folder.starts_with(copy)));
+    copies.retain(|copy| !in_use.iter().any(|folder| folder.starts_with(copy)));
     let has_tree = |copy: &&PathBuf| {
         let version = fs::read_to_string(copy.join(".git").join(VERSION));
         version.is_ok_and(|version| version == tree)
@@ -175,10 +177,48 @@ pub fn snapshot(project: &Path) -> Result<String> {
     git(&["read-tree", "HEAD"])?;
     git(&["add", "--all"])?;
     let tree = git(&["write-tree"])?;
+    commit_tree(&tree, root)
+}
+
+fn commit_tree(tree: &str, project: &Path) -> Result<String> {
     // Git refuses to commit without a name.
     let user = ["-c", "user.name=backend-checker", "-c", "user.email="];
-    let commit = ["commit-tree", &tree, "-p", "HEAD", "-m", "backend-checker"];
-    git(&[&user[..], &commit[..]].concat())
+    let commit = ["commit-tree", tree, "-p", "HEAD", "-m", "backend-checker"];
+    git(project, &[&user[..], &commit[..]].concat())
+}
+
+pub fn read_blob(project: &Path, id: &str) -> Result<Vec<u8>> {
+    output(project, &["cat-file", "blob", id], &[], &[])
+}
+
+pub fn write_blob(project: &Path, text: &[u8]) -> Result<String> {
+    let id = output(project, &["hash-object", "-w", "--stdin"], &[], text)?;
+    Ok(String::from_utf8(id)?.trim().into())
+}
+
+/// Commits `commit` with other content in some files, and returns the new commit.
+pub fn commit_with(project: &Path, commit: &str, files: &[(&str, Blob)]) -> Result<String> {
+    let index = data_folder(project)?.join("index-cause");
+    let index = index
+        .to_str()
+        .context("the project path isn't valid text")?;
+    let git = |args: &[&str]| run_git(project, args, &[("GIT_INDEX_FILE", index)]);
+    git(&["read-tree", commit])?;
+    // One line for each, and no mode means that the file is gone.
+    let nothing = "0".repeat(40);
+    let lines = files.iter().map(|(file, blob)| match blob {
+        Some((mode, id)) => format!("{mode} {id}\t{file}\n"),
+        None => format!("0 {nothing}\t{file}\n"),
+    });
+    let lines: String = lines.collect();
+    let env = [("GIT_INDEX_FILE", index)];
+    output(
+        project,
+        &["update-index", "--index-info"],
+        &env,
+        lines.as_bytes(),
+    )?;
+    commit_tree(&git(&["write-tree"])?, project)
 }
 
 /// How an app that runs in `folder` can write the path of its checkout, and of the project it's a
@@ -251,15 +291,27 @@ pub fn git(folder: &Path, args: &[&str]) -> Result<String> {
 }
 
 fn run_git(folder: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<String> {
-    let output = Command::new("git")
+    // Source files aren't always UTF-8, and a diff has their text.
+    let text = output(folder, args, env, &[])?;
+    Ok(String::from_utf8_lossy(&text).trim().to_string())
+}
+
+fn output(folder: &Path, args: &[&str], env: &[(&str, &str)], input: &[u8]) -> Result<Vec<u8>> {
+    let mut git = Command::new("git")
         .args(args)
         .current_dir(folder)
         // Set inside Git hooks, where they'd point the copy's checkout at the project's own index.
         .env_remove("GIT_DIR")
         .env_remove("GIT_INDEX_FILE")
         .envs(env.iter().copied())
-        .output()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .context("can't run git")?;
+    // Dropped after this, or Git would wait for more.
+    git.stdin.take().unwrap().write_all(input)?;
+    let output = git.wait_with_output()?;
     if !output.status.success() {
         bail!(
             "git {}: {}",
@@ -267,6 +319,5 @@ fn run_git(folder: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<String>
             String::from_utf8_lossy(&output.stderr).trim()
         );
     }
-    // Source files aren't always UTF-8, and a diff has their text.
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    Ok(output.stdout)
 }

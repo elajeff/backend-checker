@@ -1,10 +1,12 @@
 use std::collections::HashSet;
+use std::fmt::{self, Display, Formatter};
 use std::path::Path;
 use std::thread::{self, sleep};
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 
+use crate::cause::{Causes, Parts, Versions};
 use crate::compare::{self, Changed, Slower};
 use crate::database::Source;
 use crate::edits::{self, Edits, Lines};
@@ -20,15 +22,25 @@ pub fn check(config: &Path, against: &str, full: bool) -> Result<u8> {
     let settings = Settings::load(config)?;
     let new_folder = settings.folder(config)?;
     let _lock = checkout::lock(&new_folder)?;
-    let old_folder = checkout::check_out(&new_folder, against, &settings.app.share, None)?;
+    let old_folder = checkout::check_out(&new_folder, against, &settings.app.share, &[])?;
     let files = checkout::snapshot(&new_folder)?;
     let edits = Edits::between(&new_folder, against, &files, &settings.app.watch)?;
-    let result = compare_versions(&settings, &new_folder, &old_folder, &new_folder, &edits)?;
+    let parts = Parts::between(&new_folder, against, &files, &settings.app.watch)?;
+    let folders = [&*old_folder, &new_folder];
+    let result = compare_versions(&settings, &new_folder, folders, &edits, &parts)?;
     print!("{}", report::text(&result.changed, result.sent, full));
     if !full && report::is_shortened(&result.changed) {
         println!("\nAdd --full to see every change.");
     }
     print!("{}", report::slower(&result.slower));
+    print!(
+        "{}",
+        if full {
+            &result.causes.full
+        } else {
+            &result.causes.short
+        }
+    );
     print!("{}", report::already_failed(&result.already_failed, full));
     print!("{}", report::held(&result.held, full));
     if !result.not_run.is_empty() {
@@ -87,6 +99,7 @@ pub struct Comparison {
     /// `POST https://api.stripe.com/v1/refunds (2 times)`.
     pub held: Vec<String>,
     openapi: Option<String>,
+    causes: Causes,
 }
 
 /// A request that fails in both versions.
@@ -99,11 +112,26 @@ pub struct Failed {
 
 impl Comparison {
     pub fn report(&self, full: bool) -> String {
-        report::text(&self.changed, self.sent, full) + &report::slower(&self.slower)
+        let causes = if full {
+            &self.causes.full
+        } else {
+            &self.causes.short
+        };
+        report::text(&self.changed, self.sent, full) + &report::slower(&self.slower) + causes
     }
 
     pub fn is_different(&self) -> bool {
         !self.changed.is_empty() || !self.slower.is_empty()
+    }
+}
+
+/// Marks an error of the new version, since an edit caused it.
+#[derive(Debug)]
+struct NewVersion;
+
+impl Display for NewVersion {
+    fn fmt(&self, text: &mut Formatter) -> fmt::Result {
+        text.write_str("new version")
     }
 }
 
@@ -113,9 +141,9 @@ const LEAST_IDLE: Duration = Duration::from_secs(1);
 pub fn compare_versions(
     settings: &Settings,
     project: &Path,
-    old_folder: &Path,
-    new_folder: &Path,
+    folders: [&Path; 2],
     edits: &Edits,
+    parts: &Parts,
 ) -> Result<Comparison> {
     if settings.requests.is_empty() {
         bail!(
@@ -123,13 +151,29 @@ pub fn compare_versions(
              or write them yourself. `backend-checker settings` says how"
         );
     }
-    let _progress = Progress::new("");
+    let [old_folder, new_folder] = folders;
+    let progress = Progress::new("");
     for name in ["old", "new"] {
         progress::show(name, "copying the data");
     }
     let database = settings.open_database(project)?;
     let database = database.as_ref();
-    let [old, again, new] = run_versions(settings, database, old_folder, new_folder, edits)?;
+    let versions = Versions {
+        settings,
+        database,
+        project,
+        folders,
+    };
+    let runs = run_versions(settings, database, old_folder, new_folder, edits);
+    let [old, again, new] = runs.map_err(|error| {
+        if !error.is::<NewVersion>() {
+            return error;
+        }
+        match versions.find_what_broke_it(parts) {
+            Some(edits) => anyhow!("{error:#}\n{}", edits.trim_end()),
+            None => error,
+        }
+    })?;
     let unchanged = [&old, &again];
     let mut changed = compare::changed(settings, unchanged, unchanged, [&new; 2]);
     let mut slower = compare::slower(settings, &unchanged, &[&new]);
@@ -140,6 +184,11 @@ pub fn compare_versions(
         changed = compare::changed(settings, unchanged, [&old, &third], [&new, &second]);
         slower = compare::slower(settings, &[&old, &again, &third], &[&new, &second]);
     }
+    drop(progress);
+    let causes = match changed.is_empty() && slower.is_empty() {
+        true => Causes::default(),
+        false => versions.find_causes(parts, unchanged, &new, &mut changed, &slower),
+    };
     let mut stopped = Vec::new();
     for (name, run) in [("old", &old), ("old", &again), ("new", &new)] {
         stopped.extend(stopped_early(settings, &format!("The {name} version"), run));
@@ -163,6 +212,7 @@ pub fn compare_versions(
         already_failed: already_failed(settings, &old, &new),
         held: held(&old, &new),
         openapi: new.openapi,
+        causes,
     })
 }
 
@@ -198,7 +248,7 @@ pub fn run_versions(
         Ok([
             old.context("old version")?,
             again.context(ONLY_ONE_STARTED)?,
-            new.context("new version")?,
+            new.context(NewVersion)?,
         ])
     })?;
     // They all go on until the last one is done. A scheduled job can look like a changed statement,
