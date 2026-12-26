@@ -67,9 +67,11 @@ fn headers(
             (None, Some(new)) if !new.is_empty() => (" is new", format!(": {}", cut(new))),
             (None, _) => (" is new", String::new()),
         };
+        let whole = |headers: &Headers| headers.get(place).cloned().unwrap_or_default();
         found.push(Difference {
             kind: Kind::Header,
             ..Difference::new(place, change, format!("{place}{change}{value}"))
+                .with_values(&whole(&old), &whole(&new))
         });
     }
 }
@@ -109,22 +111,24 @@ fn json(path: &str, old: &Value, new: &Value, values: &mut Values, found: &mut V
             for (key, value) in old {
                 match new.get(key) {
                     Some(other) => json(&inside(key), value, other, values, found),
-                    None => found.push(Difference::new(
-                        &inside(key),
-                        " is gone",
-                        format!("{} is gone, was {}", inside(key), short(value)),
-                    )),
+                    None => {
+                        let text = format!("{} is gone, was {}", inside(key), short(value));
+                        let gone = Difference::new(&inside(key), " is gone", text);
+                        found.push(gone.with_values(&value.to_string(), ""));
+                    }
                 }
             }
             for (key, value) in new.iter().filter(|(key, _)| !old.contains_key(*key)) {
                 let text = format!("{} is new: {}", inside(key), short(value));
-                found.push(Difference::new(&inside(key), " is new", text));
+                let added = Difference::new(&inside(key), " is new", text);
+                found.push(added.with_values("", &value.to_string()));
             }
         }
         (Value::Array(old), Value::Array(new)) => lists(path, old, new, values, found),
         _ if !values.same(&old.to_string(), &new.to_string()) => {
-            let text = format!("{name}: {}", change(&old.to_string(), &new.to_string()));
-            found.push(Difference::new(name, "", text));
+            let (old, new) = (old.to_string(), new.to_string());
+            let text = format!("{name}: {}", change(&old, &new));
+            found.push(Difference::new(name, "", text).with_values(&old, &new));
         }
         _ => {}
     }
@@ -220,12 +224,17 @@ fn lists(
         return;
     }
     let mut text = format!("{name}: {} -> {} items", old.len(), new.len());
+    let whole = |items: &[Item]| {
+        let items: Vec<_> = items.iter().map(|item| item.text.whole.as_str()).collect();
+        items.join(", ")
+    };
+    let values = [whole(&gone), whole(&added)];
     for (what, items) in [("gone", gone), ("new", added)] {
         if !items.is_empty() {
             text += &format!(", {what}: {}", first_items(&items));
         }
     }
-    found.push(Difference::new(name, "", text));
+    found.push(Difference::new(name, "", text).with_values(&values[0], &values[1]));
 }
 
 /// The items of both lists that aren't anywhere in the other one.

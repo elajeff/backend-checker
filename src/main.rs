@@ -1,3 +1,4 @@
+mod accepted;
 mod answers;
 mod app;
 mod auto;
@@ -38,6 +39,7 @@ const USAGE: &str = "\
 Usage: backend-checker [options]
        backend-checker record <port> [--config <file>]
        backend-checker find <commit> [options]
+       backend-checker accept [<request>...] [--all] [--note <why>] [--config <file>]
        backend-checker auto [on|off] [--here]
        backend-checker init
        backend-checker settings
@@ -48,6 +50,8 @@ Usage: backend-checker [options]
                       it gets to the settings file
   find <commit>       go through the commits after this one and name the ones that
                       changed something
+  accept <request>    don't list this change again, since it's meant to be there. It
+                      takes what the last check found, and --all takes every change
   auto on             check by itself after an AI tool edits something
   auto off            stop doing that
   --here              turn it on or off in this project only
@@ -61,6 +65,7 @@ Exits with 0 if nothing changed, 1 if something did and 2 on an error or if an
 answer lacks a value it has to save.";
 
 enum Command {
+    Accept,
     Check,
     Find(String),
     Init,
@@ -86,6 +91,7 @@ fn run() -> Result<u8> {
     let mut full = false;
     let mut against = String::from("HEAD");
     let mut command = Command::Check;
+    let (mut requests, mut all, mut note) = (Vec::new(), false, None);
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -96,6 +102,9 @@ fn run() -> Result<u8> {
                     .with_context(|| format!("{port} isn't a port"))?;
                 command = Command::Record(port);
             }
+            "accept" => command = Command::Accept,
+            "--all" => all = true,
+            "--note" => note = Some(args.next().context("--note needs a text")?),
             "init" => command = Command::Init,
             "settings" => {
                 println!("{}", include_str!("../docs/settings.md"));
@@ -131,10 +140,17 @@ fn run() -> Result<u8> {
                 println!("{USAGE}");
                 return Ok(0);
             }
+            request if matches!(command, Command::Accept) && !request.starts_with('-') => {
+                requests.push(request.to_string());
+            }
             other => bail!("unknown option {other}\n\n{USAGE}"),
         }
     }
     match command {
+        Command::Accept => {
+            let project = settings::Settings::load(&config)?.folder(&config)?;
+            accepted::accept(&config, &project, &requests, all, note).map(|()| 0)
+        }
         Command::Check => check::check(&config, &against, full),
         Command::Find(since) => Ok(find::find(&config, &since, full)?.into()),
         Command::Init => init::init(&config).map(|()| 0),

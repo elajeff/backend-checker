@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 
+use crate::accepted::{self, Accepted};
 use crate::cause::Parts;
 use crate::check::{Comparison, Failed, compare_versions};
 use crate::checkout::{self, git};
@@ -105,10 +106,13 @@ fn check(folder: &Path) -> Result<Option<String>> {
     if edited.is_empty() {
         return Ok(None);
     }
-    // Such as after the AI has added requests.
-    let only_settings = edited
-        .lines()
-        .all(|file| file.ends_with("backend-checker.toml"));
+    // Such as after the AI has added requests or accepted a change.
+    let is_ours = |file: &str| {
+        ["backend-checker.toml", "backend-checker.accepted.toml"]
+            .iter()
+            .any(|name| file.ends_with(name))
+    };
+    let only_settings = edited.lines().all(is_ours);
 
     let mut results = Vec::new();
     for config in configs {
@@ -138,7 +142,11 @@ fn compare(settings: &Settings, config: &Path, old: &str, new: &str) -> Result<O
     let after = checkout::check_out(&project, new, share, &[&before])?;
     let edits = Edits::between(&project, old, new, watch)?;
     let parts = Parts::between(&project, old, new, watch)?;
-    compare_versions(settings, &project, [&before, &after], &edits, &parts).map(Some)
+    let accepted = Accepted::load(config, old)?;
+    let folders = [&*before, &after];
+    let result = compare_versions(settings, &project, folders, &edits, &parts, &accepted)?;
+    accepted::save(config, &project, &result.changed)?;
+    Ok(Some(result))
 }
 
 /// What to tell the AI, if anything. Every change goes into `file`.
