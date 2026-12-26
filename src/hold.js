@@ -6,7 +6,7 @@ const fs = require("fs");
 const net = require("net");
 const path = require("path");
 
-const { ports, to } = JSON.parse(fs.readFileSync(path.join(__dirname, "outside.json"), "utf8"));
+const { elsewhere, anywhere } = JSON.parse(fs.readFileSync(path.join(__dirname, "outside.json"), "utf8"));
 const { connect } = net.Socket.prototype;
 
 function isHere(host) {
@@ -20,10 +20,9 @@ net.Socket.prototype.connect = function (...args) {
   const [first, ...rest] = Array.isArray(args[0]) ? args[0] : args;
   const isObject = first !== null && typeof first === "object";
   const options = isObject ? first : { port: first, host: typeof rest[0] === "string" ? rest[0] : undefined };
-  if (options.path || !ports.includes(Number(options.port)) || isHere(options.host)) {
-    return connect.apply(this, args);
-  }
+  const port = anywhere[options.port] || (!isHere(options.host) && elsewhere[options.port]);
+  if (options.path || !port) return connect.apply(this, args);
   const { lookup, localAddress, family, ...others } = options;
   const done = rest.find((value) => typeof value === "function");
-  return connect.call(this, { ...others, host: "127.0.0.1", port: to }, done);
+  return connect.call(this, { ...others, host: "127.0.0.1", port }, done);
 };

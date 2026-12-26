@@ -63,7 +63,7 @@ GET /pay
 These calls to other services were held back:
   POST https://chat.example/messages
   POST https://pay.example/v1/payments/*
-The app got an empty answer. If it needs the real one, add the host to `let_through`.
+Each got an empty answer, as if it had worked. If the app needs the real one, add the host to `let_through`.
 ";
     assert!(text.starts_with(expected), "{text}");
 }
@@ -118,6 +118,58 @@ GET /pay
 These calls to other services were held back:
   POST https://chat.example/messages
   POST https://pay.example/payments
+";
+    assert!(text.starts_with(expected), "{text}");
+}
+
+/// Django and most other Python code send their emails like this.
+const MAIL_APP: &str = "\
+import os, smtplib, uuid
+from email.message import EmailMessage
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+def send(name):
+    email = EmailMessage()
+    email['From'], email['To'], email['Subject'] = 'app@app.example', 'ria@app.example', 'Willkommen, Zoë'
+    email.set_content(f'Hi {name}\\n.\\nhttps://app.example/confirm?token={os.urandom(20).hex()}\\nBye\\n')
+    email.add_attachment(b'1234', maintype='application', subtype='pdf', filename='terms.pdf')
+    with smtplib.SMTP('203.0.113.7', 587) as server:
+        server.starttls()
+        server.login('app', 'secret')
+        server.send_message(email, to_addrs=['ria@app.example', 'boss@app.example'])
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == '/pay':
+            send('Ria')
+        self.send_response(200)
+        self.end_headers()
+
+HTTPServer(('127.0.0.1', int(os.environ['PORT'])), Handler).serve_forever()
+";
+
+#[test]
+#[ignore = "needs Python"]
+fn takes_emails_and_compares_them() {
+    let start = format!("{} app.py", python());
+    let project = project("outside-mail", &start, "app.py", MAIL_APP);
+    let output = project.check();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.starts_with("0 of 1 requests changed\n"), "{text}");
+
+    let edited = MAIL_APP.replace("send('Ria')", "send('None')");
+    project.write("app.py", &edited.replace(", 'boss@app.example'", ""));
+    let output = project.check();
+    let text = String::from_utf8(output.stdout).unwrap();
+    let expected = "\
+GET /pay
+  text.0: \"Hi Ria\" -> \"Hi None\" in an email
+  to: 2 -> 1 items, gone: \"boss@app.example\" in an email
+
+1 of 1 requests changed
+
+These calls to other services were held back:
+  an email
 ";
     assert!(text.starts_with(expected), "{text}");
 }

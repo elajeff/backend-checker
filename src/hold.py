@@ -23,14 +23,20 @@ def is_here(host):
     return address.is_loopback or address.is_unspecified
 
 
+def port_instead(host, port):
+    """Of the check, if this is a connection for it."""
+    port = str(port)
+    if port in OUTSIDE["elsewhere"] and not is_here(host):
+        return OUTSIDE["elsewhere"][port]
+    return OUTSIDE["anywhere"].get(port)
+
+
 def redirected(connection, address):
     here = {socket.AF_INET: "127.0.0.1", socket.AF_INET6: "::1"}.get(connection.family)
     if here is None or not connection.type & socket.SOCK_STREAM:
         return address
-    host, port = address[:2]
-    if port not in OUTSIDE["ports"] or is_here(host):
-        return address
-    return here, OUTSIDE["to"]
+    port = port_instead(*address[:2])
+    return (here, port) if port else address
 
 
 def redirect(owner, name):
@@ -65,7 +71,7 @@ def redirect_uvloop():
     create_connection = uvloop.Loop.create_connection
 
     async def create_connection_here(loop, factory, host=None, port=None, **options):
-        if options.get("sock") or port not in OUTSIDE["ports"] or is_here(host):
+        if options.get("sock") or not port_instead(host, port):
             return await create_connection(loop, factory, host, port, **options)
         # It would connect by itself. A socket that's connected already goes through `socket`.
         connection = socket.create_connection((host, port))
