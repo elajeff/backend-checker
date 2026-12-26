@@ -222,7 +222,11 @@ This goes through the commits after `v1.2` and prints the ones that changed some
 backend-checker auto on
 ```
 
-From then on it checks whenever the AI has changed files and finished its answer. If the backend does something else than before the edit, the AI tells you in the chat. I had Claude replace a loop with a lookup, and the loop also checked the owner:
+From then on it checks whenever the AI has changed files and finished its answer. You get a line in the chat after every check, such as `Backend checked: 23 requests, nothing changed.`
+
+If the backend does something else than before the edit, the AI tells you what a user of the app would notice and which edit does it. With Claude Code and Codex it also gets what you wrote since the last check, and lists the changes you didn't ask for first. If one of them is fine, say so, and the AI [accepts it](#changes-you-want).
+
+I had Claude replace a loop with a lookup, and the loop also checked the owner:
 
 > The backend check found one change: `GET /notes/2` as `ria` used to return 404 and now returns 200 with ola's note.
 
@@ -236,7 +240,7 @@ It also gets the requests that already failed before the edit, once each. It mar
 
 In languages where it can't follow the lines, such as Go, the AI compares the edit with your requests itself. It tells you what they don't seem to reach and offers to add some.
 
-If nothing changed, every edited line ran and no request failed, you don't hear from it. It only runs in projects with a `backend-checker.toml`. If much of the repository isn't the backend, list the backend's paths in `watch` and edits elsewhere are skipped:
+It only runs in projects with a `backend-checker.toml`. If much of the repository isn't the backend, list the backend's paths in `watch` and edits elsewhere are skipped:
 
 ```toml
 [app]

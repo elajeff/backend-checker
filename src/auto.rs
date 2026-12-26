@@ -9,7 +9,8 @@ use crate::accepted::{self, Accepted};
 use crate::cause::Parts;
 use crate::check::{Comparison, Failed, compare_versions};
 use crate::checkout::{self, git};
-use crate::edits::{Edits, FOLLOWED};
+use crate::compare::cut_at;
+use crate::edits::{Edits, FOLLOWED, can_matter};
 use crate::settings::{App, Settings};
 use crate::switch;
 
@@ -19,6 +20,11 @@ const CHECKED: &str = "refs/worktree/backend-checker";
 
 /// After pulling or switching branches there can be hundreds.
 const MOST_LINES: usize = 20;
+
+/// What the user asked for since the last check, in the project's data folder.
+const ASKED: &str = "asked.json";
+const MOST_PROMPTS: usize = 5;
+const LONGEST_PROMPT: usize = 2000;
 
 /// Runs as a hook when an AI has finished its answer. The tool passes the hook's input on stdin.
 /// Returns the exit code.
@@ -33,19 +39,48 @@ pub fn run(json: bool) -> Result<u8> {
     {
         return Ok(0);
     }
+    let mut lines = Vec::new();
     let mut messages = Vec::new();
     for folder in folders(&input)? {
         match check(&folder) {
-            Ok(message) => messages.extend(message),
-            Err(error) => messages.push(format!(
-                "backend-checker couldn't check the last edit: {error:#}"
-            )),
+            Ok(None) => {}
+            Ok(Some(Found { line, message })) => {
+                lines.push(line);
+                messages.extend(message);
+            }
+            Err(error) => {
+                lines.push("The backend couldn't be checked.".into());
+                messages.push(format!(
+                    "backend-checker couldn't check the last edit: {error:#}"
+                ));
+            }
         }
     }
-    if messages.is_empty() {
+    if lines.is_empty() {
         return Ok(0);
     }
-    let text = messages.join("\n");
+    let line = lines.join(" ");
+    // Codex and Gemini CLI show it by themselves. Claude Code only does that if it waits for the hook.
+    let shows_lines = json
+        && reason.is_none()
+        && matches!(
+            input["hook_event_name"].as_str(),
+            Some("Stop" | "AfterAgent")
+        );
+    if messages.is_empty() && shows_lines {
+        println!("{}", json!({ "systemMessage": line }));
+        return Ok(0);
+    }
+    let text = match messages.is_empty() {
+        true => format!(
+            "The user wants to hear about every check of their backend. Tell them this, and nothing \
+             else:\n\n{line}"
+        ),
+        false => format!(
+            "Start your answer to the user with this line, as it is:\n\n{line}\n\n{}",
+            messages.join("\n\n")
+        ),
+    };
     // Copilot folds away what the AI said before it used a tool, and doesn't show it again.
     let with_edit = format!(
         "{text}\n\nThe user may not see your last message anymore. Start the next one with a \
@@ -56,6 +91,9 @@ pub fn run(json: bool) -> Result<u8> {
         println!("{}", json!({ "followup_message": text }));
     } else if reason.is_some() {
         println!("{}", json!({ "decision": "continue", "reason": with_edit }));
+    } else if shows_lines {
+        let answer = json!({ "decision": "block", "reason": with_edit, "systemMessage": line });
+        println!("{answer}");
     } else if json {
         println!("{}", json!({ "decision": "block", "reason": with_edit }));
     } else {
@@ -82,9 +120,41 @@ fn folders(input: &Value) -> Result<Vec<PathBuf>> {
         .collect())
 }
 
-/// Checks what changed since the last automatic check. Returns the text for the AI if the backend
-/// does something else now, or if the requests can't tell.
-fn check(folder: &Path) -> Result<Option<String>> {
+/// Keeps what the user asked the AI for, until the next check. Runs as a hook when they send it.
+pub fn asked() -> Result<()> {
+    let input: Value = serde_json::from_reader(io::stdin())?;
+    let prompt = input["prompt"].as_str().unwrap_or_default().trim();
+    // Tools send some messages of their own this way, such as `<task-notification>`.
+    if prompt.is_empty() || prompt.starts_with('<') {
+        return Ok(());
+    }
+    for folder in folders(&input)? {
+        if switch::is_on(&folder) && !find_settings(&folder)?.is_empty() {
+            let file = checkout::data_folder(&folder)?.join(ASKED);
+            let mut prompts = read_prompts(&file);
+            prompts.push(cut_at(prompt, LONGEST_PROMPT));
+            let start = prompts.len().saturating_sub(MOST_PROMPTS);
+            fs::write(file, json!(prompts[start..]).to_string())?;
+        }
+    }
+    Ok(())
+}
+
+fn read_prompts(file: &Path) -> Vec<String> {
+    let text = fs::read_to_string(file).unwrap_or_default();
+    serde_json::from_str(&text).unwrap_or_default()
+}
+
+/// What came out of a check.
+struct Found {
+    /// For the user.
+    line: String,
+    /// For the AI, if the backend does something else now or if the requests can't tell.
+    message: Option<String>,
+}
+
+/// Checks what changed since the last automatic check, if anything did.
+fn check(folder: &Path) -> Result<Option<Found>> {
     if !switch::is_on(folder) {
         return Ok(None);
     }
@@ -106,6 +176,10 @@ fn check(folder: &Path) -> Result<Option<String>> {
     if edited.is_empty() {
         return Ok(None);
     }
+    let asked = checkout::data_folder(folder)?.join(ASKED);
+    let prompts = read_prompts(&asked);
+    // The next check gets the ones that come from now on.
+    let _ = fs::remove_file(asked);
     // Such as after the AI has added requests or accepted a change.
     let is_ours = |file: &str| {
         ["backend-checker.toml", "backend-checker.accepted.toml"]
@@ -122,11 +196,52 @@ fn check(folder: &Path) -> Result<Option<String>> {
             results.push((config, result));
         }
     }
+    if results.is_empty() {
+        return Ok(None);
+    }
     let data = checkout::data_folder(folder)?;
-    let changes = text(&results, &old, &data.join("report.txt"))?;
+    let changes = text(&results, &old, &data.join("report.txt"), &prompts)?;
     let failures = ask_about_failures(&results, &old, &data.join("failed.txt"))?;
     let messages: Vec<_> = changes.into_iter().chain(failures).collect();
-    Ok((!messages.is_empty()).then(|| messages.join("\n\n")))
+    // Nobody expects a check after a new test.
+    if messages.is_empty() && !edited.lines().any(can_matter) {
+        return Ok(None);
+    }
+    Ok(Some(Found {
+        line: line(&results),
+        message: (!messages.is_empty()).then(|| messages.join("\n\n")),
+    }))
+}
+
+/// Such as `Backend checked: 2 of 23 requests changed.` The AI could leave something out, and this
+/// is counted here.
+fn line(results: &[(PathBuf, Comparison)]) -> String {
+    let sum = |count: fn(&Comparison) -> usize| -> usize {
+        results.iter().map(|(_, result)| count(result)).sum()
+    };
+    let sent = sum(|result| result.sent);
+    let changed = sum(|result| result.changed.len());
+    let slower = sum(|result| result.slower.len());
+    let requests = if sent == 1 { "request" } else { "requests" };
+    let mut text = match changed {
+        0 => format!("Backend checked: {sent} {requests}, nothing changed"),
+        _ => format!("Backend checked: {changed} of {sent} {requests} changed"),
+    };
+    if slower > 0 {
+        text += &format!(", {slower} got slower");
+    }
+    let accepted = sum(|result| result.accepted);
+    if accepted > 0 {
+        text += &format!(", {accepted} accepted before");
+    }
+    let not_run = sum(|result| result.not_run.len() + result.not_followed.len());
+    if not_run > 0 {
+        text += ", but not every edit was tried";
+    }
+    if sum(|result| result.not_checked.len()) > 0 {
+        text += ", but not all of it could be compared";
+    }
+    text + "."
 }
 
 /// Compares two commits, unless nothing in `watch` was edited.
@@ -150,7 +265,12 @@ fn compare(settings: &Settings, config: &Path, old: &str, new: &str) -> Result<O
 }
 
 /// What to tell the AI, if anything. Every change goes into `file`.
-fn text(results: &[(PathBuf, Comparison)], old: &str, file: &Path) -> Result<Option<String>> {
+fn text(
+    results: &[(PathBuf, Comparison)],
+    old: &str,
+    file: &Path,
+    prompts: &[String],
+) -> Result<Option<String>> {
     let mut messages = Vec::new();
     let different = results.iter().filter(|(_, result)| result.is_different());
     let (short, full): (Vec<_>, Vec<_>) = different
@@ -158,7 +278,7 @@ fn text(results: &[(PathBuf, Comparison)], old: &str, file: &Path) -> Result<Opt
         .unzip();
     if !short.is_empty() {
         fs::write(file, full.join("\n"))?;
-        messages.push(message(&short.join("\n"), file));
+        messages.push(message(&short.join("\n"), file, prompts));
     }
     let not_checked: Vec<_> = results
         .iter()
@@ -320,16 +440,43 @@ At the end, tell the user which requests you corrected or marked."
     Ok((!messages.is_empty()).then(|| messages.join("\n\n")))
 }
 
-fn message(report: &str, file: &Path) -> String {
+fn message(report: &str, file: &Path, prompts: &[String]) -> String {
+    let asked = match prompts {
+        [] => "the user's messages in this chat.".to_string(),
+        _ => format!(
+            "what the user wrote since the last check:\n\n{}\n",
+            quoted(prompts)
+        ),
+    };
     let file = file.display();
     format!(
-        "backend-checker ran by itself after the last edit. It sent the same requests to the \
-         backend from before and after the edit, and these got another answer, ran other \
-         database queries, sent something else to another service or took longer. The user turned \
-         this on to hear in a few plain sentences what changed, and above all what they didn't ask \
-         for. They decide what to do about it, so leave the code as it is. If you need \
-         more than this, every change is in {file}.\n\n{report}"
+        "\
+backend-checker ran by itself after the last edit. It sent the same requests to the backend from \
+before and after the edit. These got another answer, ran other database queries, sent something \
+else to another service or took longer. Every change is in {file}.
+
+{report}
+
+Now sort these changes into what the user asked for and what they didn't. Go by {asked}
+- A change is only asked for if you can point to the words that ask for it. If you're not sure, it \
+isn't.
+- List the ones they didn't ask for first, under \"Not asked for\", and the others under \"Asked \
+for\". If there are none that they didn't ask for, say so. Don't leave any out.
+- For each one, say in a plain sentence what somebody who uses the app will notice, and which edit \
+does it. The report only names an edit if the change was gone without it. If it says `cause not \
+found` or names none, tell the user that the cause isn't known, and don't guess.
+- They decide what to do about it, so leave the code as it is. If they say that a change is meant to \
+be there, run `backend-checker accept \"<request>\" --note \"<their reason>\"`, with the request as it's \
+written in the report. Don't run it before they say so."
     )
+}
+
+fn quoted(prompts: &[String]) -> String {
+    let lines = prompts.iter().flat_map(|prompt| {
+        let lines = prompt.lines().map(|line| format!("> {line}\n"));
+        lines.chain(["\n".to_string()])
+    });
+    lines.collect::<String>().trim_end().to_string()
 }
 
 /// The settings file of the folder or the closest one above it, or else every one in the

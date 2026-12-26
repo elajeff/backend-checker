@@ -43,6 +43,13 @@ pub fn auto_check(project: &Project) -> (Option<i32>, String) {
     (output.status.code(), text)
 }
 
+/// What `auto_check` returns if the edit changed nothing.
+fn nothing_changed() -> (Option<i32>, String) {
+    let text = "The user wants to hear about every check of their backend. Tell them this, and \
+                nothing else:\n\nBackend checked: 1 request, nothing changed.\n";
+    (Some(2), text.into())
+}
+
 fn run_hook(project: &Project, args: &[&str], input: &serde_json::Value) -> Output {
     let mut check = Command::new(env!("CARGO_BIN_EXE_backend-checker"))
         .args(args)
@@ -87,6 +94,32 @@ fn automatic_checks_report_every_edit_once() {
 }
 
 #[test]
+fn automatic_checks_quote_what_the_user_asked_for() {
+    let request = "[[request]]\nsend = \"GET /items\"\n";
+    let project = Project::new("asked", request, &item_routes(200));
+    auto(&project, "on");
+    let ask = |prompt: &str| {
+        let input = serde_json::json!({ "cwd": project.0, "prompt": prompt });
+        let output = run_hook(&project, &["auto-asked"], &input);
+        // Claude would get anything it prints.
+        assert_eq!((output.status.code(), output.stdout), (Some(0), Vec::new()));
+    };
+    ask("Move the items\nto another file");
+    assert_eq!(auto_check(&project), (Some(0), String::new()));
+    ask("and rename them");
+    project.write("routes.json", &item_routes(500));
+    let (_, text) = auto_check(&project);
+    let line = "\n\nBackend checked: 1 of 1 request changed.\n\n";
+    assert!(text.contains(line), "{text}");
+    let asked = "\n> Move the items\n> to another file\n\n> and rename them\n";
+    assert!(text.contains(asked), "{text}");
+
+    project.write("routes.json", &item_routes(404));
+    let (_, text) = auto_check(&project);
+    assert!(!text.contains("rename them"), "{text}");
+}
+
+#[test]
 fn automatic_checks_ask_once_about_a_request_that_already_failed() {
     let routes = |status: u16, edit: &str| {
         format!(
@@ -101,7 +134,7 @@ fn automatic_checks_ask_once_about_a_request_that_already_failed() {
     assert_eq!(code, Some(2));
     assert!(text.contains("\n  GET /broken: 500"), "{text}");
     project.write("routes.json", &routes(500, "c"));
-    assert_eq!(auto_check(&project), (Some(0), String::new()));
+    assert_eq!(auto_check(&project), nothing_changed());
 }
 
 #[test]
@@ -226,6 +259,19 @@ fn automatic_checks_answer_each_tool_in_its_format() {
             .as_str()
             .unwrap()
             .contains("status 404 -> 410")
+    );
+
+    // Codex shows the line itself, so the AI doesn't have to answer.
+    project.write("routes.json", &item_routes(200));
+    auto_check(&project);
+    project.write("routes.json", &(item_routes(200) + "\n"));
+    let text = answer(
+        &["auto-check", "--json"],
+        serde_json::json!({ "cwd": project.0, "hook_event_name": "Stop" }),
+    );
+    assert_eq!(
+        text,
+        serde_json::json!({ "systemMessage": "Backend checked: 1 request, nothing changed." })
     );
 }
 

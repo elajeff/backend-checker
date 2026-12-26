@@ -128,6 +128,11 @@ fn run() -> Result<u8> {
             }
             // For hooks, so it isn't in the usage. Claude Code gets the text with exit code 2, and
             // the other tools read JSON.
+            "auto-asked" => {
+                // An error would stop the message from getting to the AI.
+                let _ = auto::asked();
+                return Ok(0);
+            }
             "auto-check" => return auto::run(args.next().as_deref() == Some("--json")),
             "--against" => against = args.next().context("--against needs a commit")?,
             "--config" => config = args.next().context("--config needs a file")?.into(),
