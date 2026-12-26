@@ -286,7 +286,7 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 - It only sees what your requests touch. If an edit breaks an endpoint you don't send anything to, the output doesn't change. The same goes for input you never send, such as a text that's too long.
 - A request that already fails in the old version can't show what an edit does to the code after that point. It's listed, unless its `status` says that it's meant to fail.
 - A query that's only slow with a lot of data stays fast on a small development database.
-- Files aren't compared, and emails and calls to other services only in Node and Python.
+- Files aren't compared, and emails and calls to other services only in Java, Node and Python.
 - Queries that come long after their answer are only compared by how often they're sent, not by the values in them. If a scheduled job sends the same query, it's only listed when it's new or gone.
 - If an edit removes a query that only came more than a second after the last request, the check can miss that. If another query changed too, it watches for 5 seconds.
 - After three requests that never get an answer, the rest aren't sent. The report says how many are missing.
@@ -294,7 +294,7 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 - Three copies of the app run at once, two of the old version and one of the new.
 - Without a `[database]` section the app uses its usual database, and the requests change it.
 - Pulling or switching branches looks like one big edit to the automatic checks.
-- Emails and calls to other services are only held back [in Node and Python](docs/settings.md#calls-to-other-services). Elsewhere a check really sends them, at least three times. `init` names the common packages that do this. Point email and payment settings at something harmless in `env`.
+- Emails and calls to other services are only held back [in Java, Node and Python](docs/settings.md#calls-to-other-services). Elsewhere a check really sends them, at least three times. `init` names the common packages that do this. Point email and payment settings at something harmless in `env`.
 - A list that the app returns in random order, such as a Java `Set`, isn't reported if any request got it in two orders from the old version. If that list is in only one or two answers, it can still show up as a change.
 - `find` runs the versions one after another, so a scheduled job can land in only one of them and show up as a change.
 

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::TcpStream;
+use std::net::{Ipv4Addr, Ipv6Addr, TcpStream};
 use std::sync::Arc;
 use std::thread::sleep;
 use std::time::Duration;
@@ -44,8 +44,12 @@ pub struct Outside {
     pub elsewhere: BTreeMap<u16, u16>,
     /// In place of one on any computer, this one too.
     pub anywhere: BTreeMap<u16, u16>,
+    /// A proxy for apps that can be told to use one, with HTTP or SOCKS 5.
+    pub proxy: u16,
     /// The app has to trust this one, in PEM. It signs the ones for the services.
     pub certificate: String,
+    /// It and the usual ones, as a file for Java.
+    pub trust_store: Vec<u8>,
 }
 
 struct Services {
@@ -73,6 +77,7 @@ impl Outside {
     pub fn start(let_through: &[String], log: &Log) -> Result<Self> {
         let issuer = Issuer::new()?;
         let certificate = issuer.0.pem();
+        let trust_store = trust_store(issuer.0.der());
         let provider = Arc::new(aws_lc_rs::default_provider());
         let mut encryption = ServerConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()?
@@ -100,22 +105,65 @@ impl Outside {
         let instead_of = |ports: &[u16], to: u16| -> BTreeMap<_, _> {
             ports.iter().map(|port| (*port, to)).collect()
         };
-        let [web, mail, encrypted_mail] = [0; 3].map(|_| Arc::clone(&services));
+        let [web, mail, encrypted_mail, any] = [0; 4].map(|_| Arc::clone(&services));
         let web = Proxy::listen(move |client| web.connect(client))?;
         let mail = Proxy::listen(move |client| mail.receive_mail(client))?;
         let encrypted_mail =
             Proxy::listen(move |client| encrypted_mail.receive_encrypted_mail(client, true))?;
+        let proxy = Proxy::listen(move |client| any.relay(client))?;
         let mut anywhere = instead_of(&MAIL_PORTS, mail.port);
         anywhere.extend(instead_of(&ENCRYPTED_MAIL_PORTS, encrypted_mail.port));
         Ok(Self {
             elsewhere: instead_of(&WEB_PORTS, web.port),
             anywhere,
+            proxy: proxy.port,
             certificate,
+            trust_store,
         })
     }
 }
 
 impl Services {
+    /// Finds out where a connection to the proxy should go to, and takes it if it's for us.
+    fn relay(&self, mut client: TcpStream) -> io::Result<()> {
+        const SOCKS: u8 = 5;
+        client.set_nodelay(true)?;
+        let mut first = [0];
+        client.peek(&mut first)?;
+        let is_socks = first[0] == SOCKS;
+        let (host, port) = match first[0] {
+            SOCKS => read_socks(&mut client)?,
+            b'C' => {
+                // `CONNECT api.stripe.com:443`
+                let mut lines = BufReader::new(&client);
+                let first = line(&mut lines)?;
+                while !line(&mut lines)?.is_empty() {}
+                let place = first.split(' ').nth(1).unwrap_or_default();
+                let (host, port) = place.rsplit_once(':').unwrap_or_default();
+                (host.into(), port.parse().map_err(io::Error::other)?)
+            }
+            _ => return self.answer("http", client),
+        };
+        let is_ours = [&WEB_PORTS[..], &MAIL_PORTS, &ENCRYPTED_MAIL_PORTS]
+            .iter()
+            .any(|ports| ports.contains(&port));
+        // Without an answer, the app sees that the connection failed.
+        let server = match is_ours {
+            true => None,
+            false => Some(TcpStream::connect((host, port))?),
+        };
+        client.write_all(match is_socks {
+            true => &[SOCKS, 0, 0, 1, 0, 0, 0, 0, 0, 0],
+            false => b"HTTP/1.1 200 \r\n\r\n",
+        })?;
+        match server {
+            Some(server) => tunnel(client, server),
+            None if WEB_PORTS.contains(&port) => self.connect(client),
+            None if MAIL_PORTS.contains(&port) => self.receive_mail(client),
+            None => self.receive_encrypted_mail(client, true),
+        }
+    }
+
     fn connect(&self, client: TcpStream) -> io::Result<()> {
         const TLS_HANDSHAKE: u8 = 22;
         client.set_nodelay(true)?;
@@ -210,6 +258,34 @@ impl Services {
     }
 }
 
+/// Where a SOCKS 5 client wants to go: https://www.rfc-editor.org/rfc/rfc1928
+fn read_socks(client: &mut TcpStream) -> io::Result<(String, u16)> {
+    let read = |mut client: &TcpStream, length: u8| {
+        let mut bytes = vec![0; length.into()];
+        client.read_exact(&mut bytes).map(|()| bytes)
+    };
+    let logins = read(client, 2)?[1];
+    read(client, logins)?;
+    // Without a login.
+    client.write_all(&[5, 0])?;
+    let host = match read(client, 4)?[3] {
+        1 => {
+            let address = read(client, 4)?;
+            Ipv4Addr::from_octets(address.try_into().unwrap()).to_string()
+        }
+        4 => {
+            let address = read(client, 16)?;
+            Ipv6Addr::from_octets(address.try_into().unwrap()).to_string()
+        }
+        _ => {
+            let length = read(client, 1)?[0];
+            String::from_utf8_lossy(&read(client, length)?).into()
+        }
+    };
+    let port = read(client, 2)?;
+    Ok((host, u16::from_be_bytes([port[0], port[1]])))
+}
+
 /// The name in the first message of an encrypted connection, which stays unread.
 fn server_name(client: &TcpStream) -> io::Result<String> {
     let mut message = vec![0; 16 * 1024];
@@ -253,6 +329,11 @@ impl Call {
         let mut words = first.split(' ');
         let (Some(method), Some(path)) = (words.next(), words.next()) else {
             return Ok(None);
+        };
+        // With the host in front if the app has a proxy. It's in a header too.
+        let path = match path.strip_prefix("http://") {
+            Some(rest) => &rest[rest.find('/').unwrap_or(rest.len())..],
+            None => path,
         };
         let mut call = Self {
             method: method.into(),
@@ -386,6 +467,30 @@ fn line(from: &mut impl BufRead) -> io::Result<String> {
     let mut line = Vec::new();
     from.read_until(b'\n', &mut line)?;
     Ok(String::from_utf8_lossy(line.trim_ascii_end()).into())
+}
+
+/// Writes a file in Java's own format, JKS, with `certificate` and the ones everybody trusts. It ends
+/// without a checksum, which Java only looks at if there's a password.
+fn trust_store(certificate: &[u8]) -> Vec<u8> {
+    let usual = webpki_root_certs::TLS_SERVER_ROOT_CERTS.iter();
+    let certificates: Vec<_> = usual.map(|usual| &usual[..]).chain([certificate]).collect();
+    let mut file = vec![0xfe, 0xed, 0xfe, 0xed, 0, 0, 0, 2];
+    file.extend((certificates.len() as u32).to_be_bytes());
+    let text = |file: &mut Vec<u8>, text: &str| {
+        file.extend((text.len() as u16).to_be_bytes());
+        file.extend(text.as_bytes());
+    };
+    for (index, certificate) in certificates.into_iter().enumerate() {
+        const IS_TRUSTED: u32 = 2;
+        file.extend(IS_TRUSTED.to_be_bytes());
+        text(&mut file, &index.to_string());
+        // When it was added.
+        file.extend([0; 8]);
+        text(&mut file, "X.509");
+        file.extend((certificate.len() as u32).to_be_bytes());
+        file.extend(certificate);
+    }
+    file
 }
 
 /// Makes a certificate for every service an app connects to.

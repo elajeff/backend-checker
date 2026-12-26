@@ -173,3 +173,73 @@ These calls to other services were held back:
 ";
     assert!(text.starts_with(expected), "{text}");
 }
+
+const JAVA_APP: &str = "\
+import com.sun.net.httpserver.HttpServer;
+import java.net.*;
+import java.net.http.*;
+import java.nio.charset.StandardCharsets;
+
+public class App {
+    /// Through a proxy with HTTP.
+    static String pay() throws Exception {
+        var body = HttpRequest.BodyPublishers.ofString(\"{\\\"amount\\\": 100}\");
+        var call = HttpRequest.newBuilder(URI.create(\"https://pay.example/payments\"))
+            .header(\"Content-Type\", \"application/json\").POST(body).build();
+        return HttpClient.newHttpClient().send(call, HttpResponse.BodyHandlers.ofString()).body();
+    }
+
+    /// Through a proxy with SOCKS.
+    static void email() throws Exception {
+        try (var socket = new Socket()) {
+            socket.connect(new InetSocketAddress(\"203.0.113.7\", 25), 5000);
+            var answers = new java.util.Scanner(socket.getInputStream());
+            answers.nextLine();
+            String[] lines = {\"HELO app\", \"RCPT TO:<ria@app.example>\", \"DATA\", \"Subject: Hi\\r\\n\\r\\nPaid\\r\\n.\"};
+            for (var line : lines) {
+                socket.getOutputStream().write((line + \"\\r\\n\").getBytes(StandardCharsets.US_ASCII));
+                answers.nextLine();
+            }
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+        var port = Integer.parseInt(System.getenv(\"PORT\"));
+        var server = HttpServer.create(new InetSocketAddress(\"127.0.0.1\", port), 0);
+        server.createContext(\"/health\", exchange -> exchange.sendResponseHeaders(204, -1));
+        server.createContext(\"/pay\", exchange -> {
+            var status = 200;
+            try {
+                if (!pay().equals(\"{}\")) status = 500;
+                email();
+            } catch (Exception error) {
+                status = 500;
+            }
+            exchange.sendResponseHeaders(status, -1);
+        });
+        server.start();
+    }
+}
+";
+
+#[test]
+#[ignore = "needs Java"]
+fn holds_calls_and_emails_back_in_java() {
+    let project = project("outside-java", "java App.java", "App.java", JAVA_APP);
+    let edited = JAVA_APP.replace("100}", "900}").replace("nPaid", "nThanks");
+    project.write("App.java", &edited);
+    let output = project.check();
+    let text = String::from_utf8(output.stdout).unwrap();
+    let expected = "\
+GET /pay
+  amount: 100 -> 900 in POST https://pay.example/payments
+  text.0: \"Paid\" -> \"Thanks\" in an email
+
+1 of 1 requests changed
+
+These calls to other services were held back:
+  POST https://pay.example/payments
+  an email
+";
+    assert!(text.starts_with(expected), "{text}");
+}
