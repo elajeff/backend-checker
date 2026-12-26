@@ -25,8 +25,19 @@ const SHARED: [&str; 6] = [
     ".env.development",
 ];
 
-/// Where FastAPI and springdoc serve their descriptions.
-const OPENAPI: [&str; 2] = ["/openapi.json", "/v3/api-docs"];
+/// Where FastAPI, springdoc, NestJS and APIFairy serve their descriptions. In NestJS it depends on
+/// the path of the documentation, which is `api` or `docs` in most projects.
+const OPENAPI: [&str; 5] = [
+    "/openapi.json",
+    "/v3/api-docs",
+    "/api-json",
+    "/docs-json",
+    "/apispec.json",
+];
+
+/// Names for the port of a Node app. The others in a `.env` file, such as `MAIL_PORT`, belong to
+/// something else.
+const PORTS: [&str; 5] = ["PORT", "APP_PORT", "SERVER_PORT", "HTTP_PORT", "API_PORT"];
 
 /// Packages that send or change something outside this machine, or cost money. For scoped ones the
 /// scope is enough.
@@ -332,12 +343,15 @@ fn find_backend(folder: &Path, above: &[String]) -> Result<Found> {
             (true, _) => build + " --debug-prerender",
             (false, _) => build,
         });
+        let variables = database::variables(folder, above);
+        let is_set = |name: &&str| variables.contains_key(*name);
+        let port_name = PORTS.into_iter().find(is_set).unwrap_or("PORT");
         if let Some(start) = start {
             return Ok(Found {
                 kind: "a Node app",
                 build,
                 start,
-                env: port("PORT"),
+                env: port(port_name),
                 ..Found::default()
             });
         }

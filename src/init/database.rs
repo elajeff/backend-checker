@@ -16,10 +16,10 @@ pub struct Database {
     pub env: BTreeMap<String, String>,
 }
 
-type Variables = BTreeMap<String, String>;
+pub type Variables = BTreeMap<String, String>;
 
-/// Looks in the files the app reads the address from.
-pub fn find(folder: &Path, above: &[String]) -> Result<Option<Database>> {
+/// The variables in the project's `.env` files.
+pub fn variables(folder: &Path, above: &[String]) -> Variables {
     let mut variables = Variables::new();
     for above in above {
         for name in [".env.local", ".env.development", ".env"] {
@@ -29,6 +29,12 @@ pub fn find(folder: &Path, above: &[String]) -> Result<Option<Database>> {
             }
         }
     }
+    variables
+}
+
+/// Looks in the files the app reads the address from.
+pub fn find(folder: &Path, above: &[String]) -> Result<Option<Database>> {
+    let variables = variables(folder, above);
     if let Some(database) = in_one_variable(&variables)? {
         return Ok(Some(database));
     }

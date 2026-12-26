@@ -117,6 +117,7 @@ impl RunningApp {
 
     fn wait_until_ready(&mut self, app: &App, port: u16) -> Result<()> {
         let started = Instant::now();
+        let mut listens = false;
         let path = app.ready_path();
         let url = format!("{}{path}", self.url);
         let agent: ureq::Agent = ureq::Agent::config_builder()
@@ -130,6 +131,7 @@ impl RunningApp {
                 bail!("the app stopped early ({status})\n{}", self.last_output());
             }
             if is_used(port) {
+                listens = true;
                 match agent.get(&url).call() {
                     Ok(_) => return Ok(()),
                     Err(ureq::Error::StatusCode(status)) if app.ready.is_none() && status < 500 => {
@@ -139,6 +141,15 @@ impl RunningApp {
                 }
             }
             sleep(Duration::from_millis(100));
+        }
+        if !listens {
+            bail!(
+                "the app didn't open the port it was given within {} seconds. It has to get \
+                 {{port}}, in `start` or in the variable it reads its port from, such as `PORT` in \
+                 `[app.env]`\n{}",
+                app.ready_seconds,
+                self.last_output()
+            );
         }
         bail!(
             "{path} didn't answer within {} seconds\n{}",
