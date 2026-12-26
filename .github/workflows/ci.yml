@@ -35,7 +35,7 @@ jobs:
           - { name: Postgres 16, image: "postgres:16" }
           - { name: Postgres 17, image: "postgres:17" }
           - { name: Postgres 18, image: "postgres:18" }
-          - { name: Supabase, image: "public.ecr.aws/supabase/postgres:17.11.0.018", user: supabase_admin }
+          - { name: Supabase, image: "supabase/postgres:17.11.0.018", user: supabase_admin }
           - { name: PgBouncer by session, image: "postgres:17", pooler: session }
           - { name: PgBouncer by transaction, image: "postgres:17", pooler: transaction }
     services:
