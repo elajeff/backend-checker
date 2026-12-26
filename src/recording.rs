@@ -24,9 +24,11 @@ pub struct Exchange {
 }
 
 impl Exchange {
-    /// Files for the browser, and the question it asks before a request to another origin.
+    /// Files for the browser, pages that Next.js loads before anyone opens them, and the question
+    /// a browser asks before a request to another origin.
     pub fn is_asset(&self) -> bool {
         self.method == "OPTIONS"
+            || self.header("next-router-prefetch").is_some()
             || ["text/css", "javascript", "image/", "font/"]
                 .iter()
                 .any(|kind| self.answer_type.contains(kind))
@@ -50,10 +52,18 @@ impl Exchange {
 
 /// Turns a recorded request into one for the settings, or says why that's not possible.
 pub fn request(exchange: &Exchange) -> Result<Request, &'static str> {
+    if exchange.header("next-action").is_some() {
+        return Err("it's a server action, and its id changes with every build");
+    }
+    // Next.js adds `_rsc` at the end when a link is clicked, and gets only the new parts of the page.
+    let path = match exchange.path.split_once("_rsc=") {
+        Some((path, _)) => path.trim_end_matches(['?', '&']),
+        None => &exchange.path,
+    };
     let text = std::str::from_utf8(&exchange.body).map_err(|_| "its body isn't text")?;
     let kind = exchange.header("content-type").unwrap_or_default();
     let mut request = Request {
-        send: format!("{} {}", exchange.method, exchange.path),
+        send: format!("{} {}", exchange.method, path),
         user: None,
         // The rest is about the browser.
         headers: exchange
