@@ -73,7 +73,7 @@ A check sends every request at least three times. In Node and Python, the app's 
 
 - `GET`, `HEAD` and `OPTIONS` go through to the service, since they only read.
 - Everything else is held back. The app gets a 200 with `{}`, or with nothing if it neither sends nor asks for JSON or a form.
-- All of them are compared like database queries. If an edit changes the amount of a payment or drops a call, it's in the report.
+- All of them are compared like database queries. If an edit changes the amount of a payment or drops a call, it's in the report, with the field that's different.
 - The calls that were held back are listed below the report.
 
 If the app needs the real answer, such as from a login service or a language model, add the host to `let_through`. Then its calls go through each time, and encrypted ones aren't compared.

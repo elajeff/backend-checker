@@ -206,7 +206,7 @@ fn all_lines(changes: &[Difference]) -> Lines {
 
 fn short_lines(changes: &[Difference]) -> Lines {
     let of = |kinds: fn(&Kind) -> bool| changes.iter().filter(move |change| kinds(&change.kind));
-    let statements: Vec<_> =
+    let mut statements: Vec<_> =
         of(|kind| matches!(kind, Kind::Statements(_) | Kind::Value { .. })).collect();
     let answer = changes.len() - statements.len();
     if answer == 0 {
@@ -226,6 +226,12 @@ fn short_lines(changes: &[Difference]) -> Lines {
         .iter()
         .map(|change| (change.what.clone(), change.text.clone()));
     let mut lines = fitting(shown.collect(), answer);
+    // A payment or an email matters more than how the app got its data.
+    let calls = statements.extract_if(.., |change| change.is_call);
+    let calls: Vec<_> = calls.collect();
+    let calls = fitting(statement_lines(&calls), calls.len());
+    lines.what.extend(calls.what);
+    lines.texts.extend(calls.texts);
     let statements = count(statements.len(), "statement changed", "statements changed");
     lines.texts.extend(statements);
     lines
@@ -292,7 +298,8 @@ fn statement_lines(statements: &[&Difference]) -> Vec<(String, String)> {
     let mut shown = statements.to_vec();
     shown.retain(|change| match &change.kind {
         Kind::Value { change, .. } => {
-            seen.insert(change.split_once(": ").map(|(_, values)| values))
+            let values = change.split_once(": ").map(|(_, values)| values);
+            seen.insert(values.unwrap_or(change))
         }
         _ => true,
     });
@@ -356,7 +363,8 @@ fn rank(changes: &[Difference]) -> usize {
             Kind::Value { .. } => more += 1,
         }
     }
-    if changes.iter().any(|change| writes(&change.place)) {
+    let is_first = |change: &Difference| change.is_call || writes(&change.place);
+    if changes.iter().any(is_first) {
         1
     } else if more > 0 {
         2
@@ -376,6 +384,7 @@ mod tests {
             place,
             what: what.into(),
             text: text.into(),
+            is_call: false,
         }
     }
 
@@ -485,6 +494,23 @@ The new answers don't have note, so these couldn't be compared:
 
 2 of 2 requests changed
 "
+        );
+    }
+
+    #[test]
+    fn names_calls_next_to_a_changed_answer() {
+        let call = Difference {
+            is_call: true,
+            ..query(-1, "POST https://pay.example/payments")
+        };
+        let answer = status("status 201 -> 200");
+        assert_eq!(
+            short_lines(&[answer, call, query(-1, "INSERT")]).texts,
+            [
+                "status 201 -> 200",
+                "-1x POST https://pay.example/payments",
+                "1 statement changed"
+            ]
         );
     }
 
