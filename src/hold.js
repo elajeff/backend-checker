@@ -6,7 +6,7 @@ const fs = require("fs");
 const net = require("net");
 const path = require("path");
 
-const { elsewhere, anywhere } = JSON.parse(fs.readFileSync(path.join(__dirname, "outside.json"), "utf8"));
+const { elsewhere, anywhereInNode: anywhere } = JSON.parse(fs.readFileSync(path.join(__dirname, "outside.json"), "utf8"));
 const { connect } = net.Socket.prototype;
 
 function isHere(host) {

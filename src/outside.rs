@@ -38,12 +38,18 @@ const MAIL_PORTS: [u16; 5] = [25, 587, 1025, 2525, 2587];
 /// The same, but encrypted from the start.
 const ENCRYPTED_MAIL_PORTS: [u16; 2] = [465, 2465];
 
+/// Python and Java don't send an email if they have a login and the server doesn't take one.
+/// Nodemailer doesn't if the server takes one and the login is empty, as it is with Mailpit.
+const LOGIN: &[&str] = &["AUTH PLAIN LOGIN"];
+const NO_LOGIN: &[&str] = &[];
+
 /// Listens for the calls of one app. `hold.js` and `hold.py` send them here.
 pub struct Outside {
     /// The port to connect to in place of one on another computer.
     pub elsewhere: BTreeMap<u16, u16>,
     /// In place of one on any computer, this one too.
     pub anywhere: BTreeMap<u16, u16>,
+    pub anywhere_in_node: BTreeMap<u16, u16>,
     /// A proxy for apps that can be told to use one, with HTTP or SOCKS 5.
     pub proxy: u16,
     /// The app has to trust this one, in PEM. It signs the ones for the services.
@@ -105,17 +111,23 @@ impl Outside {
         let instead_of = |ports: &[u16], to: u16| -> BTreeMap<_, _> {
             ports.iter().map(|port| (*port, to)).collect()
         };
-        let [web, mail, encrypted_mail, any] = [0; 4].map(|_| Arc::clone(&services));
+        let take_emails = |offers| -> Result<BTreeMap<u16, u16>> {
+            let [plain, encrypted] = [0; 2].map(|_| Arc::clone(&services));
+            let plain = Proxy::listen(move |client| plain.receive_mail(client, offers))?;
+            let encrypted = Proxy::listen(move |client| {
+                encrypted.receive_encrypted_mail(client, offers, true)
+            })?;
+            let mut ports = instead_of(&MAIL_PORTS, plain.port);
+            ports.extend(instead_of(&ENCRYPTED_MAIL_PORTS, encrypted.port));
+            Ok(ports)
+        };
+        let [web, any] = [0; 2].map(|_| Arc::clone(&services));
         let web = Proxy::listen(move |client| web.connect(client))?;
-        let mail = Proxy::listen(move |client| mail.receive_mail(client))?;
-        let encrypted_mail =
-            Proxy::listen(move |client| encrypted_mail.receive_encrypted_mail(client, true))?;
         let proxy = Proxy::listen(move |client| any.relay(client))?;
-        let mut anywhere = instead_of(&MAIL_PORTS, mail.port);
-        anywhere.extend(instead_of(&ENCRYPTED_MAIL_PORTS, encrypted_mail.port));
         Ok(Self {
             elsewhere: instead_of(&WEB_PORTS, web.port),
-            anywhere,
+            anywhere: take_emails(LOGIN)?,
+            anywhere_in_node: take_emails(NO_LOGIN)?,
             proxy: proxy.port,
             certificate,
             trust_store,
@@ -159,8 +171,8 @@ impl Services {
         match server {
             Some(server) => tunnel(client, server),
             None if WEB_PORTS.contains(&port) => self.connect(client),
-            None if MAIL_PORTS.contains(&port) => self.receive_mail(client),
-            None => self.receive_encrypted_mail(client, true),
+            None if MAIL_PORTS.contains(&port) => self.receive_mail(client, LOGIN),
+            None => self.receive_encrypted_mail(client, LOGIN, true),
         }
     }
 
@@ -188,17 +200,23 @@ impl Services {
         ))
     }
 
-    fn receive_mail(&self, client: TcpStream) -> io::Result<()> {
+    fn receive_mail(&self, client: TcpStream, offers: &[&str]) -> io::Result<()> {
         client.set_nodelay(true)?;
-        match mail::receive(&client, false, true, &self.log)? {
-            End::Encrypt => self.receive_encrypted_mail(client, false),
+        let with_encryption = [offers, &["STARTTLS"]].concat();
+        match mail::receive(&client, &with_encryption, true, &self.log)? {
+            End::Encrypt => self.receive_encrypted_mail(client, offers, false),
             End::Closed => Ok(()),
         }
     }
 
-    fn receive_encrypted_mail(&self, client: TcpStream, greets: bool) -> io::Result<()> {
+    fn receive_encrypted_mail(
+        &self,
+        client: TcpStream,
+        offers: &[&str],
+        greets: bool,
+    ) -> io::Result<()> {
         client.set_nodelay(true)?;
-        mail::receive(self.encrypt(client)?, true, greets, &self.log).map(drop)
+        mail::receive(self.encrypt(client)?, offers, greets, &self.log).map(drop)
     }
 
     fn is_let_through(&self, host: &str) -> bool {

@@ -55,7 +55,11 @@ impl Follower {
         if !java.is_empty() {
             follower.follow_java(project, java)?;
         }
-        let input = json!({ "elsewhere": outside.elsewhere, "anywhere": outside.anywhere });
+        let input = json!({
+            "elsewhere": outside.elsewhere,
+            "anywhere": outside.anywhere,
+            "anywhereInNode": outside.anywhere_in_node,
+        });
         fs::write(follower.folder.join("outside.json"), input.to_string())?;
         fs::write(
             follower.folder.join("certificate.pem"),

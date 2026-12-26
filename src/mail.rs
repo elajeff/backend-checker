@@ -15,10 +15,11 @@ pub enum End {
     Encrypt,
 }
 
-/// Call this again after `End::Encrypt`, without the greeting.
+/// Call this again after `End::Encrypt`, without the greeting. `offers` are the extensions the app
+/// can use, such as `STARTTLS`.
 pub fn receive(
     client: impl Read + Write,
-    is_encrypted: bool,
+    offers: &[&str],
     greets: bool,
     log: &Log,
 ) -> io::Result<End> {
@@ -34,11 +35,14 @@ pub fn receive(
         let mut word = || words.next().unwrap_or_default().to_uppercase();
         match (word().as_str(), word().as_str()) {
             ("EHLO", _) => {
-                let encryption = if is_encrypted { "" } else { "250-STARTTLS\r\n" };
-                let rest = "250-AUTH PLAIN LOGIN\r\n250-8BITMIME\r\n250 SMTPUTF8";
+                let offers: String = offers
+                    .iter()
+                    .map(|name| format!("250-{name}\r\n"))
+                    .collect();
+                let rest = "250-8BITMIME\r\n250 SMTPUTF8";
                 reply(
                     &mut client,
-                    &format!("250-backend-checker\r\n{encryption}{rest}"),
+                    &format!("250-backend-checker\r\n{offers}{rest}"),
                 )?;
             }
             ("STARTTLS", _) => {
