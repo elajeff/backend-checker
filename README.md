@@ -75,7 +75,7 @@ PORT = "{port}"
 url = "postgresql://app:app@localhost:5432/app"
 ```
 
-`{port}`, `{db_port}` and `{db_name}` are filled in for each version. `init` knows Spring Boot with Maven, Django, FastAPI, Flask and Node projects with a start script. For anything else, or if your project does it another way, write the file yourself. Every setting is in [docs/settings.md](docs/settings.md).
+`{port}`, `{db_port}` and `{db_name}` are filled in for each version. `init` knows Spring Boot, Django, FastAPI, Flask and Node projects with a start script. For anything else, or if your project does it another way, write the file yourself. Every setting is in [docs/settings.md](docs/settings.md).
 
 Then it needs some requests. Stop your dev server and record them on the port it normally uses:
 
@@ -299,7 +299,6 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 
 ## To do
 
-- [ ] Gradle in `init`
 - [ ] Notice every start command that also builds
 - [ ] Try the automatic checks in Antigravity, Gemini CLI and Grok Build
 - [ ] Post the result on GitHub pull requests
