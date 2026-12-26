@@ -1,7 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+use regex::Regex;
 use serde_json::Value;
 use ureq::http::{self, HeaderMap};
 
@@ -128,6 +130,9 @@ impl Session {
         };
         answer.made_up = self.made_up(request);
         self.save(request, &mut answer);
+        if answer.body.contains("/_next/static/") {
+            answer.body = without_build(&answer.body);
+        }
         // Error messages and links can contain the port and the folder, which differ between the
         // versions.
         let port = self.url.rsplit(':').next().unwrap_or_default();
@@ -280,6 +285,16 @@ fn compared(headers: &HeaderMap) -> Vec<(String, String)> {
     .collect()
 }
 
+/// A page from Next.js without what each build numbers and names anew: the scripts, the links to
+/// files and the ids of forms. The scripts repeat the page for the browser.
+fn without_build(page: &str) -> String {
+    static BUILD: LazyLock<Regex> = LazyLock::new(|| {
+        let parts = r#"(?s)<script\b.*?</script>|<link\b[^>]*>|<input[^>]* name="\$ACTION_[^>]*>"#;
+        Regex::new(parts).unwrap()
+    });
+    BUILD.replace_all(page, "").into_owned()
+}
+
 fn broken(reason: String) -> Answer {
     Answer {
         body: reason,
@@ -309,6 +324,21 @@ fn form_encode(fields: &[(&String, String)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn leaves_out_what_a_next_build_names_anew() {
+        let page = |file: &str, action: &str, name: &str| {
+            let page = format!(
+                r#"<link rel="stylesheet" href="/_next/static/chunks/{file}.css"/><form>
+                <input type="hidden" name="$ACTION_ID_{action}"/><input name="name"/></form>
+                <p>{name}</p><script>self.__next_f.push([1,"9:I[86678]"])</script>"#
+            );
+            without_build(&page)
+        };
+        assert_eq!(page("0a22", "7f23", "Ria"), page("4cdd", "7f0e", "Ria"));
+        assert_ne!(page("0a22", "7f23", "Ria"), page("0a22", "7f23", "Ola"));
+        assert!(page("0a22", "7f23", "Ria").contains(r#"<input name="name"/>"#));
+    }
 
     #[test]
     fn fills_saved_values_and_leaves_json_alone() {
