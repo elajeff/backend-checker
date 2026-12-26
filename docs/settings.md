@@ -64,7 +64,7 @@ Your dev server can keep running. What it has written but not moved into the fil
 
 ### Before the first request
 
-`idle_seconds` goes at the top of the file, above `[app]`. It's how long to watch the app before the first request, to learn what it sends on its own. 1 by default. Raise it if the app is still busy with its own work by then. If a query seems to have changed, the app is also watched for 5 seconds after the last request, since a scheduled job or a query that comes late can look like a change.
+`idle_seconds` goes at the top of the file, above `[app]`. It's how long to watch the app before the first request, to learn what it sends on its own. 1 by default. Raise it if the app is still busy with its own work by then. After the last request, the app is watched for one more second, or for 5 if a query seems to have changed, since a scheduled job or a query that comes late can look like a change.
 
 ## `[users]`
 
