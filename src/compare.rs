@@ -42,7 +42,8 @@ pub struct Changed {
     pub changes: Vec<Difference>,
     /// Values the request needs that only the new version's answers didn't have.
     pub missing: Vec<String>,
-    /// It could be a statement that came at another time, so it takes a second run to tell.
+    /// It could be a statement that came at another time, or a list in a random order, so it takes a
+    /// second run to tell.
     pub is_unsure: bool,
 }
 
@@ -93,7 +94,8 @@ impl Difference {
 ///
 /// A statement that comes late is counted for the request that runs by then, and that's another one
 /// every time. So what can be explained that way has to be the same in the second runs, and
-/// statements that aren't at a fixed request are counted over the whole run.
+/// statements that aren't at a fixed request are counted over the whole run. The order of a list has
+/// to be the same there too, since it's random in some queries.
 pub fn changed(settings: &Settings, unchanged: Runs, old: Runs, new: Runs) -> Vec<Changed> {
     let [first, second] = unchanged;
     let background = background(unchanged, old, new);
@@ -101,6 +103,7 @@ pub fn changed(settings: &Settings, unchanged: Runs, old: Runs, new: Runs) -> Ve
     let noise = runs(first, second, &fixed, &background);
     let found = runs(old[0], new[0], &fixed, &background);
     let again = runs(old[1], new[1], &fixed, &background);
+    let old_again = runs(old[0], old[1], &fixed, &background);
     // What changes by itself, such as a password hash, the time an answer took or the order of a
     // set, does so in every request, and it can still be the same twice in one of them.
     let is_random = |change: &&Difference| {
@@ -108,6 +111,7 @@ pub fn changed(settings: &Settings, unchanged: Runs, old: Runs, new: Runs) -> Ve
     };
     let random: HashSet<_> = noise
         .iter()
+        .chain(&old_again)
         .flatten()
         .filter(is_random)
         .map(|change| change.place.clone())
@@ -116,6 +120,8 @@ pub fn changed(settings: &Settings, unchanged: Runs, old: Runs, new: Runs) -> Ve
     let is_unsure = |change: &Difference| match &change.kind {
         Kind::Statements(_) => moved.contains(&change.place),
         Kind::Value { statement, .. } => moved.contains(statement),
+        // Two items are in the same random order half of the time.
+        Kind::Order => true,
         _ => false,
     };
     let mut changed = Vec::new();
@@ -569,6 +575,22 @@ mod tests {
         // It didn't come late if it's there every time.
         assert_eq!(changes([&first; 2], [&second; 2]), moved);
         assert_eq!(changes([&first; 2], [&second, &first]), []);
+    }
+
+    #[test]
+    fn a_list_in_a_random_order_is_no_change() {
+        let answered = |body: &str| {
+            let mut run = run(&[]);
+            run.answers[0].status = Some(200);
+            run.answers[0].body = body.into();
+            run
+        };
+        let (first, second) = (answered(r#"["a", "b"]"#), answered(r#"["b", "a"]"#));
+        let is_found = |old, new| !changes(old, new).is_empty();
+        assert!(is_found([&first; 2], [&second; 2]));
+        assert!(!is_found([&first; 2], [&second, &first]));
+        assert!(!is_found([&first, &second], [&second, &first]));
+        assert!(!is_found([&first, &second], [&second; 2]));
     }
 
     #[test]
