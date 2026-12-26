@@ -298,7 +298,7 @@ fn already_failed(settings: &Settings, old: &Run, new: &Run) -> Vec<Failed> {
         .into_iter()
         .map(|(label, old, times)| Failed {
             request: format!("{}: {}", report::with_times(&label, times), old.status()),
-            answer: compare::cut(&old.body),
+            answer: old.start(),
         })
         .collect()
 }
@@ -314,7 +314,7 @@ pub fn not_saved(settings: &Settings, old: &Run) -> Vec<String> {
                 answer.not_saved.join(", "),
                 request.send,
                 answer.status(),
-                compare::cut(&answer.body)
+                answer.start()
             )
         })
         .collect();

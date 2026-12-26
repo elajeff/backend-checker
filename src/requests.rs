@@ -7,6 +7,7 @@ use regex::Regex;
 use serde_json::Value;
 use ureq::http::{self, HeaderMap};
 
+use crate::compare;
 use crate::settings::{Request, User};
 
 /// Headers that follow from the body or the connection.
@@ -35,6 +36,12 @@ pub struct Answer {
 impl Answer {
     pub fn is_failed(&self) -> bool {
         self.status.is_none_or(|status| status >= 400)
+    }
+
+    /// The start of the answer in one line, since error pages have a lot of short ones.
+    pub fn start(&self) -> String {
+        let words: Vec<_> = self.body.split_whitespace().collect();
+        compare::cut(&words.join(" "))
     }
 
     pub fn status(&self) -> String {
@@ -324,6 +331,16 @@ fn form_encode(fields: &[(&String, String)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shows_an_error_page_in_one_line() {
+        let answer = Answer {
+            body: "<!doctype html>\n<html>\n  <title>Not Found</title>\n".into(),
+            ..Answer::default()
+        };
+        let line = "<!doctype html> <html> <title>Not Found</title>";
+        assert_eq!(answer.start(), line);
+    }
 
     #[test]
     fn leaves_out_what_a_next_build_names_anew() {
