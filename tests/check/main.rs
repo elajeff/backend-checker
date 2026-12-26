@@ -7,6 +7,7 @@ mod init;
 mod lines;
 mod outside;
 mod record;
+mod routes;
 mod sqlite;
 
 use std::fs;

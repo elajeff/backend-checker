@@ -36,13 +36,7 @@ pub fn unchecked(openapi: &str, requests: &[Request]) -> Result<(Vec<String>, us
 
 fn endpoints(openapi: &Value) -> Option<Vec<Endpoint>> {
     const METHODS: [&str; 5] = ["get", "post", "put", "patch", "delete"];
-    // The server url is either complete or just a path that all endpoints start with.
-    let server = openapi["servers"][0]["url"].as_str().unwrap_or_default();
-    let host_and_path = server.split_once("://").map_or(server, |(_, rest)| rest);
-    let prefix = match host_and_path.find('/') {
-        Some(start) => host_and_path[start..].trim_end_matches('/'),
-        None => "",
-    };
+    let prefix = prefix(openapi);
     let mut endpoints = Vec::new();
     for (path, operations) in openapi["paths"].as_object()? {
         for method in METHODS.iter().filter(|name| !operations[**name].is_null()) {
@@ -53,6 +47,16 @@ fn endpoints(openapi: &Value) -> Option<Vec<Endpoint>> {
         }
     }
     Some(endpoints)
+}
+
+/// The server url is either complete or just a path that all endpoints start with.
+pub fn prefix(openapi: &Value) -> &str {
+    let server = openapi["servers"][0]["url"].as_str().unwrap_or_default();
+    let host_and_path = server.split_once("://").map_or(server, |(_, rest)| rest);
+    match host_and_path.find('/') {
+        Some(start) => host_and_path[start..].trim_end_matches('/'),
+        None => "",
+    }
 }
 
 /// How many parts of the path are fixed text, or `None` if the request doesn't fit it.
