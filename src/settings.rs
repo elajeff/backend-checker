@@ -61,6 +61,9 @@ pub struct App {
     pub answer_seconds: u64,
     #[serde(default)]
     pub env: BTreeMap<String, String>,
+    /// Hosts of other services that really get what the app sends them.
+    #[serde(default)]
+    pub let_through: Vec<String>,
 }
 
 /// Headers sent with every request that has this user in `as`.

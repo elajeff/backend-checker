@@ -1,6 +1,8 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::sql;
+
 /// How long after the last request a late statement can still come.
 pub const LATEST: Duration = Duration::from_secs(5);
 
@@ -26,11 +28,41 @@ pub struct Transaction {
     pub statements: Vec<Statement>,
 }
 
+/// A call to another service is one too. Then `sql` is such as `POST https://api.stripe.com/v1/refunds`,
+/// and the only parameter is what was sent, in JSON.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Statement {
     pub sql: String,
     /// What was sent for `$1`, `$2` and so on.
     pub parameters: Vec<String>,
+    pub kind: Kind,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Kind {
+    #[default]
+    Query,
+    /// A call that went through.
+    Passed,
+    /// A call that was answered here.
+    Held,
+}
+
+impl Statement {
+    /// Without its values. `None` for what a driver sends by itself.
+    pub fn shape(&self) -> Option<String> {
+        match self.kind {
+            Kind::Query => sql::shape(&self.sql),
+            Kind::Passed | Kind::Held => Some(self.sql.clone()),
+        }
+    }
+
+    pub fn values(&self) -> Vec<String> {
+        match self.kind {
+            Kind::Query => sql::values(&self.sql, &self.parameters),
+            Kind::Passed | Kind::Held => self.parameters.clone(),
+        }
+    }
 }
 
 /// What an app has sent, and what it was doing by then. Every clone is the same log.

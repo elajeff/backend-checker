@@ -23,6 +23,7 @@ If the app doesn't start, it says why and leaves the file for you to correct. A 
 | `share` | Files and folders that aren't in Git but are needed to run, such as `node_modules`, `.venv` or `.env`. Relative to `folder` |
 | `watch` | Automatic checks only run after an edit to one of these files or folders, such as `["src/main", "pom.xml"]`. Relative to `folder`. Without it, any edit counts. `find` uses it too |
 | `env` | Environment variables for the app, on top of the ones you already have set. The build gets them too, except the ones with a `{...}` value from below |
+| `let_through` | Hosts of other services that really get what the app sends them, such as `["api.openai.com"]`. A name counts for its subdomains too |
 | `openapi` | Path where the app serves its OpenAPI description as JSON |
 | `ready_seconds` | How long to wait for `ready`. 60 by default |
 | `answer_seconds` | How long to wait for each answer. After three requests without one, the rest aren't sent. 30 by default |
@@ -65,6 +66,21 @@ Your dev server can keep running. What it has written but not moved into the fil
 ### Before the first request
 
 `idle_seconds` goes at the top of the file, above `[app]`. It's how long to watch the app before the first request, to learn what it sends on its own. 1 by default. Raise it if the app is still busy with its own work by then. After the last request, the app is watched for one more second, or for 5 if a query seems to have changed, since a scheduled job or a query that comes late can look like a change.
+
+## Calls to other services
+
+A check sends every request at least three times. In Node, the app's calls to other computers on ports 80 and 443 go to backend checker instead, so nothing is paid or sent three times.
+
+- `GET`, `HEAD` and `OPTIONS` go through to the service, since they only read.
+- Everything else is held back. The app gets a 200 with `{}`, or with nothing if it neither sends nor asks for JSON or a form.
+- All of them are compared like database queries. If an edit changes the amount of a payment or drops a call, it's in the report.
+- The calls that were held back are listed below the report.
+
+If the app needs the real answer, such as from a login service or a language model, add the host to `let_through`. Then its calls go through each time, and encrypted ones aren't compared.
+
+A certificate that's made for each check lets it read encrypted calls. Only the app in the check trusts it, through `NODE_EXTRA_CA_CERTS`. HTTP/2 and WebSockets aren't supported, so an app that insists on one of them gets an error unless the host is in `let_through`.
+
+Calls on other ports aren't held back. Neither are emails so far.
 
 ## `[users]`
 
