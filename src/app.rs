@@ -21,6 +21,10 @@ use process_wrap::std::{JobObject, KillOnDrop};
 
 use crate::settings::App;
 
+/// pnpm 12 installs the packages again if a script runs in another folder than they were
+/// installed in. `node_modules` is a link to the user's own, so theirs would lead into the copy.
+const NO_INSTALL: [(&str, &str); 1] = [("pnpm_config_verify_deps_before_run", "false")];
+
 /// A started backend. Dropping it stops the process and everything it started.
 pub struct RunningApp {
     child: Box<dyn ChildWrapper>,
@@ -45,6 +49,7 @@ impl RunningApp {
         let mut command = shell(build);
         command
             .current_dir(folder)
+            .envs(NO_INSTALL)
             .envs(app.build_env())
             .stdin(Stdio::null())
             .stdout(output.try_clone()?)
@@ -85,6 +90,7 @@ impl RunningApp {
         let mut command = shell(&start);
         command
             .current_dir(folder)
+            .envs(NO_INSTALL)
             .envs(app.env.iter().map(|(name, value)| (name, fill(value))))
             .envs(env)
             .stdin(Stdio::null())
