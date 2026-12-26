@@ -5,6 +5,7 @@ Everything is in `backend-checker.toml`, or the file given with `--config`. A ke
 `backend-checker init` writes the first version of it.
 
 - The commands come from `pom.xml`, `package.json`, or the Python file with the app in it.
+- In a Node app the port goes into `PORT`, or into a name such as `APP_PORT` if `.env` has that instead.
 - The database comes from a PostgreSQL address in `.env`, from variables such as `DB_HOST` and `DB_PORT`, or from Spring's `application` files. If there's none, it's the first SQLite file in the project, and variables in `.env` that name it get `{db_file}`.
 - Folders and files such as `node_modules`, `.venv` and `.env` go into `share` if they aren't in Git.
 - Packages that send or change something elsewhere, such as Stripe, Nodemailer or Supabase, are named, since a check doesn't hold them back. Set their keys or addresses to test ones in `[app.env]`. It only knows common packages, so look for others yourself.

@@ -84,6 +84,22 @@ fn names_packages_that_reach_other_services() {
 }
 
 #[test]
+fn finds_the_variable_with_the_port() {
+    let project = Project::new("init-port", "", "{}");
+    fs::remove_file(project.0.join("backend-checker.toml")).unwrap();
+    project.write("package.json", r#"{ "main": "none.js" }"#);
+    project.write(".env", "MAIL_PORT=1025\nAPP_PORT=3001\n");
+
+    // The app isn't there, but it writes the file before it says so.
+    project.run(&["init"]);
+    let settings = fs::read_to_string(project.0.join("backend-checker.toml")).unwrap();
+    assert!(
+        settings.ends_with("\n[app.env]\nAPP_PORT = \"{port}\"\n"),
+        "{settings}"
+    );
+}
+
+#[test]
 fn builds_next_js_so_that_lines_can_be_followed() {
     let project = Project::new("init-next", "", "{}");
     fs::remove_file(project.0.join("backend-checker.toml")).unwrap();
