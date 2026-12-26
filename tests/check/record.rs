@@ -32,7 +32,9 @@ fn record(project: &Project, send: impl FnOnce(&str)) -> (String, String) {
 fn records_requests() {
     let routes = r#"{
         "GET /health": { "status": 200 },
+        "GET /health?_rsc=1rlhu": { "status": 200 },
         "GET /notes?limit=2": { "status": 200, "body": [] },
+        "GET /notes?limit=2&_rsc=1rlhu": { "status": 200, "body": [] },
         "GET /notes/7": { "status": 404 },
         "POST /notes": { "status": 201, "needs": "\"title\":\"a\"", "body": { "id": 1 } }
     }"#;
@@ -47,7 +49,12 @@ fn records_requests() {
             .header("x-team", "blue")
             .send(r#"{"title":"a"}"#);
         assert_eq!(answer.unwrap().status(), 201);
-        ureq::get(&list).call().unwrap();
+        // Next.js sends these when a link is clicked, when it only comes into view, and for a form.
+        ureq::get(format!("{list}&_rsc=1rlhu")).call().unwrap();
+        let early = ureq::get(format!("{url}/health?_rsc=1rlhu"));
+        early.header("next-router-prefetch", "1").call().unwrap();
+        let form = ureq::post(format!("{url}/health")).header("next-action", "7f23");
+        form.send("[]").unwrap_err();
         ureq::get(format!("{url}/notes/7")).call().unwrap_err();
     });
     let recorded = r#"

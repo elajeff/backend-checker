@@ -289,7 +289,7 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 - Queries that come long after their answer are only compared by how often they're sent, not by the values in them. If a scheduled job sends the same query, it's only listed when it's new or gone.
 - If an edit removes a query that only came more than a second after the last request, the check can miss that. If another query changed too, it watches for 5 seconds.
 - After three requests that never get an answer, the rest aren't sent. The report says how many are missing.
-- Recording leaves out uploads, WebSockets and streams. A CSRF token that goes from a cookie into a header isn't updated, so those requests get a 403.
+- Recording leaves out uploads, WebSockets, streams and Next.js server actions. If your login is a server action, [set its cookie yourself](docs/settings.md#recording). A CSRF token that goes from a cookie into a header isn't updated, so those requests get a 403.
 - Three copies of the app run at once, two of the old version and one of the new.
 - Without a `[database]` section the app uses its usual database, and the requests change it.
 - Pulling or switching branches looks like one big edit to the automatic checks.
