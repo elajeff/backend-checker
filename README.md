@@ -204,12 +204,12 @@ With it off, run `backend-checker` yourself or ask the AI to.
 | --- | --- | --- |
 | Claude Code | You can go on | Yes |
 | Codex | It waits. Allow the hook once with `/hooks` | Yes |
+| Copilot | It waits | Yes, in VS Code |
 | Antigravity | It waits | Not yet |
 | Gemini CLI | It waits | Not yet |
 | Grok Build, formerly Cursor (desktop app only) | It waits | Not yet |
-| Copilot | It waits | Not yet |
 
-`auto on` adds it to the ones you've used on this machine. The last four are built from their documentation. If you use one of them, tell me how it went.
+`auto on` adds it to the ones you've used on this machine. The last three are built from their documentation. If you use one of them, tell me how it went.
 
 Your dev server can keep running. If something is connected to the database, it's copied with `pg_dump` from PostgreSQL's container, or from your machine if it doesn't run in Docker.
 
@@ -301,7 +301,7 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 
 - [ ] Gradle in `init`
 - [ ] Notice every start command that also builds
-- [ ] Try the automatic checks in Antigravity, Gemini CLI, Grok Build and Copilot
+- [ ] Try the automatic checks in Antigravity, Gemini CLI and Grok Build
 - [ ] Post the result on GitHub pull requests
 - [ ] Compare SQLite queries in apps that aren't in Python
 - [ ] MySQL

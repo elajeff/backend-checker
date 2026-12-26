@@ -44,13 +44,18 @@ pub fn run(json: bool) -> Result<u8> {
         return Ok(0);
     }
     let text = messages.join("\n");
+    // Copilot folds away what the AI said before it used a tool, and doesn't show it again.
+    let with_edit = format!(
+        "{text}\n\nThe user may not see your last message anymore. Start the next one with a \
+         sentence on what you changed."
+    );
     // Grok Build also runs the hooks in Claude Code's settings, so the options don't tell who asks.
     if input.get("cursor_version").is_some() {
         println!("{}", json!({ "followup_message": text }));
     } else if reason.is_some() {
-        println!("{}", json!({ "decision": "continue", "reason": text }));
+        println!("{}", json!({ "decision": "continue", "reason": with_edit }));
     } else if json {
-        println!("{}", json!({ "decision": "block", "reason": text }));
+        println!("{}", json!({ "decision": "block", "reason": with_edit }));
     } else {
         eprintln!("{text}");
         return Ok(2);
