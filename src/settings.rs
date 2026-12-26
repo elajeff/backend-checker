@@ -120,6 +120,13 @@ impl App {
         self.ready.as_deref().unwrap_or("/")
     }
 
+    /// Without the values that are only known once a version starts.
+    pub fn build_env(&self) -> impl Iterator<Item = (&String, &String)> {
+        let places = ["{port}", "{db_port}", "{db_name}", "{db_file}"];
+        let is_known = move |value: &str| !places.iter().any(|name| value.contains(name));
+        self.env.iter().filter(move |(_, value)| is_known(value))
+    }
+
     pub fn uses(&self, name: &str) -> bool {
         self.start.contains(name) || self.env.values().any(|value| value.contains(name))
     }
