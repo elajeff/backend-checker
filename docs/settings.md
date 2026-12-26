@@ -117,7 +117,7 @@ If a request gets a status of 400 or more from both versions, or no answer, the 
 
 ## Edited lines that didn't run
 
-After the report comes a list of the edited lines that didn't run while the requests were sent. For now that works for Java, Python 3.12 and newer, and Node. Edited files in other languages, such as Go or Ruby, are listed as files where it can't tell.
+After the report comes a list of the edited lines that didn't run while the requests were sent. For now that works for Java, Python 3.12 and newer, and Node. Edited files in other languages, such as Go, Ruby or SQL, are listed as files where it can't tell. So is XML in `src/main`, where MyBatis keeps its queries.
 
 - A line that ran while the app was starting counts as run.
 - For a line that was only removed, it looks at whether the old version ran it. Those have `(removed)` behind them.

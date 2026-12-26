@@ -6,9 +6,9 @@ use anyhow::Result;
 use crate::checkout::git;
 
 /// Endings of files with code that a backend can run.
-const CODE: [&str; 19] = [
+const CODE: [&str; 20] = [
     "cjs", "cs", "cts", "ex", "exs", "go", "java", "js", "jsx", "kt", "mjs", "mts", "php", "py",
-    "rb", "rs", "scala", "ts", "tsx",
+    "rb", "rs", "scala", "sql", "ts", "tsx",
 ];
 
 /// The languages where it can tell which lines ran.
@@ -82,7 +82,7 @@ impl Edits {
                     true => (&mut edits.removed, old_file, removed),
                     false => (&mut edits.new, new_file, added),
                 };
-                if CODE.contains(&ending(file)) && !is_test(file) {
+                if is_code(file) && !is_test(file) {
                     side.entry(file.into()).or_default().extend(edited);
                 }
             }
@@ -104,6 +104,12 @@ fn hunk(line: &str) -> Option<((u32, u32), (u32, u32))> {
 
 pub fn ending(file: &str) -> &str {
     file.rsplit_once('.').unwrap_or_default().1
+}
+
+fn is_code(file: &str) -> bool {
+    // MyBatis reads its SQL from there. In a Java project's own folder it's `pom.xml` and the like.
+    let has_sql = ending(file) == "xml" && format!("/{file}").contains("/src/main/");
+    has_sql || CODE.contains(&ending(file))
 }
 
 fn is_test(file: &str) -> bool {
@@ -205,6 +211,18 @@ diff --git app/unused.py app/unused.py
 @@ -0,0 +1 @@
 +x = 1
 \\ No newline at end of file
+diff --git pom.xml pom.xml
+--- pom.xml
++++ pom.xml
+@@ -8 +8 @@
+-<version>1</version>
++<version>2</version>
+diff --git src/main/resources/NoteMapper.xml src/main/resources/NoteMapper.xml
+--- src/main/resources/NoteMapper.xml
++++ src/main/resources/NoteMapper.xml
+@@ -4 +4 @@
+-order by id
++order by title
 diff --git tests/test_notes.py tests/test_notes.py
 --- tests/test_notes.py
 +++ tests/test_notes.py
@@ -234,5 +252,7 @@ diff --git tests/test_notes.py tests/test_notes.py
                 "app/notes.py:20 (removed): check_owner(id)",
             ]
         );
+        let unknown = not_followed(&edits, &old, &new);
+        assert_eq!(unknown, ["src/main/resources/NoteMapper.xml"]);
     }
 }
