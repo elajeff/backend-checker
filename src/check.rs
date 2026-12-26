@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::path::Path;
 use std::thread::{self, sleep};
 use std::time::Duration;
@@ -8,7 +8,7 @@ use anyhow::{Context, Result, bail};
 use crate::compare::{self, Changed, Slower};
 use crate::database::Source;
 use crate::edits::{self, Edits, Lines};
-use crate::log::{Kind, LATEST};
+use crate::log::{self, LATEST};
 use crate::progress::{self, Progress};
 use crate::requests::Answer;
 use crate::run::{self, Run, Version};
@@ -309,16 +309,14 @@ fn already_failed(settings: &Settings, old: &Run, new: &Run) -> Vec<Failed> {
 
 /// With how often the version did it that did it more often.
 fn held(old: &Run, new: &Run) -> Vec<String> {
-    let mut calls = BTreeMap::<String, [usize; 2]>::new();
-    for (index, run) in [old, new].into_iter().enumerate() {
-        let sent = run.transactions.iter().flat_map(|done| &done.statements);
-        for call in sent.filter(|sent| sent.kind == Kind::Held) {
-            calls.entry(call.sql.clone()).or_default()[index] += 1;
-        }
+    let mut calls = log::held(&old.transactions);
+    for (call, times) in log::held(&new.transactions) {
+        let most = calls.entry(call).or_default();
+        *most = times.max(*most);
     }
+    let calls = calls.into_iter();
     calls
-        .into_iter()
-        .map(|(call, times)| report::with_times(&call, times[0].max(times[1])))
+        .map(|(call, times)| report::with_times(&call, times))
         .collect()
 }
 

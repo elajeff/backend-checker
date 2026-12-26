@@ -3,17 +3,18 @@ use std::path::Path;
 use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
 
 use crate::app::RunningApp;
 use crate::checkout;
 use crate::database::Source;
 use crate::edits::{Followed, Lines};
 use crate::follow::Follower;
-use crate::log::{Log, Moment, Transaction};
+use crate::log::{self, Log, Moment, Transaction};
 use crate::outside::Outside;
 use crate::progress;
 use crate::proxy::Proxy;
+use crate::report;
 use crate::requests::{Answer, Session};
 use crate::settings::{Database, Request, Settings};
 use crate::sqlite::Copy;
@@ -107,7 +108,12 @@ impl<'a> Version<'a> {
                  that file, remove [database]"
             );
         }
-        let app = app?;
+        let app = app.map_err(|error| {
+            // It could be because of the empty answers.
+            let held: Vec<_> = log::held(&log.take_transactions()).into_keys().collect();
+            let text = format!("{error:#}\n{}", report::held(&held, true));
+            anyhow!("{}", text.trim_end())
+        })?;
         let mut session = Session::new(
             app.url.clone(),
             settings.users.clone(),

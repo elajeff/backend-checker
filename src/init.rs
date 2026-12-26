@@ -165,12 +165,13 @@ Then add this to backend-checker.toml, with your own login and name in the url:
     if !services.is_empty() {
         println!(
             "\
-Found {}. A check sends every request at least three times and doesn't hold these packages back, so \
-that's three emails, three payments or three changes to data that's stored online. Before the \
-first check, give the app test keys or an address where nothing listens:
+Found {}. A check holds back emails and calls that change something at another service. The app \
+gets an empty answer, as if it had worked. If it needs the real one, such as to sign in, add this \
+to backend-checker.toml with the name of the service. Then its calls are really sent, at least \
+three times in every check, so use a test account:
 
-  [app.env]
-  NAME_OF_THE_KEY = \"a test key\"
+  [app]
+  let_through = [\"api.example.com\"]
 ",
             services.join(", ")
         );

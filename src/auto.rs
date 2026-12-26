@@ -273,6 +273,18 @@ fn ask_about_failures(
             .collect();
         let lines = lines.join("\n  ");
         let config = config.display();
+        let held = match result.held.is_empty() {
+            true => String::new(),
+            false => format!(
+                "
+- If it only fails because the app needs the real answer of one of these calls to other services, \
+leave the request as it is and tell the user which call. The check holds them back and gives the \
+app an empty answer. If the user adds the host to `let_through` in `[app]`, they're really sent, at \
+least three times in every check:
+  {}",
+                first_lines(&result.held)
+            ),
+        };
         messages.push(format!(
             "\
 backend-checker sends the requests in {config} to the backend from before and after an edit. These \
@@ -285,7 +297,7 @@ The user wants you to look into each of them, without changing the backend:
 request, such as `status = 401`.
 - If the request is wrong, such as an old id or a missing field, correct the request.
 - If the backend is wrong, leave the request and the code as they are, and tell the user in a few \
-plain sentences what's wrong and where. They decide what to do about it.
+plain sentences what's wrong and where. They decide what to do about it.{held}
 
 If you corrected a request, run this, which can take a minute or two:
 
@@ -303,9 +315,10 @@ fn message(report: &str, file: &Path) -> String {
     format!(
         "backend-checker ran by itself after the last edit. It sent the same requests to the \
          backend from before and after the edit, and these got another answer, ran other \
-         database queries or took longer. The user turned this on to hear in a few plain sentences what \
-         changed, and above all what they didn't ask for. They decide what to do about it, so \
-         leave the code as it is. If you need more than this, every change is in {file}.\n\n{report}"
+         database queries, sent something else to another service or took longer. The user turned \
+         this on to hear in a few plain sentences what changed, and above all what they didn't ask \
+         for. They decide what to do about it, so leave the code as it is. If you need \
+         more than this, every change is in {file}.\n\n{report}"
     )
 }
 
