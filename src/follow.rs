@@ -14,9 +14,6 @@ use crate::sqlite::Copy;
 
 const NODE_OPTIONS: &str = "NODE_OPTIONS";
 
-/// Only calls to these are held back. On others there can be anything, such as a database.
-const WEB_PORTS: [u16; 2] = [80, 443];
-
 /// Finds out which of the edited lines an app runs, gives it a copy of its SQLite file, listens to its
 /// statements and sends its calls to `Outside`, without a change to the app.
 pub struct Follower {
@@ -56,7 +53,7 @@ impl Follower {
         if !java.is_empty() {
             follower.follow_java(app, project, java)?;
         }
-        let input = json!({ "ports": WEB_PORTS, "to": outside.port });
+        let input = json!({ "elsewhere": outside.elsewhere, "anywhere": outside.anywhere });
         fs::write(follower.folder.join("outside.json"), input.to_string())?;
         fs::write(
             follower.folder.join("certificate.pem"),

@@ -1,5 +1,6 @@
 //! Stands in for the services an app calls, such as Stripe, so a check doesn't pay or send anything.
 
+use std::collections::BTreeMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::sync::Arc;
@@ -19,6 +20,7 @@ use serde_json::{Map, Value, json};
 use ureq::tls::{RootCerts, TlsConfig};
 
 use crate::log::{Kind, Log, Statement, Transaction};
+use crate::mail::{self, End};
 use crate::proxy::Proxy;
 use crate::{record, recording, values};
 
@@ -28,9 +30,20 @@ const READS: [&str; 3] = ["GET", "HEAD", "OPTIONS"];
 /// How long a service can take to answer.
 const LONGEST_CALL: Duration = Duration::from_secs(30);
 
-/// Listens for the calls of one app. `hold.js` sends them here.
+/// Where web calls go. On other ports there can be anything, such as a database.
+const WEB_PORTS: [u16; 2] = [80, 443];
+
+/// Where emails go. 1025 is for programs such as Mailpit, which show emails instead of sending them.
+const MAIL_PORTS: [u16; 5] = [25, 587, 1025, 2525, 2587];
+/// The same, but encrypted from the start.
+const ENCRYPTED_MAIL_PORTS: [u16; 2] = [465, 2465];
+
+/// Listens for the calls of one app. `hold.js` and `hold.py` send them here.
 pub struct Outside {
-    pub port: u16,
+    /// The port to connect to in place of one on another computer.
+    pub elsewhere: BTreeMap<u16, u16>,
+    /// In place of one on any computer, this one too.
+    pub anywhere: BTreeMap<u16, u16>,
     /// The app has to trust this one, in PEM. It signs the ones for the services.
     pub certificate: String,
 }
@@ -84,9 +97,19 @@ impl Outside {
                 .into(),
             encryption: Arc::new(encryption),
         });
-        let proxy = Proxy::listen(move |client| services.connect(client))?;
+        let instead_of = |ports: &[u16], to: u16| -> BTreeMap<_, _> {
+            ports.iter().map(|port| (*port, to)).collect()
+        };
+        let [web, mail, encrypted_mail] = [0; 3].map(|_| Arc::clone(&services));
+        let web = Proxy::listen(move |client| web.connect(client))?;
+        let mail = Proxy::listen(move |client| mail.receive_mail(client))?;
+        let encrypted_mail =
+            Proxy::listen(move |client| encrypted_mail.receive_encrypted_mail(client, true))?;
+        let mut anywhere = instead_of(&MAIL_PORTS, mail.port);
+        anywhere.extend(instead_of(&ENCRYPTED_MAIL_PORTS, encrypted_mail.port));
         Ok(Self {
-            port: proxy.port,
+            elsewhere: instead_of(&WEB_PORTS, web.port),
+            anywhere,
             certificate,
         })
     }
@@ -106,9 +129,28 @@ impl Services {
             // As it is, since it could be something else than HTTP/1.1 in there.
             return tunnel(client, TcpStream::connect((name, 443))?);
         }
+        self.answer("https", self.encrypt(client)?)
+    }
+
+    fn encrypt(&self, client: TcpStream) -> io::Result<StreamOwned<ServerConnection, TcpStream>> {
         let connection = ServerConnection::new(Arc::clone(&self.encryption));
-        let connection = connection.map_err(io::Error::other)?;
-        self.answer("https", StreamOwned::new(connection, client))
+        Ok(StreamOwned::new(
+            connection.map_err(io::Error::other)?,
+            client,
+        ))
+    }
+
+    fn receive_mail(&self, client: TcpStream) -> io::Result<()> {
+        client.set_nodelay(true)?;
+        match mail::receive(&client, false, true, &self.log)? {
+            End::Encrypt => self.receive_encrypted_mail(client, false),
+            End::Closed => Ok(()),
+        }
+    }
+
+    fn receive_encrypted_mail(&self, client: TcpStream, greets: bool) -> io::Result<()> {
+        client.set_nodelay(true)?;
+        mail::receive(self.encrypt(client)?, true, greets, &self.log).map(drop)
     }
 
     fn is_let_through(&self, host: &str) -> bool {
@@ -362,9 +404,9 @@ impl Issuer {
         Ok(Self(issuer))
     }
 
-    fn certificate(&self, name: &str) -> Result<CertifiedKey> {
+    fn certificate(&self, names: Vec<String>) -> Result<CertifiedKey> {
         let key = KeyPair::generate()?;
-        let mut params = CertificateParams::new([name.to_string()])?;
+        let mut params = CertificateParams::new(names)?;
         params.use_authority_key_identifier_extension = true;
         let certificate = params.signed_by(&key, &self.0)?;
         let key = PrivateKeyDer::try_from(key.serialize_der()).map_err(anyhow::Error::msg)?;
@@ -375,6 +417,11 @@ impl Issuer {
 
 impl ResolvesServerCert for Issuer {
     fn resolve(&self, hello: ClientHello) -> Option<Arc<CertifiedKey>> {
-        self.certificate(hello.server_name()?).ok().map(Arc::new)
+        // Apps only say a name, and nothing if they connect to an address.
+        let names = match hello.server_name() {
+            Some(name) => vec![name.into()],
+            None => vec!["127.0.0.1".into(), "::1".into()],
+        };
+        self.certificate(names).ok().map(Arc::new)
     }
 }

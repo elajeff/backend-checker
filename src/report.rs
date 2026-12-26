@@ -147,7 +147,8 @@ pub fn held(calls: &[String], full: bool) -> String {
     if calls.len() > shown {
         text += &format!("  and {} more, --full lists them\n", calls.len() - shown);
     }
-    text + "The app got an empty answer. If it needs the real one, add the host to `let_through`.\n"
+    text + "Each got an empty answer, as if it had worked. If the app needs the real one, add the host to \
+     `let_through`.\n"
 }
 
 /// Whether the short text leaves something out.

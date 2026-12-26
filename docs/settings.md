@@ -69,18 +69,21 @@ Your dev server can keep running. What it has written but not moved into the fil
 
 ## Calls to other services
 
-A check sends every request at least three times. In Node and Python, the app's calls to other computers on ports 80 and 443 go to backend checker instead, so nothing is paid or sent three times.
+A check sends every request at least three times. In Node and Python, the app's emails and its calls to other computers on ports 80 and 443 go to backend checker instead, so nothing is paid or sent three times.
 
 - `GET`, `HEAD` and `OPTIONS` go through to the service, since they only read.
 - Everything else is held back. The app gets a 200 with `{}`, or with nothing if it neither sends nor asks for JSON or a form.
+- Emails sent through a mail server (ports 25, 465, 587, 1025, 2465, 2525 and 2587) are taken and not sent, whatever the login. That includes a server on your own computer, such as Mailpit.
 - All of them are compared like database queries. If an edit changes the amount of a payment or drops a call, it's in the report, with the field that's different.
 - The calls that were held back are listed below the report.
+
+In an email, the subject, the sender, everyone it goes to and each line of the text are compared, and the name and size of the files. A line with a random link isn't, since it's different every time. The other lines still are.
 
 If the app needs the real answer, such as from a login service or a language model, add the host to `let_through`. Then its calls go through each time, and encrypted ones aren't compared.
 
 A certificate that's made for each check lets it read encrypted calls. Only the app in the check trusts it, through `NODE_EXTRA_CA_CERTS` in Node and the script from `PYTHONPATH` in Python. HTTP/2 and WebSockets aren't supported, so an app that insists on one of them gets an error unless the host is in `let_through`.
 
-Calls on other ports aren't held back, and neither are emails so far. The same goes for Python packages that connect with a C library, such as `pycurl` and `grpcio`, and for sockets that `gevent` has replaced.
+Calls on other ports aren't held back. The same goes for emails that go through a `sendmail` command, for Python packages that connect with a C library, such as `pycurl` and `grpcio`, and sockets that `gevent` has replaced.
 
 ## `[users]`
 
