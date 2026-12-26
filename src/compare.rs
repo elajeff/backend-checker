@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Duration;
 
 use crate::answers;
-use crate::log::{Moment, Statement, Transaction};
+use crate::log::{self, Moment, Statement, Transaction};
 use crate::run::Run;
 use crate::settings::Settings;
 use crate::values::{self, Values};
@@ -31,6 +31,8 @@ pub struct Difference {
     /// The text without values, and without positions in lists.
     pub what: String,
     pub text: String,
+    /// It's about a call to another service and not about a query.
+    pub is_call: bool,
 }
 
 /// A request and what it did differently.
@@ -68,6 +70,7 @@ impl Difference {
             what: format!("{place}{change}"),
             place,
             text,
+            is_call: false,
         }
     }
 
@@ -77,6 +80,7 @@ impl Difference {
             what: format!("{} {shape}", if count > 0 { "+" } else { "-" }),
             text: format!("{count:+}x {shape}"),
             place: shape,
+            is_call: false,
         }
     }
 
@@ -358,9 +362,13 @@ fn first_shape(transaction: &Transaction) -> Option<String> {
 /// Statements that were sent more or less often, or with other values.
 fn statements(old: &[Statement], new: &[Statement], values: &mut Values) -> Vec<Difference> {
     let mut sent = BTreeMap::<String, [Vec<Vec<String>>; 2]>::new();
+    let mut calls = HashSet::new();
     for (version, statements) in [old, new].into_iter().enumerate() {
         for statement in statements {
             if let Some(shape) = statement.shape() {
+                if statement.kind != log::Kind::Query {
+                    calls.insert(shape.clone());
+                }
                 sent.entry(shape).or_default()[version].push(statement.values());
             }
         }
@@ -368,10 +376,14 @@ fn statements(old: &[Statement], new: &[Statement], values: &mut Values) -> Vec<
     let mut found = Vec::new();
     for (shape, [old, new]) in sent {
         let count = new.len() as i32 - old.len() as i32;
+        let is_call = calls.contains(&shape);
         if count != 0 {
-            found.push(Difference::statements(count, shape));
+            found.push(Difference {
+                is_call,
+                ..Difference::statements(count, shape)
+            });
         } else {
-            found.extend(other_values(&shape, old, new, values));
+            found.extend(other_values(&shape, is_call, old, new, values));
         }
     }
     found
@@ -379,6 +391,7 @@ fn statements(old: &[Statement], new: &[Statement], values: &mut Values) -> Vec<
 
 fn other_values(
     shape: &str,
+    is_call: bool,
     old: Vec<Vec<String>>,
     mut new: Vec<Vec<String>>,
     values: &mut Values,
@@ -395,7 +408,30 @@ fn other_values(
         }
     }
     let mut found = Vec::new();
+    let mut add = |name: &str, what: &str, change: String| {
+        let difference = Difference {
+            text: format!("{change} in {shape}"),
+            place: format!("{name} in {shape}"),
+            what: format!("{what} in {shape}"),
+            kind: Kind::Value {
+                change,
+                statement: shape.into(),
+            },
+            is_call,
+        };
+        if !found.contains(&difference) {
+            found.push(difference);
+        }
+    };
     for (old, new) in left.iter().zip(&new) {
+        if is_call {
+            for field in answers::bodies(&old[0], &new[0], values) {
+                // With the position in a list, so one random item doesn't hide the others.
+                let name = field.text.split([':', ' ']).next().unwrap_or_default();
+                add(name, &field.what, field.text.clone());
+            }
+            continue;
+        }
         for index in 0..old.len().max(new.len()) {
             let value = |sent: &[String]| sent.get(index).cloned().unwrap_or("nothing".into());
             let (old, new) = (value(old), value(new));
@@ -404,18 +440,7 @@ fn other_values(
             }
             let name = format!("value {}", index + 1);
             let change = format!("{name}: {}", change(&old, &new)).replace('\n', "\\n");
-            let difference = Difference {
-                text: format!("{change} in {shape}"),
-                place: format!("{name} in {shape}"),
-                what: format!("{name} in {shape}"),
-                kind: Kind::Value {
-                    change,
-                    statement: shape.into(),
-                },
-            };
-            if !found.contains(&difference) {
-                found.push(difference);
-            }
+            add(&name, &name, change);
         }
     }
     found

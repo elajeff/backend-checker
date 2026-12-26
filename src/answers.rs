@@ -21,6 +21,13 @@ pub fn compare(old: &Answer, new: &Answer, values: &mut Values) -> Vec<Differenc
         return found;
     }
     headers(&old.headers, &new.headers, values, &mut found);
+    found.extend(bodies(&old.body, &new.body, values));
+    found
+}
+
+/// Field by field if both are JSON.
+pub fn bodies(old: &str, new: &str, values: &mut Values) -> Vec<Difference> {
+    let mut found = Vec::new();
     // In a fixed order, since equal changes are only grouped if they're listed the same way.
     let parsed = |body: &str| {
         serde_json::from_str(body).map(|mut body: Value| {
@@ -28,12 +35,12 @@ pub fn compare(old: &Answer, new: &Answer, values: &mut Values) -> Vec<Differenc
             body
         })
     };
-    match (parsed(&old.body), parsed(&new.body)) {
+    match (parsed(old), parsed(new)) {
         (Ok(old), Ok(new)) => json("", &old, &new, values, &mut found),
         _ => json(
             "",
-            &Value::String(old.body.clone()),
-            &Value::String(new.body.clone()),
+            &Value::String(old.into()),
+            &Value::String(new.into()),
             values,
             &mut found,
         ),

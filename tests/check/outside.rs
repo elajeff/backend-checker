@@ -56,7 +56,7 @@ fn holds_calls_to_other_services_back_and_compares_them() {
     let expected = "\
 GET /pay
   answer: \"200 {} 200{}\" -> \"200, {} 200{}\"
-  value 1: {\"amount\":\"100\",\"card\":\"c/1\",\"url\":\"/v1/payments/7\"} -> {\"amount\":\"900\",\"card\":\"c/1\",\"url\":\"/v1/payments/7\"} in POST https://pay.example/v1/payments/*
+  amount: \"100\" -> \"900\" in POST https://pay.example/v1/payments/*
 
 1 of 1 requests changed
 
@@ -106,7 +106,7 @@ fn holds_calls_back_in_python() {
     let start = format!("{} app.py", python());
     let project = project("outside-python", &start, "app.py", PYTHON_APP);
     project.write("app.py", &PYTHON_APP.replace("pay() + run", "run"));
-    let output = project.run(&["--full"]);
+    let output = project.check();
     let text = String::from_utf8(output.stdout).unwrap();
     let expected = "\
 GET /pay
