@@ -208,12 +208,12 @@ In Java, the JVM's debugger interface is turned on with `JAVA_TOOL_OPTIONS`, and
 
 ## Automatic checks
 
-`backend-checker auto on` adds a hook to the tools below if you have used them, and `auto off` removes it. Run `auto on` again after installing another tool.
+`backend-checker auto on` adds a hook to the tools below if you have used them, and `auto off` removes it. Run `auto on` again after installing another tool or a new version of this one.
 
 | Tool | File | Event |
 | --- | --- | --- |
-| Claude Code | `~/.claude/settings.json` | `Stop` |
-| Codex | `~/.codex/hooks.json` | `Stop` |
+| Claude Code | `~/.claude/settings.json` | `Stop`, `UserPromptSubmit` |
+| Codex | `~/.codex/hooks.json` | `Stop`, `UserPromptSubmit` |
 | Antigravity | `~/.gemini/config/hooks.json` | `Stop` |
 | Gemini CLI | `~/.gemini/settings.json` | `AfterAgent` |
 | Grok Build (desktop) | `~/.cursor/hooks.json` | `stop` |
@@ -224,6 +224,8 @@ In Java, the JVM's debugger interface is turned on with `JAVA_TOOL_OPTIONS`, and
 Grok Build was called Cursor and still uses that folder. Its terminal version, `grok`, ignores what a hook prints after an answer, so the AI there wouldn't hear about a change.
 
 - Each check compares with the files at the last automatic check, so an edit is reported once, even if it's committed right away. The first one compares with the last commit.
+- You get a line after every check, except when only tests or docs were edited. Codex and Gemini CLI print it themselves, the others have the AI say it.
+- `UserPromptSubmit` keeps your last 5 messages to the AI in `.git/backend-checker/asked.json`, at most 2000 characters of each, until the next check. The AI gets them with the changes, to tell which ones you asked for.
 - The files are saved as a commit under `refs/worktree/backend-checker`, which isn't on any branch and isn't pushed. Ignored files aren't in it.
 - Both versions run from checkouts in `.git/backend-checker`. Whatever they need from outside Git has to be in `share`.
 - If some edited lines didn't run, the AI is asked to add requests for up to 20 of them and to run the check once more. An edit that only touches `backend-checker.toml` doesn't start another check.

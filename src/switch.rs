@@ -27,6 +27,8 @@ struct Tool {
     /// Has the events in `file`.
     key: &'static str,
     event: &'static str,
+    /// When the user sends a message.
+    asked_event: Option<&'static str>,
     /// Hook files need a version, general settings files don't.
     version: bool,
 }
@@ -40,6 +42,7 @@ const TOOLS: [Tool; 6] = [
         file: "settings.json",
         key: "hooks",
         event: "Stop",
+        asked_event: Some("UserPromptSubmit"),
         version: false,
     },
     Tool {
@@ -50,6 +53,7 @@ const TOOLS: [Tool; 6] = [
         file: "hooks.json",
         key: "hooks",
         event: "Stop",
+        asked_event: Some("UserPromptSubmit"),
         version: false,
     },
     Tool {
@@ -61,6 +65,7 @@ const TOOLS: [Tool; 6] = [
         file: "settings.json",
         key: "hooks",
         event: "AfterAgent",
+        asked_event: None,
         version: false,
     },
     Tool {
@@ -72,6 +77,7 @@ const TOOLS: [Tool; 6] = [
         // Every hook has a name of its own there.
         key: "backend-checker",
         event: "Stop",
+        asked_event: None,
         version: false,
     },
     Tool {
@@ -84,6 +90,7 @@ const TOOLS: [Tool; 6] = [
         file: "hooks.json",
         key: "hooks",
         event: "stop",
+        asked_event: None,
         version: true,
     },
     Tool {
@@ -94,6 +101,7 @@ const TOOLS: [Tool; 6] = [
         file: "hooks/backend-checker.json",
         key: "hooks",
         event: "agentStop",
+        asked_event: None,
         version: true,
     },
 ];
@@ -191,8 +199,16 @@ impl Tool {
             .or_insert_with(|| json!({}))
             .as_object_mut()
             .with_context(|| format!("`{}` in {} isn't an object", self.key, file.display()))?;
-        self.replace_entry(hooks, add)
-            .with_context(|| format!("can't change {}", file.display()))?;
+        let mut change = |event, entry| {
+            self.replace_entry(hooks, event, entry)
+                .with_context(|| format!("can't change {}", file.display()))
+        };
+        change(self.event, add.then(|| self.entry()).transpose()?)?;
+        if let Some(event) = self.asked_event {
+            let entry = |command| json!({ "hooks": [{ "type": "command", "command": command }] });
+            let command = add.then(|| commands("auto-asked")).transpose()?;
+            change(event, command.map(|(posix, _)| entry(posix)))?;
+        }
         if hooks.is_empty() {
             settings.as_object_mut().unwrap().shift_remove(self.key);
         }
@@ -209,11 +225,16 @@ impl Tool {
         Ok(())
     }
 
-    fn replace_entry(&self, hooks: &mut Map<String, Value>, add: bool) -> Result<()> {
-        let entries = hooks.entry(self.event).or_insert_with(|| json!([]));
+    fn replace_entry(
+        &self,
+        hooks: &mut Map<String, Value>,
+        event: &str,
+        entry: Option<Value>,
+    ) -> Result<()> {
+        let entries = hooks.entry(event).or_insert_with(|| json!([]));
         let entries = entries
             .as_array_mut()
-            .with_context(|| format!("`{}.{}` isn't a list", self.key, self.event))?;
+            .with_context(|| format!("`{}.{event}` isn't a list", self.key))?;
         // Some tools have groups of hooks in the list, the others have the hooks themselves.
         entries.retain_mut(|entry| match entry.get_mut("hooks") {
             Some(Value::Array(group)) => {
@@ -222,11 +243,9 @@ impl Tool {
             }
             _ => !is_ours(entry),
         });
-        if add {
-            entries.push(self.entry()?);
-        }
+        entries.extend(entry);
         if entries.is_empty() {
-            hooks.shift_remove(self.event);
+            hooks.shift_remove(event);
         }
         Ok(())
     }
@@ -296,7 +315,8 @@ fn commands(args: &str) -> Result<(String, String)> {
 /// The path of the command changes when it's installed somewhere else.
 fn is_ours(hook: &Value) -> bool {
     let text = hook.to_string();
-    text.contains("backend-checker") && text.contains("auto-check")
+    let is_command = |name| text.contains(name);
+    is_command("backend-checker") && ["auto-check", "auto-asked"].into_iter().any(is_command)
 }
 
 fn read(file: &Path) -> Result<Value> {

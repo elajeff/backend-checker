@@ -38,6 +38,7 @@ HTTPServer(('127.0.0.1', int(os.environ['PORT'])), Handler).serve_forever()
 ",
     );
     project.write("notes.py", notes);
+    project.write(".git/info/exclude", "__pycache__");
     project.git("add .");
     project.git("-c user.name=test -c user.email=test@example.com commit --quiet -m python");
     project
