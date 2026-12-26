@@ -23,6 +23,7 @@ mod record;
 mod recording;
 mod report;
 mod requests;
+mod routes;
 mod run;
 mod settings;
 mod sql;
@@ -42,10 +43,12 @@ Usage: backend-checker [options]
        backend-checker accept [<request>...] [--all] [--note <why>] [--config <file>]
        backend-checker auto [on|off] [--here]
        backend-checker init
+       backend-checker requests [--config <file>]
        backend-checker settings
 
   init                write a settings file for the backend in this folder
   settings            print what can be in that file, and how to write requests
+  requests            write requests for the routes in the app's OpenAPI description
   record <port>       listen on the port your app normally uses and add the requests
                       it gets to the settings file
   find <commit>       go through the commits after this one and name the ones that
@@ -69,6 +72,7 @@ enum Command {
     Check,
     Find(String),
     Init,
+    Requests,
     Record(u16),
 }
 
@@ -110,6 +114,7 @@ fn run() -> Result<u8> {
                 println!("{}", include_str!("../docs/settings.md"));
                 return Ok(0);
             }
+            "requests" => command = Command::Requests,
             "find" => command = Command::Find(args.next().context("find needs a commit")?),
             "auto" => {
                 let (word, place) = (args.next(), args.next());
@@ -159,6 +164,7 @@ fn run() -> Result<u8> {
         Command::Check => check::check(&config, &against, full),
         Command::Find(since) => Ok(find::find(&config, &since, full)?.into()),
         Command::Init => init::init(&config).map(|()| 0),
+        Command::Requests => routes::add_requests(&config).map(|_| 0),
         Command::Record(port) => record::record(&config, port).map(|()| 0),
     }
 }

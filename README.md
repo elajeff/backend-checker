@@ -97,7 +97,16 @@ url = "postgresql://app:app@localhost:5432/app"
 
 `{port}`, `{db_port}` and `{db_name}` are filled in for each version. `init` knows Spring Boot, Django, FastAPI, Flask and Node projects with a start script. For anything else, or if your project does it another way, write the file yourself. Every setting is in [docs/settings.md](docs/settings.md).
 
-Then it needs some requests. Stop your dev server and record them on the port it normally uses:
+Then it needs some requests. If the app has an OpenAPI description and a database that was found, `init` writes the first ones itself, from the routes. FastAPI has one from the start, and Spring Boot, NestJS and Flask have packages for it. On a copy it signs up two users, creates something as the first one, reads and changes it, and tries the same as the second one. It only keeps requests that work, or that the second user isn't allowed to send. The other routes are listed with the answer they gave. This is how far that got in four projects:
+
+| Project | Requests | Users |
+| --- | --- | --- |
+| [FastAPI template](https://github.com/fastapi/full-stack-fastapi-template) | 22 | 2 |
+| [Petclinic REST](https://github.com/spring-petclinic/spring-petclinic-rest) (Spring Boot) | 39 | none, it has no login |
+| [microblog-api](https://github.com/miguelgrinberg/microblog-api) (Flask) | 36 | 2 |
+| [nestjs-boilerplate](https://github.com/brocoders/nestjs-boilerplate) | 8, the rest needs an admin or a real email | 2 |
+
+`backend-checker requests` does this later, if the settings file has no requests yet. Without such a description, or for more of them, stop your dev server and record some on the port it normally uses:
 
 ```sh
 backend-checker record 8000
@@ -339,6 +348,7 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 | `src/init.rs`, `src/init/database.rs` | Writing the first settings file, and finding the database for it |
 | `src/checkout.rs`, `src/app.rs`, `src/database.rs`, `src/sqlite.rs` | Checking out a version, starting an app, copying the database |
 | `src/record.rs`, `src/recording.rs` | Recording requests, and writing them as settings |
+| `src/routes.rs` | Writing the first requests from the app's OpenAPI description |
 | `src/requests.rs`, `src/run.rs` | Sending the requests to one version |
 | `src/proxy.rs`, `src/log.rs`, `src/parameters.rs`, `src/sql.rs` | Noting the SQL statements and the values in them |
 | `src/compare.rs`, `src/answers.rs` | Finding the requests that changed, and what's different in their answers |

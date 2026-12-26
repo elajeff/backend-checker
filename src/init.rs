@@ -12,6 +12,7 @@ use serde_json::Value;
 use crate::check::ONLY_ONE_STARTED;
 use crate::checkout::{self, git};
 use crate::edits::Lines;
+use crate::routes;
 use crate::run::Version;
 use crate::settings::{Database, Settings};
 
@@ -27,12 +28,16 @@ const SHARED: [&str; 6] = [
 
 /// Where FastAPI, springdoc, NestJS and APIFairy serve their descriptions. In NestJS it depends on
 /// the path of the documentation, which is `api` or `docs` in most projects.
-const OPENAPI: [&str; 5] = [
+const OPENAPI: [&str; 9] = [
     "/openapi.json",
     "/v3/api-docs",
     "/api-json",
     "/docs-json",
     "/apispec.json",
+    "/api/openapi.json",
+    "/api/v1/openapi.json",
+    "/api/docs-json",
+    "/api/schema/?format=json",
 ];
 
 /// Names for the port of a Node app. The others in a `.env` file, such as `MAIL_PORT`, belong to
@@ -208,20 +213,27 @@ three times in every check, so use a test account:
             config.display()
         )
     })?;
+    println!("It does. The settings are in {}.\n", config.display());
+    let mut next = "Next, add some requests.";
+    // Without a copy of the database they'd change the one the app uses.
+    if found.openapi.is_some() && found.database.is_some() {
+        println!("Trying the routes the app describes, to write the first requests.");
+        match routes::add_requests(&config) {
+            Ok(0) => {}
+            Ok(_) => next = "\nLook through them, and add what's missing.",
+            Err(error) => println!("That didn't work: {error:#}\n"),
+        }
+    }
     println!(
         "\
-It does. The settings are in {}.
-
-Next, add some requests. Stop your dev server, run this with the port it uses, click through your \
-app and press Enter:
+{next} Stop your dev server, run this with the port it uses, click through your app and press Enter:
 
   backend-checker record <port>
 
 Or ask your AI to write them. `backend-checker settings` tells it how.
 
 Then run `backend-checker` after an edit, or `backend-checker auto on` to have it run after every \
-AI edit.",
-        config.display()
+AI edit."
     );
     Ok(())
 }

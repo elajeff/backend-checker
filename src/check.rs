@@ -159,8 +159,9 @@ pub fn compare_versions(
 ) -> Result<Comparison> {
     if settings.requests.is_empty() {
         bail!(
-            "the settings file has no requests yet. Record some with `backend-checker record <port>`, \
-             or write them yourself. `backend-checker settings` says how"
+            "the settings file has no requests yet. `backend-checker requests` writes some from the \
+             app's OpenAPI description, `backend-checker record <port>` records them, and \
+             `backend-checker settings` says how to write them yourself"
         );
     }
     let [old_folder, new_folder] = folders;
