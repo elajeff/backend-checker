@@ -47,13 +47,47 @@ Once the file is complete, change something a request returns and run a check. I
 | Key | Meaning |
 | --- | --- |
 | `url` | The PostgreSQL database to copy, such as `postgresql://app:app@127.0.0.1:5432/app` |
+| `copy_to` | The PostgreSQL server for the copies, if `url` is on another one, such as `postgresql://postgres:postgres@127.0.0.1:55432` |
 | `file` | The SQLite file to copy instead, such as `db.sqlite3`. Relative to `folder` |
 
 ### PostgreSQL
 
-The user in `url` has to be allowed to create databases, and there has to be a database called `postgres` on the server. The copies are dropped after the run. If something is connected to the database, `pg_dump` and `psql` have to be on your `PATH`, unless PostgreSQL runs in Docker. The server has to be on this machine.
+The user in `url` has to be allowed to create databases, and there has to be a database called `postgres` on the server. The copies are dropped after the run. If something is connected to the database, `pg_dump` and `psql` have to be on your `PATH`, unless PostgreSQL runs in Docker.
 
 The app has to connect with `{db_port}`, which goes through the proxy. Encryption has to be off or optional. If the driver insists on it, add `sslmode=disable` to its URL.
+
+### PostgreSQL on another machine
+
+Nothing is ever created next to a database that runs somewhere else, such as on Supabase, Neon or RDS. `pg_dump` reads it, and the copies go to a server on this machine:
+
+```toml
+[app.env]
+DATABASE_URL = "postgresql://postgres:postgres@127.0.0.1:{db_port}/{db_name}"
+
+[database]
+url = "postgresql://app:secret@db.example.com:5432/app"
+copy_to = "postgresql://postgres:postgres@127.0.0.1:55432"
+```
+
+```sh
+docker run -d -e POSTGRES_PASSWORD=postgres -p 127.0.0.1:55432:5432 postgres:18
+```
+
+It has to be at least as new as the original and needs the same extensions. The app signs in to the copy with the login of `copy_to`. If the owners of the original don't exist there, everything in the copy belongs to that login. The whole database is read before every check, so use one with test data.
+
+`init` writes this if the address in `.env` isn't on this machine.
+
+### Supabase
+
+An online Supabase database only fits into Supabase's own server, because of its logins and extensions. `supabase start` runs one, and then this is the place for the copies:
+
+```toml
+copy_to = "postgresql://supabase_admin:postgres@127.0.0.1:54322"
+```
+
+If you develop against the local one anyway, use `supabase_admin` instead of `postgres` in `url`, with the same password. `postgres` isn't allowed to copy everything. The app can keep signing in as `postgres`, so its row level security works as usual.
+
+For the online one use the direct connection or the session pooler on port 5432. The direct one only has an IPv6 address, which Docker often can't reach.
 
 ### SQLite
 

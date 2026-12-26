@@ -79,6 +79,50 @@ Add --full to see every change.
     assert!(postgres.query(copies, &[]).unwrap().is_empty());
 }
 
+/// The structure, every row and where the sequences are.
+fn content(database: &mut Client) -> String {
+    let content = "SELECT database_to_xml(true, false, '')::text || (SELECT json_agg(s) FROM pg_sequences s)::text";
+    database.query_one(content, &[]).unwrap().get(0)
+}
+
+#[test]
+#[ignore = "needs TEST_DATABASE_URL in Docker"]
+fn only_reads_the_original() {
+    let routes = r#"{
+        "GET /health": { "status": 200 },
+        "POST /notes": { "status": 201, "sql": ["INSERT INTO notes (title) VALUES ('b')"] },
+        "DELETE /notes": { "status": 204, "sql": ["DELETE FROM notes"] }
+    }"#;
+    let requests = "[[request]]\nsend = \"POST /notes\"\n[[request]]\nsend = \"DELETE /notes\"\n";
+    let project = Project::new("original", requests, routes);
+    let mut postgres = add_database(&project, "bc_original");
+    let server = std::env::var("TEST_DATABASE_URL").unwrap();
+    let mut original = Client::connect(&format!("{server}/bc_original"), NoTls).unwrap();
+    let setup = "CREATE ROLE bc_reader; GRANT SELECT ON notes TO bc_reader; \
+                 INSERT INTO notes (title) VALUES ('a')";
+    original.batch_execute(setup).unwrap();
+    let before = content(&mut original);
+    let settings = fs::read_to_string(project.0.join("backend-checker.toml")).unwrap();
+    // The container reaches its own port under this name too, but it isn't a name of this machine.
+    let (login, port) = server.rsplit_once('@').unwrap();
+    let port = std::env::var("ONLINE_PORT").unwrap_or(port.rsplit(':').next().unwrap().into());
+    let online = format!("{login}@host.docker.internal:{port}/bc_original");
+    let online = format!("url = \"{online}\"\ncopy_to = \"{server}\"");
+    let local = format!("url = \"{server}/bc_original\"");
+    for settings in [&settings, &settings.replace(&local, &online)] {
+        project.write("backend-checker.toml", settings);
+        let output = project.check();
+        let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+        assert_eq!(text, "0 of 2 requests changed\n");
+        assert_eq!(content(&mut original), before);
+    }
+    drop(original);
+    let clean = "DROP DATABASE bc_original WITH (FORCE); DROP ROLE bc_reader";
+    for command in clean.split("; ") {
+        postgres.batch_execute(command).unwrap();
+    }
+}
+
 #[test]
 #[ignore = "needs TEST_DATABASE_URL"]
 fn copies_the_database_before_a_dev_server_is_back() {

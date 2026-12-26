@@ -3,12 +3,19 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::path::Path;
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 use regex::Regex;
 
 use crate::checkout::git;
 use crate::requests::percent_encode;
 use crate::settings::Database as Place;
+
+/// Where `init` puts the copies of an online database. Only the server that `supabase start` runs
+/// has the logins and extensions of an online one from Supabase.
+pub const PLAIN: &str = "postgresql://postgres:postgres@127.0.0.1:55432";
+pub const SUPABASE: &str = "postgresql://supabase_admin:postgres@127.0.0.1:54322";
+/// How the app signs in to both.
+const COPY_LOGIN: (&str, &str) = ("postgres", "postgres");
 
 /// The project's database, and the variables that point the app to its copy.
 pub struct Database {
@@ -35,11 +42,9 @@ pub fn variables(folder: &Path, above: &[String]) -> Variables {
 /// Looks in the files the app reads the address from.
 pub fn find(folder: &Path, above: &[String]) -> Result<Option<Database>> {
     let variables = variables(folder, above);
-    if let Some(database) = in_one_variable(&variables)? {
-        return Ok(Some(database));
-    }
-    if let Some(database) = in_several_variables(&variables)? {
-        return Ok(Some(database));
+    let database = in_one_variable(&variables).or_else(|| in_several_variables(&variables));
+    if database.is_some() {
+        return Ok(database);
     }
     if let Some(database) = in_spring_settings(folder, &variables)? {
         return Ok(Some(database));
@@ -47,23 +52,25 @@ pub fn find(folder: &Path, above: &[String]) -> Result<Option<Database>> {
     in_sqlite_file(folder, &variables)
 }
 
-fn in_one_variable(variables: &Variables) -> Result<Option<Database>> {
+fn in_one_variable(variables: &Variables) -> Option<Database> {
     let mut found = variables
         .iter()
         .filter_map(|(name, value)| Some((name, Address::from_url(value)?)));
-    let Some((name, address)) = found.next() else {
-        return Ok(None);
+    let (name, address) = found.next()?;
+    let (scheme, options) = (&address.scheme, address.options_of_copy());
+    let user = match address.is_online() {
+        true => login(COPY_LOGIN.0, COPY_LOGIN.1),
+        false => address.user.clone(),
     };
-    let (scheme, user, options) = (&address.scheme, &address.user, &address.options);
     let copy = format!("{scheme}{user}127.0.0.1:{{db_port}}/{{db_name}}{options}");
-    Ok(Some(Database {
-        place: Place::Url(address.url(name)?),
+    Some(Database {
         env: [(name.clone(), copy)].into(),
-    }))
+        place: address.place(),
+    })
 }
 
 /// One for each part, such as `DB_HOST` and `DB_PORT`.
-fn in_several_variables(variables: &Variables) -> Result<Option<Database>> {
+fn in_several_variables(variables: &Variables) -> Option<Database> {
     for start in ["DB_", "DATABASE_", "POSTGRES_", "PG"] {
         let find = |ends: &[&str]| {
             let mut names = ends.iter().map(|end| format!("{start}{end}"));
@@ -78,27 +85,41 @@ fn in_several_variables(variables: &Variables) -> Result<Option<Database>> {
         if port == "3306" {
             continue;
         }
-        let part = |ends: &[&str]| find(ends).map(|(value, _)| value);
-        let user = part(&["USER", "USERNAME"]).unwrap_or("postgres".into());
-        let password = part(&["PASSWORD", "PASS"]).unwrap_or_default();
+        let (host, user) = (find(&["HOST", "SERVER"]), find(&["USER", "USERNAME"]));
+        let password = find(&["PASSWORD", "PASS"]);
+        let value = |part: &Option<(String, String)>, default: &str| {
+            let value = part.as_ref().map(|(value, _)| value.clone());
+            value.unwrap_or(default.into())
+        };
         let address = Address {
             scheme: "postgresql://".into(),
-            user: login(&user, &password),
-            host: part(&["HOST", "SERVER"]).unwrap_or("localhost".into()),
+            user: login(&value(&user, "postgres"), &value(&password, "")),
+            host: value(&host, "localhost"),
             port: format!(":{port}"),
             database,
             options: String::new(),
         };
-        return Ok(Some(Database {
-            place: Place::Url(address.url(&port_name)?),
-            env: [
-                (port_name, "{db_port}".into()),
-                (database_name, "{db_name}".into()),
-            ]
-            .into(),
-        }));
+        let mut env = Variables::from([
+            (port_name, "{db_port}".into()),
+            (database_name, "{db_name}".into()),
+        ]);
+        if address.is_online() {
+            let copy = [
+                (host, "127.0.0.1"),
+                (user, COPY_LOGIN.0),
+                (password, COPY_LOGIN.1),
+            ];
+            let named = copy
+                .into_iter()
+                .filter_map(|(part, value)| Some((part?.1, value.into())));
+            env.extend(named);
+        }
+        return Some(Database {
+            place: address.place(),
+            env,
+        });
     }
-    Ok(None)
+    None
 }
 
 fn in_spring_settings(folder: &Path, variables: &Variables) -> Result<Option<Database>> {
@@ -121,11 +142,16 @@ fn in_spring_settings(folder: &Path, variables: &Variables) -> Result<Option<Dat
             continue;
         }
         if let Some(address) = spring_address(text, variables) {
-            let options = &address.options;
+            let options = address.options_of_copy();
             let copy = format!("jdbc:postgresql://127.0.0.1:{{db_port}}/{{db_name}}{options}");
+            let mut env = Variables::from([("SPRING_DATASOURCE_URL".into(), copy)]);
+            if address.is_online() {
+                env.insert("SPRING_DATASOURCE_USERNAME".into(), COPY_LOGIN.0.into());
+                env.insert("SPRING_DATASOURCE_PASSWORD".into(), COPY_LOGIN.1.into());
+            }
             return Ok(Some(Database {
-                place: Place::Url(address.url(file)?),
-                env: [("SPRING_DATASOURCE_URL".into(), copy)].into(),
+                place: address.place(),
+                env,
             }));
         }
     }
@@ -175,7 +201,10 @@ fn in_sqlite_file(folder: &Path, variables: &Variables) -> Result<Option<Databas
         return Ok(None);
     }
     Ok(Some(Database {
-        place: Place::File(file.into()),
+        place: Place {
+            file: Some(file.into()),
+            ..Place::default()
+        },
         env,
     }))
 }
@@ -230,8 +259,23 @@ impl Address {
         })
     }
 
-    /// `place` is where the address comes from.
-    fn url(&self, place: &str) -> Result<String> {
+    fn is_online(&self) -> bool {
+        !["localhost", "127.0.0.1", ""].contains(&self.host.as_str())
+    }
+
+    /// Without the ones about encryption, which a check can't offer the app.
+    fn options_of_copy(&self) -> String {
+        let options = self.options.trim_start_matches('?').split('&');
+        let is_encryption =
+            |option: &&str| option.starts_with("ssl") || option.starts_with("channel_binding");
+        let options: Vec<_> = options.filter(|option| !is_encryption(option)).collect();
+        match options.join("&") {
+            options if options.is_empty() => options,
+            options => format!("?{options}"),
+        }
+    }
+
+    fn place(&self) -> Place {
         let Self {
             user,
             host,
@@ -239,12 +283,25 @@ impl Address {
             database,
             ..
         } = self;
-        if !["localhost", "127.0.0.1"].contains(&host.as_str()) {
-            bail!(
-                "the database in {place} runs on {host}, and backend-checker needs one on this machine"
-            );
+        let is_supabase = [".supabase.co", ".supabase.com"]
+            .iter()
+            .any(|end| host.ends_with(end));
+        // `pg_dump` needs a connection of its own, and on 6543 Supabase lends them out by transaction.
+        let port = match port.as_str() {
+            ":6543" if is_supabase => ":5432",
+            port => port,
+        };
+        // In Supabase on this machine `postgres` isn't allowed to copy everything.
+        let user = match user.strip_prefix("postgres:") {
+            Some(password) if port == ":54322" => format!("supabase_admin:{password}"),
+            _ => user.clone(),
+        };
+        let copy_to = if is_supabase { SUPABASE } else { PLAIN };
+        Place {
+            url: Some(format!("postgresql://{user}{host}{port}/{database}")),
+            copy_to: self.is_online().then(|| copy_to.into()),
+            file: None,
         }
-        Ok(format!("postgresql://{user}{host}{port}/{database}"))
     }
 }
 
@@ -317,13 +374,28 @@ mod tests {
         let text = "export PASSWORD='a#b' # local\nDATABASE_URL=\"postgresql+psycopg://app:${PASSWORD}@localhost/shop?schema=public\"\n";
         let address = Address::from_url(&read_env(text)["DATABASE_URL"]).unwrap();
         assert_eq!(
-            address.url(".env").unwrap(),
+            address.place().url.unwrap(),
             "postgresql://app:a#b@localhost/shop"
         );
         assert_eq!(address.options, "?schema=public");
-        let shared = Address::from_url("postgres://app@db.example.com:5432/shop").unwrap();
-        assert!(shared.url(".env").is_err());
         assert!(Address::from_url("mysql://app@localhost/shop").is_none());
+    }
+
+    #[test]
+    fn copies_an_online_database_to_this_machine() {
+        let text = "DB_HOST=aws-0-eu.pooler.supabase.com\nDB_PORT=6543\nDB_USER=postgres.abc\nDB_PASSWORD=x\nDB_NAME=postgres\n";
+        let database = in_several_variables(&read_env(text)).unwrap();
+        let url = "postgresql://postgres.abc:x@aws-0-eu.pooler.supabase.com:5432/postgres";
+        assert_eq!(database.place.url.unwrap(), url);
+        assert_eq!(database.place.copy_to.unwrap(), SUPABASE);
+        let env = "DB_HOST=127.0.0.1\nDB_PORT={db_port}\nDB_USER=postgres\nDB_PASSWORD=postgres\nDB_NAME={db_name}\n";
+        assert_eq!(database.env, read_env(env));
+
+        let text = "DATABASE_URL=postgresql://o:x@ep-a.neon.tech/shop?sslmode=require&connect_timeout=5&channel_binding=require\n";
+        let database = in_one_variable(&read_env(text)).unwrap();
+        assert_eq!(database.place.copy_to.unwrap(), PLAIN);
+        let copy = "postgresql://postgres:postgres@127.0.0.1:{db_port}/{db_name}?connect_timeout=5";
+        assert_eq!(database.env["DATABASE_URL"], copy);
     }
 
     #[test]
@@ -332,7 +404,7 @@ mod tests {
         let yaml = "spring:\n  datasource:\n    url: \"jdbc:postgresql://localhost:5433/shop\"\n    username: app\n    password: p@ss\n";
         for text in [properties, yaml] {
             let address = spring_address(text, &Variables::new()).unwrap();
-            let url = address.url("the settings").unwrap();
+            let url = address.place().url.unwrap();
             assert_eq!(url, "postgresql://app:p%40ss@localhost:5433/shop");
         }
     }
