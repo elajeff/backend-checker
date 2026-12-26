@@ -68,6 +68,31 @@ Each got an empty answer, as if it had worked. If the app needs the real one, ad
     assert!(text.starts_with(expected), "{text}");
 }
 
+/// Nodemailer logs in if the server takes a login, and fails if there's none in the settings. That's
+/// normal with a mail server on the same computer.
+#[test]
+#[ignore = "needs Node"]
+fn offers_node_no_login_for_emails() {
+    let app = "\
+const net = require('net');
+require('http').createServer((request, response) => {
+  if (request.url === '/health') return response.end();
+  const client = net.connect(1025, 'localhost', () => client.write('EHLO app\\r\\n'));
+  let text = '';
+  client.on('data', (part) => {
+    text += part;
+    if (!text.includes('250 ')) return;
+    response.statusCode = text.includes('AUTH') ? 500 : 200;
+    client.end(() => response.end());
+  });
+}).listen(process.env.PORT);
+";
+    let project = project("outside-login", "node app.js", "app.js", app);
+    let output = project.check();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(text, "0 of 1 requests changed\n");
+}
+
 /// Nothing on the internet has this address, so a call that isn't held back gets no answer.
 const PYTHON_APP: &str = "\
 import asyncio, http.client, os, socket, ssl
