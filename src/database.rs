@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use std::thread;
 
 use anyhow::{Context, Result, bail};
-use postgres::config::Host;
+use postgres::config::{Host, SslMode};
 use postgres::{Client, Config, NoTls};
 
 use crate::sqlite;
@@ -32,20 +32,23 @@ pub struct Server {
 }
 
 impl Server {
-    pub fn open(url: &str, project: &Path) -> Result<Self> {
-        let mut server: Config = url.parse().context("can't use the database url")?;
-        let name = server
+    /// The copies are made on the server of `copy_to`, or next to the original.
+    pub fn open(url: &str, copy_to: Option<&str>, project: &Path) -> Result<Self> {
+        let original: Config = url.parse().context("can't use the database url")?;
+        let name = original
             .get_dbname()
             .context("the database url has no database name")?
             .to_string();
-        let local = |host: &Host| match host {
-            Host::Tcp(name) => ["localhost", "127.0.0.1", "::1"].contains(&name.as_str()),
-            #[cfg(unix)]
-            Host::Unix(_) => false,
+        let mut server: Config = match copy_to {
+            Some(url) => url.parse().context("can't use copy_to")?,
+            None => original.clone(),
         };
-        if !server.get_hosts().iter().all(local) {
+        if !is_local(&server) {
             bail!(
-                "the database has to run on this machine, so a shared one can't be hit by accident"
+                "\
+the database runs on another machine, and the copies need a PostgreSQL on this one. Add its address \
+to [database], such as `copy_to = \"postgresql://postgres:postgres@localhost:5432\"`. The original \
+is only read"
             );
         }
         server.dbname("postgres");
@@ -56,15 +59,16 @@ impl Server {
         let mut id = DefaultHasher::new();
         project.hash(&mut id);
         let id = id.finish();
-        let connections = "SELECT count(*) FROM pg_stat_activity WHERE datname = $1 AND backend_type = 'client backend'";
-        let connections: i64 = connect(&server)?.query_one(connections, &[&name])?.get(0);
         let copy = |template| DatabaseCopy::create(&server, copy_name(&name, "data", id), template);
-        let data = if connections == 0 {
+        let data = if copy_to.is_some() {
+            dump_to_other_server(&original, &name, &server, || copy("template0"))
+                .with_context(|| format!("can't copy {name}"))?
+        } else if is_unused(&server, &name)? {
             copy(&name).with_context(|| format!("can't copy {name}"))?
         } else {
             // Postgres can't use it as a template while something is connected to it.
             let copy = copy("template0")?;
-            dump(&server, &name, &copy.name)
+            dump(&server, &name, &server, &copy.name, &[])
                 .with_context(|| format!("can't copy {name} while something is connected to it"))?;
             copy
         };
@@ -109,55 +113,121 @@ fn copy_name(name: &str, version: &str, id: u64) -> String {
     format!("{name}_backend_checker_{version}_{id:x}")
 }
 
-/// Copies the tables and rows of the database `from` into the empty one `into`.
-fn dump(server: &Config, from: &str, into: &str) -> Result<()> {
-    // `pg_dump` can't be older than the server, and the one next to the server never is.
-    let port = port(server).to_string();
-    let filter = format!("publish={port}");
-    let containers = Command::new("docker")
-        .args(["ps", "--filter", &filter, "--format", "{{.ID}}"])
-        .output();
-    let containers = containers.map(|output| String::from_utf8_lossy(&output.stdout).into());
-    let containers: String = containers.unwrap_or_default();
-    let password = server.get_password().unwrap_or_default();
-    let password = String::from_utf8_lossy(password);
-    let program = |name: &str| {
-        let mut command = match containers.lines().next() {
-            Some(id) => {
-                let mut docker = Command::new("docker");
-                docker.args(["exec", "-i", "-e", "PGPASSWORD", id, name]);
-                docker
-            }
-            None => {
-                let mut command = Command::new(name);
-                command.args(["-h", "127.0.0.1", "-p", &port]);
-                command
-            }
-        };
-        command.args(["-U", server.get_user().unwrap_or("postgres")]);
-        command.env("PGPASSWORD", &*password);
-        command
-    };
+fn is_local(server: &Config) -> bool {
+    server.get_hosts().iter().all(|host| match host {
+        Host::Tcp(name) => ["localhost", "127.0.0.1", "::1"].contains(&name.as_str()),
+        #[cfg(unix)]
+        Host::Unix(_) => false,
+    })
+}
 
-    let mut dump = program("pg_dump")
-        .arg(from)
+fn is_unused(server: &Config, name: &str) -> Result<bool> {
+    let connections = "SELECT count(*) FROM pg_stat_activity WHERE datname = $1 AND backend_type = 'client backend'";
+    let connections: i64 = connect(server)?.query_one(connections, &[&name])?.get(0);
+    Ok(connections == 0)
+}
+
+/// The owners and their rights only exist on the other server if it has the same logins, as two
+/// from Supabase do. Without them everything belongs to the login of the copy.
+fn dump_to_other_server(
+    original: &Config,
+    name: &str,
+    server: &Config,
+    create: impl Fn() -> Result<DatabaseCopy>,
+) -> Result<DatabaseCopy> {
+    let copy = create()?;
+    if dump(original, name, server, &copy.name, &[]).is_ok() {
+        return Ok(copy);
+    }
+    // The next one has the same name.
+    drop(copy);
+    let copy = create()?;
+    let without_owners = ["--no-owner", "--no-privileges"];
+    dump(original, name, server, &copy.name, &without_owners)?;
+    Ok(copy)
+}
+
+/// Copies the tables and rows of the database `name` into the empty one `into`.
+fn dump(
+    original: &Config,
+    name: &str,
+    server: &Config,
+    into: &str,
+    options: &[&str],
+) -> Result<()> {
+    // `pg_dump` can't be older than the server, and the one next to the server never is.
+    let near = if is_local(original) { original } else { server };
+    let mut dump = program("pg_dump", near, original)
+        .args(options)
+        .arg(name)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .context("can't run pg_dump")?;
-    let restore = program("psql")
+    let restore = program("psql", server, server)
         .args(["-X", "-q", "-v", "ON_ERROR_STOP=1", into])
         .stdin(dump.stdout.take().unwrap())
         .output()
         .context("can't run psql")?;
-    for (name, output) in [("pg_dump", dump.wait_with_output()?), ("psql", restore)] {
+    let dump = dump.wait_with_output()?;
+    // If one stops, the other one only says that the connection is gone.
+    for (name, output) in [("psql", restore), ("pg_dump", dump)] {
+        let text = String::from_utf8_lossy(&output.stderr);
+        let text = text
+            .lines()
+            .find(|line| line.to_lowercase().contains("error"));
         if !output.status.success() {
-            let text = String::from_utf8_lossy(&output.stderr);
-            bail!("{name} failed: {}", text.trim());
+            bail!("{name} failed: {}", text.unwrap_or("it gave no reason"));
         }
     }
     Ok(())
+}
+
+/// Runs in the container of the server `near` if it has one, and connects to `server`.
+fn program(name: &str, near: &Config, server: &Config) -> Command {
+    let filter = format!("publish={}", port(near));
+    let containers = Command::new("docker")
+        .args(["ps", "--filter", &filter, "--format", "{{.ID}}"])
+        .output();
+    let containers = containers.map(|output| String::from_utf8_lossy(&output.stdout).into());
+    let containers: String = containers.unwrap_or_default();
+    let container = containers.lines().next();
+    let mut command = match container {
+        Some(id) => {
+            let mut docker = Command::new("docker");
+            docker.args([
+                "exec",
+                "-i",
+                "-e",
+                "PGPASSWORD",
+                "-e",
+                "PGSSLMODE",
+                id,
+                name,
+            ]);
+            docker
+        }
+        None => Command::new(name),
+    };
+    let host = match server.get_hosts().first() {
+        Some(Host::Tcp(name)) if !is_local(server) => name,
+        _ => "127.0.0.1",
+    };
+    // Inside its own container a server has another port.
+    if container.is_none() || !is_local(server) {
+        command.args(["-h", host, "-p", &port(server).to_string()]);
+    }
+    command.args(["-U", server.get_user().unwrap_or("postgres")]);
+    let password = server.get_password().unwrap_or_default();
+    command.env("PGPASSWORD", &*String::from_utf8_lossy(password));
+    let mode = match server.get_ssl_mode() {
+        SslMode::Require => "require",
+        SslMode::Disable => "disable",
+        _ => "prefer",
+    };
+    command.env("PGSSLMODE", mode);
+    command
 }
 
 /// A copy of the project's database. Dropping it deletes the copy.

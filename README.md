@@ -32,7 +32,7 @@ Ria and Ola can now delete each other's comments. None of that project's own tes
 ## What it does
 
 - Checks out the last commit next to your files, then builds and starts both. `--against <commit>` compares with another one.
-- Gives each version its own copy of your database. The original is only read.
+- Gives each version its own copy of your database. The original is only read, and [an online one](docs/settings.md#postgresql-on-another-machine) is copied to your machine.
 - Sends the requests from your settings file, as different users if you want. It can record them while you use the app.
 - Compares the status, the headers, every JSON field and the SQL each request ran, with the values in it. A small proxy in front of PostgreSQL notes the statements, and Python tells which ones SQLite gets, so the app needs no plugin.
 - Holds back emails and calls that change something at another service, and compares them like the rest. The app gets an empty answer, as if it had worked. This works in Java, Node and Python.
@@ -258,7 +258,7 @@ cargo test                       # without a database
 cargo test -- --include-ignored  # also the ones that need a database, Python or Java
 ```
 
-The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test@127.0.0.1:5432`. They create and drop databases there, so use a throwaway server. GitHub Actions runs the tests on Linux and Windows, and the database tests on Linux.
+The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test@127.0.0.1:5432`. They create and drop databases there, so use a throwaway server. GitHub Actions runs the tests on Linux and Windows, and the database tests on Linux with PostgreSQL 14 to 18, with Supabase's image, and with PgBouncer in front of the original.
 
 ## Project layout
 

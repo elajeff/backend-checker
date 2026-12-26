@@ -16,7 +16,7 @@ use crate::progress;
 use crate::proxy::Proxy;
 use crate::report;
 use crate::requests::{Answer, Session};
-use crate::settings::{Database, Request, Settings};
+use crate::settings::{Request, Settings};
 use crate::sqlite::Copy;
 
 /// Some apps still send statements after they've answered. They belong to that request, so the next
@@ -222,7 +222,8 @@ impl<'a> Version<'a> {
     pub fn stop(self) -> Result<Run> {
         let mut run = self.run;
         drop(self.app);
-        let is_sqlite = matches!(self.settings.database, Some(Database::File(_)));
+        let is_sqlite =
+            matches!(&self.settings.database, Some(database) if database.file.is_some());
         if is_sqlite && !self.settings.app.uses("{db_file}") && !self.follower.noted("opened") {
             bail!("the app never opened its copy of the database");
         }

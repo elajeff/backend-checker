@@ -24,13 +24,15 @@ pub struct Settings {
 }
 
 /// The database to copy for each version. The original is only read.
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Database {
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Database {
     /// Of a Postgres database.
-    Url(String),
+    pub url: Option<String>,
+    /// The Postgres server that gets the copies, if it's another one.
+    pub copy_to: Option<String>,
     /// Of SQLite, relative to the folder of the app.
-    File(PathBuf),
+    pub file: Option<PathBuf>,
 }
 
 /// How to start the backend. `start` and `env` can contain `{port}`, the port it has to listen
@@ -138,13 +140,17 @@ impl App {
 impl Settings {
     /// Has to live longer than the copies made from it.
     pub fn open_database(&self, project: &Path) -> Result<Option<Source>> {
-        Ok(match &self.database {
-            Some(Database::Url(url)) => {
-                Some(Source::Postgres(Box::new(Server::open(url, project)?)))
+        let Some(database) = &self.database else {
+            return Ok(None);
+        };
+        Ok(Some(match (&database.url, &database.file) {
+            (Some(url), None) => {
+                let copy_to = database.copy_to.as_deref();
+                Source::Postgres(Box::new(Server::open(url, copy_to, project)?))
             }
-            Some(Database::File(path)) => Some(Source::Sqlite(sqlite::File::open(path, project)?)),
-            None => None,
-        })
+            (None, Some(path)) => Source::Sqlite(sqlite::File::open(path, project)?),
+            _ => bail!("[database] needs either `url` or `file`"),
+        }))
     }
 
     pub fn load(path: &Path) -> Result<Self> {
@@ -158,7 +164,8 @@ impl Settings {
             fs::read_to_string(path).with_context(|| format!("can't read {}", path.display()))?;
         let settings: Self =
             toml::from_str(&text).with_context(|| format!("can't use {}", path.display()))?;
-        let is_postgres = matches!(settings.database, Some(Database::Url(_)));
+        let database = settings.database.as_ref();
+        let is_postgres = database.is_some_and(|database| database.url.is_some());
         if is_postgres && !(settings.app.uses("{db_port}") && settings.app.uses("{db_name}")) {
             // The app would connect to its usual database, and the requests would change it.
             bail!("`start` or `env` has to pass {{db_port}} and {{db_name}} to the app");

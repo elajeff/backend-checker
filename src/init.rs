@@ -121,11 +121,34 @@ pub fn init(config: &Path) -> Result<()> {
 
     println!("Found {}.", found.kind);
     match &found.database {
-        Some(Database::Url(url)) => println!(
-            "Found the database {}.",
-            url.rsplit('/').next().unwrap_or_default()
-        ),
-        Some(Database::File(file)) => println!("Found the database {}.", file.display()),
+        Some(Database {
+            file: Some(file), ..
+        }) => {
+            println!("Found the database {}.", file.display());
+        }
+        Some(Database { url, copy_to, .. }) => {
+            let url = url.as_deref().unwrap_or_default();
+            println!(
+                "Found the database {}.",
+                url.rsplit('/').next().unwrap_or_default()
+            );
+            if let Some(copy_to) = copy_to {
+                let start = match copy_to == database::SUPABASE {
+                    true => "supabase start",
+                    false => {
+                        "docker run -d -e POSTGRES_PASSWORD=postgres -p 127.0.0.1:55432:5432 postgres:18"
+                    }
+                };
+                println!(
+                    "\
+It's online. A check only reads it, with pg_dump, and puts the copies into a PostgreSQL on this \
+machine. If that isn't running yet, start it with this, or put another one into `copy_to`:
+
+  {start}
+"
+                );
+            }
+        }
         None if let Some(file) = database::reads_url(folder) => println!(
             "\
 {file} reads DATABASE_URL, but no .env file has it. Until the copy gets its own database, requests \
@@ -483,14 +506,20 @@ impl Found {
         for (name, value) in &self.env {
             text += &format!("{name} = {}\n", quoted(value));
         }
-        let database = match &self.database {
-            Some(Database::Url(url)) => format!("\n[database]\nurl = {}\n", quoted(url)),
-            Some(Database::File(file)) => {
-                format!("\n[database]\nfile = {}\n", quoted(&file.to_string_lossy()))
+        if let Some(database) = &self.database {
+            text += "\n[database]\n";
+            let file = database.file.as_ref().map(|file| file.to_string_lossy());
+            let lines = [
+                ("url", database.url.as_deref()),
+                ("copy_to", database.copy_to.as_deref()),
+                ("file", file.as_deref()),
+            ];
+            for (name, value) in lines {
+                if let Some(value) = value {
+                    text += &format!("{name} = {}\n", quoted(value));
+                }
             }
-            None => String::new(),
-        };
-        text += &database;
+        }
         text
     }
 }
