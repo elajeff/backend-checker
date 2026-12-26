@@ -28,6 +28,43 @@ const SHARED: [&str; 6] = [
 /// Where FastAPI and springdoc serve their descriptions.
 const OPENAPI: [&str; 2] = ["/openapi.json", "/v3/api-docs"];
 
+/// Packages that send or change something outside this machine, or cost money. For scoped ones the
+/// scope is enough.
+const SERVICES: [&str; 32] = [
+    "@ai-sdk",
+    "@anthropic-ai",
+    "@aws-sdk",
+    "@google/genai",
+    "@sendgrid",
+    "@supabase",
+    "aiosmtplib",
+    "anthropic",
+    "boto3",
+    "cloudinary",
+    "discord.js",
+    "discord.py",
+    "django-anymail",
+    "fastapi-mail",
+    "firebase-admin",
+    "flask-mail",
+    "google-genai",
+    "nodemailer",
+    "openai",
+    "python-telegram-bot",
+    "razorpay",
+    "resend",
+    "sendgrid",
+    "sendgrid-java",
+    "software.amazon.awssdk",
+    "spring-boot-starter-mail",
+    "stripe",
+    "stripe-java",
+    "supabase",
+    "telegraf",
+    "twilio",
+    "web-push",
+];
+
 /// What goes into the settings file.
 #[derive(Default)]
 struct Found {
@@ -101,6 +138,20 @@ Then add this to backend-checker.toml, with your own login and name in the url:
              before the first check, or the requests change it."
         ),
     }
+    let services = find_services(folder)?;
+    if !services.is_empty() {
+        println!(
+            "\
+Found {}. A check sends every request at least three times and doesn't hold these packages back, so \
+that's three emails, three payments or three changes to data that's stored online. Before the \
+first check, give the app test keys or an address where nothing listens:
+
+  [app.env]
+  NAME_OF_THE_KEY = \"a test key\"
+",
+            services.join(", ")
+        );
+    }
     println!("Building and starting a copy, to see if that works.");
     let result = try_out(folder, &mut found);
     fs::write(&config, found.to_toml())?;
@@ -166,6 +217,37 @@ fn find_jar(folder: &Path) -> Option<String> {
     let names = fs::read_dir(folder).ok()?.flatten();
     let mut names = names.map(|entry| entry.file_name().to_string_lossy().into_owned());
     names.find(|name| name.ends_with(".jar"))
+}
+
+fn find_services(folder: &Path) -> Result<Vec<&'static str>> {
+    let manifests = [
+        "package.json",
+        "pyproject.toml",
+        "pom.xml",
+        "*requirements*.txt",
+    ];
+    let list = ["ls-files", "-co", "--exclude-standard"];
+    let files = git(folder, &[&list[..], &manifests[..]].concat())?;
+    let mut names = Vec::new();
+    for file in files.lines() {
+        let text = fs::read_to_string(folder.join(file)).unwrap_or_default();
+        if file == "package.json" {
+            // Scripts and tools for development often have the same names.
+            let package: Value = serde_json::from_str(&text).unwrap_or_default();
+            let packages = package["dependencies"].as_object().into_iter().flatten();
+            names.extend(packages.map(|(name, _)| name.clone()));
+        } else {
+            let text = text.to_lowercase().replace('_', "-");
+            let words = text.split(|c: char| !c.is_alphanumeric() && !".-".contains(c));
+            names.extend(words.map(str::to_string));
+        }
+    }
+    let is_used = |service: &&str| {
+        let scope = format!("{service}/");
+        let is_it = |name: &String| name == service || name.starts_with(&scope);
+        names.iter().any(is_it)
+    };
+    Ok(SERVICES.into_iter().filter(is_used).collect())
 }
 
 fn find_backend(folder: &Path, above: &[String]) -> Result<Found> {

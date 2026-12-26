@@ -61,6 +61,29 @@ url = "{url}"
 }
 
 #[test]
+fn names_packages_that_reach_other_services() {
+    let project = Project::new("init-services", "", "{}");
+    fs::remove_file(project.0.join("backend-checker.toml")).unwrap();
+    // Neither the script nor the package for the browser sends anything.
+    project.write(
+        "package.json",
+        r#"{
+            "main": "none.js",
+            "scripts": { "twilio": "twilio login" },
+            "dependencies": { "@stripe/stripe-js": "8", "@supabase/ssr": "1", "nodemailer": "7" }
+        }"#,
+    );
+    project.write("requirements.txt", "flask==3.1\nstripe[async]>=13\n");
+
+    let output = project.run(&["init"]);
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        text.contains("Found @supabase, nodemailer, stripe. "),
+        "{text}"
+    );
+}
+
+#[test]
 fn builds_next_js_so_that_lines_can_be_followed() {
     let project = Project::new("init-next", "", "{}");
     fs::remove_file(project.0.join("backend-checker.toml")).unwrap();
