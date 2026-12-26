@@ -16,6 +16,7 @@ use crate::progress::{self, Progress};
 use crate::requests::Answer;
 use crate::run::{self, Run, Version};
 use crate::settings::Settings;
+use crate::status;
 use crate::{checkout, endpoints, report};
 
 /// Returns the exit code.
@@ -31,6 +32,7 @@ pub fn check(config: &Path, against: &str, full: bool) -> Result<u8> {
     let accepted = Accepted::load(config, against)?;
     let result = compare_versions(&settings, &new_folder, folders, &edits, &parts, &accepted)?;
     accepted::save(config, &new_folder, &result.changed)?;
+    status::save(&new_folder, std::iter::once(&result))?;
     print!("{}", report::text(&result.changed, result.sent, full));
     if !full && report::is_shortened(&result.changed) {
         println!("\nAdd --full to see every change.");

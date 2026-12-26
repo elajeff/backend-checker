@@ -1,0 +1,9 @@
+{
+  "name": "backend-checker",
+  "description": "Shows what your backend does differently after an AI edit, and which lines did it",
+  "author": { "name": "elajeff" },
+  "homepage": "https://github.com/elajeff/backend-checker",
+  "repository": "https://github.com/elajeff/backend-checker",
+  "license": "MIT",
+  "hooks": "./hooks/claude.json"
+}

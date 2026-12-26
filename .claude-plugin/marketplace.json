@@ -1,0 +1,12 @@
+{
+  "name": "backend-checker",
+  "description": "backend-checker for Claude Code",
+  "owner": { "name": "elajeff" },
+  "plugins": [
+    {
+      "name": "backend-checker",
+      "source": "./plugin",
+      "description": "Shows what your backend does differently after an AI edit, and which lines did it"
+    }
+  ]
+}

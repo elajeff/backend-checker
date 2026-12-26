@@ -33,6 +33,9 @@ fn lists_an_accepted_change_only_if_it_changes_further() {
     assert_eq!(unknown.status.code(), Some(2));
     let accept = project.run(&["accept", "GET /items", "--note", "new wording"]);
     assert_eq!(accept.status.code(), Some(0));
+    let status = String::from_utf8(project.run(&["status"]).stdout).unwrap();
+    let accepted = "accepted changes of these requests:\n  GET /items: new wording\n";
+    assert!(status.ends_with(accepted), "{status}");
     let (_, report) = check();
     assert_eq!(
         report,

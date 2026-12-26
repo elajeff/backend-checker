@@ -120,6 +120,33 @@ fn automatic_checks_quote_what_the_user_asked_for() {
 }
 
 #[test]
+fn the_plugin_checks_unless_it_is_turned_off() {
+    let request = "[[request]]\nsend = \"GET /items\"\n";
+    let project = Project::new("plugin", request, &item_routes(200));
+    // As Antigravity sends it.
+    let input = serde_json::json!({
+        "cwd": project.0, "terminationReason": "DONE", "lastUserInput": "Hide the items",
+    });
+    let check = || {
+        let output = run_hook(&project, &["auto-check", "--json", "--plugin"], &input);
+        String::from_utf8(output.stdout).unwrap()
+    };
+    project.write("routes.json", &item_routes(404));
+    let text = check();
+    assert!(text.contains("> Hide the items"), "{text}");
+    let config = project.0.join("backend-checker.toml");
+    let args = ["status", "--plugin", "--config", config.to_str().unwrap()];
+    let status = String::from_utf8(run_hook(&project, &args, &input).stdout).unwrap();
+    assert!(status.contains("are on here, for the plugin."), "{status}");
+    assert!(status.contains("1 of 1 request changed."), "{status}");
+    assert!(status.contains("status 200 -> 404"), "{status}");
+
+    auto(&project, "off --here");
+    project.write("routes.json", &item_routes(500));
+    assert_eq!(check(), "");
+}
+
+#[test]
 fn automatic_checks_ask_once_about_a_request_that_already_failed() {
     let routes = |status: u16, edit: &str| {
         format!(
