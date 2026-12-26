@@ -13,7 +13,7 @@ const CODE: [&str; 19] = [
 
 /// The languages where it can tell which lines ran.
 pub const FOLLOWED: &str =
-    "Java, in Python 3.12 or newer, and in Node if built code has source maps";
+    "Java, in Python 3.12 or newer, and in Node if the build has source maps and isn't minified";
 
 /// Line numbers and their text, by file. The paths are relative to the app's folder.
 pub type Lines = BTreeMap<String, BTreeMap<u32, String>>;

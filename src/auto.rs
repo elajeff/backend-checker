@@ -160,7 +160,7 @@ fn text(results: &[(PathBuf, Comparison)], old: &str, file: &Path) -> Result<Opt
             messages.push(ask_for_requests(&result.not_run, config, old));
         }
         if !result.not_followed.is_empty() {
-            messages.push(ask_what_is_untested(result, config));
+            messages.push(ask_what_is_untested(result, config, old));
         }
     }
     Ok((!messages.is_empty()).then(|| messages.join("\n\n")))
@@ -175,7 +175,7 @@ fn first_lines(lines: &[String]) -> String {
 }
 
 /// Without this, an edit that no request ran would look like one that changed nothing.
-fn ask_what_is_untested(result: &Comparison, config: &Path) -> String {
+fn ask_what_is_untested(result: &Comparison, config: &Path, old: &str) -> String {
     let found = match result.is_different() {
         true => "found the changes above",
         false => "found no change",
@@ -192,7 +192,13 @@ last edit in these files, since it only follows edited lines in {FOLLOWED}:
 Compare the edit with those requests, and leave the code and the requests as they are. Then tell \
 the user in one or two plain sentences what the check found and which part of the edit no request \
 seems to reach, if any. Offer to add requests for that part. If it's code for Node that's built \
-first, also offer to turn on source maps in that build, so the lines can be followed next time.
+first, also offer to give `[app]` in that file a `build` with source maps and without minifying, \
+so the lines can be followed. The project's own build stays as it is.
+
+If the user wants either, make those changes and run this, which can take a minute or two. Only \
+this compares with the version from before the edit again. Then tell them what it shows:
+
+  backend-checker --config \"{config}\" --against {old}
 
 If the files aren't part of the backend, tell the user that instead, and offer to list the \
 backend's paths as `watch` in `[app]`, so that edits elsewhere are skipped."
