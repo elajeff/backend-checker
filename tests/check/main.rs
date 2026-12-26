@@ -3,6 +3,7 @@ mod database;
 mod find;
 mod init;
 mod lines;
+mod outside;
 mod record;
 mod sqlite;
 

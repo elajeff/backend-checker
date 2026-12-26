@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::thread::{self, sleep};
 use std::time::Duration;
@@ -8,7 +8,7 @@ use anyhow::{Context, Result, bail};
 use crate::compare::{self, Changed, Slower};
 use crate::database::Source;
 use crate::edits::{self, Edits, Lines};
-use crate::log::LATEST;
+use crate::log::{Kind, LATEST};
 use crate::progress::{self, Progress};
 use crate::requests::Answer;
 use crate::run::{self, Run, Version};
@@ -30,6 +30,7 @@ pub fn check(config: &Path, against: &str, full: bool) -> Result<u8> {
     }
     print!("{}", report::slower(&result.slower));
     print!("{}", report::already_failed(&result.already_failed, full));
+    print!("{}", report::held(&result.held, full));
     if !result.not_run.is_empty() {
         println!("\nNo request ran these edited lines:");
         for line in &result.not_run {
@@ -82,6 +83,9 @@ pub struct Comparison {
     pub not_followed: Vec<String>,
     /// Requests that failed in both versions and aren't meant to.
     pub already_failed: Vec<Failed>,
+    /// Calls to other services that were held back, such as
+    /// `POST https://api.stripe.com/v1/refunds (2 times)`.
+    pub held: Vec<String>,
     openapi: Option<String>,
 }
 
@@ -157,6 +161,7 @@ pub fn compare_versions(
         not_run,
         not_followed,
         already_failed: already_failed(settings, &old, &new),
+        held: held(&old, &new),
         openapi: new.openapi,
     })
 }
@@ -199,7 +204,6 @@ pub fn run_versions(
     // They all go on until the last one is done. A scheduled job can look like a changed statement,
     // and one that comes late can still be on its way.
     let total = settings.sent().count();
-    let least = database.map_or(Duration::ZERO, |_| LEAST_IDLE);
     loop {
         let idle = versions.each_ref().map(Version::idle);
         let [old, again, new] = versions.each_mut().map(|version| version.so_far());
@@ -210,7 +214,7 @@ pub fn run_versions(
             false => idle[0],
         };
         let is_same = !compare::has_statements(&changed);
-        if is_same && idle.iter().all(|idle| *idle >= least) || watched > LATEST {
+        if is_same && idle.iter().all(|idle| *idle >= LEAST_IDLE) || watched > LATEST {
             break;
         }
         progress::show("old", "watching for background queries");
@@ -300,6 +304,21 @@ fn already_failed(settings: &Settings, old: &Run, new: &Run) -> Vec<Failed> {
             request: format!("{}: {}", report::with_times(&label, times), old.status()),
             answer: old.start(),
         })
+        .collect()
+}
+
+/// With how often the version did it that did it more often.
+fn held(old: &Run, new: &Run) -> Vec<String> {
+    let mut calls = BTreeMap::<String, [usize; 2]>::new();
+    for (index, run) in [old, new].into_iter().enumerate() {
+        let sent = run.transactions.iter().flat_map(|done| &done.statements);
+        for call in sent.filter(|sent| sent.kind == Kind::Held) {
+            calls.entry(call.sql.clone()).or_default()[index] += 1;
+        }
+    }
+    calls
+        .into_iter()
+        .map(|(call, times)| report::with_times(&call, times[0].max(times[1])))
         .collect()
 }
 

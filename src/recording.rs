@@ -80,13 +80,10 @@ pub fn request(exchange: &Exchange) -> Result<Request, &'static str> {
         repeat: 1,
     };
     if kind.starts_with("application/x-www-form-urlencoded") {
-        let pairs: Vec<_> = text.split('&').filter(|pair| !pair.is_empty()).collect();
-        let form: BTreeMap<_, _> = pairs
-            .iter()
-            .map(|pair| pair.split_once('=').unwrap_or((pair, "")))
-            .map(|(name, value)| (form_decode(name), form_decode(value)))
-            .collect();
-        if form.len() < pairs.len() {
+        let fields = form_fields(text);
+        let count = fields.len();
+        let form: BTreeMap<_, _> = fields.into_iter().collect();
+        if form.len() < count {
             return Err("its form has the same field twice");
         }
         request.form = Some(form);
@@ -113,6 +110,14 @@ fn json_body(text: &str) -> Value {
         Ok(Value::String(_)) | Err(_) => Value::String(text.into()),
         Ok(value) => value,
     }
+}
+
+pub fn form_fields(text: &str) -> Vec<(String, String)> {
+    let fields = text.split('&').filter(|field| !field.is_empty());
+    fields
+        .map(|field| field.split_once('=').unwrap_or((field, "")))
+        .map(|(name, value)| (form_decode(name), form_decode(value)))
+        .collect()
 }
 
 fn form_decode(text: &str) -> String {

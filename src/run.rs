@@ -11,6 +11,7 @@ use crate::database::Source;
 use crate::edits::{Followed, Lines};
 use crate::follow::Follower;
 use crate::log::{Log, Moment, Transaction};
+use crate::outside::Outside;
 use crate::progress;
 use crate::proxy::Proxy;
 use crate::requests::{Answer, Session};
@@ -93,7 +94,9 @@ impl<'a> Version<'a> {
         };
         let database = copy.as_ref().zip(proxy.as_ref());
         let database = database.map(|(copy, proxy)| (copy, proxy.port));
-        let follower = Follower::start(&settings.app, folder, name, edited, database)?;
+        let app = &settings.app;
+        let outside = Outside::start(&app.let_through, &log)?;
+        let follower = Follower::start(app, folder, name, edited, database, &outside)?;
         let app = RunningApp::start(&settings.app, folder, &places, &follower.env);
         let is_sent_to_copy = settings.app.uses("{db_file}") || follower.noted("copy");
         if copy.is_some() && !is_sent_to_copy {
@@ -111,13 +114,11 @@ impl<'a> Version<'a> {
             settings.app.answer_seconds,
         );
         session.folders = checkout::own_folders(folder)?;
-        if proxy.is_some() {
-            // The app was asked this during startup too, and that isn't background work.
-            log.set_moment(Moment::ReadyCheck);
-            session.get(settings.app.ready_path())?;
-            sleep(AFTER_ANSWER);
-            log.set_moment(Moment::Idle);
-        }
+        // The app was asked this during startup too, and that isn't background work.
+        log.set_moment(Moment::ReadyCheck);
+        session.get(settings.app.ready_path())?;
+        sleep(AFTER_ANSWER);
+        log.set_moment(Moment::Idle);
         Ok(Self {
             settings,
             name,
@@ -152,9 +153,7 @@ impl<'a> Version<'a> {
 
     /// Waits before the first request, to see which statements it sends without being asked.
     pub fn watch(&self) {
-        if self.proxy.is_some() {
-            sleep(Duration::from_secs(self.settings.idle_seconds));
-        }
+        sleep(Duration::from_secs(self.settings.idle_seconds));
     }
 
     /// How long ago it was done with the last request.
@@ -200,9 +199,6 @@ impl<'a> Version<'a> {
     }
 
     fn wait_until_quiet(&self, request: &Request) {
-        if self.proxy.is_none() {
-            return;
-        }
         let quiet = match request.send.starts_with("GET ") {
             true => QUIET,
             false => QUIET_AFTER_WRITE,

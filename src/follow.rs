@@ -8,11 +8,17 @@ use serde_json::json;
 
 use crate::edits::{Followed, Lines, ending};
 use crate::jvm::Listener;
+use crate::outside::Outside;
 use crate::settings::App;
 use crate::sqlite::Copy;
 
-/// Finds out which of the edited lines an app runs, gives it a copy of its SQLite file and listens to
-/// its statements, without a change to the app.
+const NODE_OPTIONS: &str = "NODE_OPTIONS";
+
+/// Only calls to these are held back. On others there can be anything, such as a database.
+const WEB_PORTS: [u16; 2] = [80, 443];
+
+/// Finds out which of the edited lines an app runs, gives it a copy of its SQLite file, listens to its
+/// statements and sends its calls to `Outside`, without a change to the app.
 pub struct Follower {
     /// For the scripts and what they write down.
     folder: PathBuf,
@@ -29,6 +35,7 @@ impl Follower {
         name: &str,
         edited: &Lines,
         database: Option<(&Copy, u16)>,
+        outside: &Outside,
     ) -> Result<Self> {
         let folder = format!("backend-checker-{}-{name}", std::process::id());
         let mut follower = Self {
@@ -36,6 +43,7 @@ impl Follower {
             jvm: None,
             env: BTreeMap::new(),
         };
+        fs::create_dir_all(&follower.folder)?;
         let written_in = |endings: &[&str]| -> Lines {
             let files = edited.iter();
             let files = files.filter(|(file, _)| endings.contains(&ending(file)));
@@ -51,8 +59,9 @@ impl Follower {
         if !java.is_empty() {
             follower.follow_java(app, project, java)?;
         }
+        follower.hold_in_node(app, outside)?;
         if !node.is_empty() {
-            follower.follow_node(app, project, &node)?;
+            follower.follow_node(project, &node)?;
         }
         Ok(follower)
     }
@@ -64,7 +73,6 @@ impl Follower {
         edited: &Lines,
         database: Option<(&Copy, u16)>,
     ) -> Result<()> {
-        fs::create_dir_all(&self.folder)?;
         let database = database
             .map(|(database, port)| json!({ "originals": database.originals, "copy": database.path, "port": port }));
         let input = json!({ "root": project, "files": numbers(edited), "database": database });
@@ -81,19 +89,33 @@ impl Follower {
         Ok(())
     }
 
-    fn follow_node(&mut self, app: &App, project: &Path, edited: &Lines) -> Result<()> {
-        fs::create_dir_all(&self.folder)?;
+    fn hold_in_node(&mut self, app: &App, outside: &Outside) -> Result<()> {
+        let input = json!({ "ports": WEB_PORTS, "to": outside.port });
+        fs::write(self.folder.join("outside.json"), input.to_string())?;
+        // Node only reads one file, and the app can need what's in its own.
+        const CERTIFICATES: &str = "NODE_EXTRA_CA_CERTS";
+        let own = fs::read(usual_value(app, CERTIFICATES)).unwrap_or_default();
+        let file = self.folder.join("certificates.pem");
+        fs::write(&file, [outside.certificate.as_bytes(), &own].concat())?;
+        self.env.insert(CERTIFICATES.into(), file.into());
+        self.env
+            .insert(NODE_OPTIONS.into(), usual_value(app, NODE_OPTIONS));
+        self.load_in_node("hold.js", include_str!("hold.js"))
+    }
+
+    fn follow_node(&mut self, project: &Path, edited: &Lines) -> Result<()> {
         let input = json!({ "root": project, "files": numbers(edited) });
         fs::write(self.folder.join("node.json"), input.to_string())?;
-        let script = self.folder.join("follow.js");
-        fs::write(&script, include_str!("follow.js"))?;
+        self.load_in_node("follow.js", include_str!("follow.js"))
+    }
 
-        const OPTIONS: &str = "NODE_OPTIONS";
-        let mut options = usual_value(app, OPTIONS);
+    fn load_in_node(&mut self, name: &str, script: &str) -> Result<()> {
+        let file = self.folder.join(name);
+        fs::write(&file, script)?;
         // A backslash would be an escape in the quotes.
-        let script = script.display().to_string().replace('\\', "/");
-        options.push(format!(" --require \"{script}\""));
-        self.env.insert(OPTIONS.into(), options);
+        let file = file.display().to_string().replace('\\', "/");
+        let options = self.env.entry(NODE_OPTIONS.into()).or_default();
+        options.push(format!(" --require \"{file}\""));
         Ok(())
     }
 

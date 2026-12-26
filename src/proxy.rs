@@ -6,7 +6,7 @@ use std::thread::{self, JoinHandle};
 
 use anyhow::Result;
 
-use crate::log::{Log, Moment, Statement, Transaction};
+use crate::log::{Kind, Log, Moment, Statement, Transaction};
 use crate::parameters;
 
 /// Sits between the app and Postgres and notes the statements that go through. With SQLite nothing
@@ -18,16 +18,18 @@ pub struct Proxy {
 
 impl Proxy {
     pub fn start(database_port: u16, log: &Log) -> Result<Self> {
-        Self::listen(log, move |client, log| pass_on(client, database_port, log))
+        let log = log.clone();
+        Self::listen(move |client| pass_on(client, database_port, &log))
     }
 
     pub fn for_sqlite(log: &Log) -> Result<Self> {
-        Self::listen(log, read_told)
+        let log = log.clone();
+        Self::listen(move |client| read_told(client, &log))
     }
 
-    fn listen(
-        log: &Log,
-        handle: impl Fn(TcpStream, &Log) -> io::Result<()> + Copy + Send + 'static,
+    /// Calls `handle` for every connection, each in its own thread.
+    pub fn listen(
+        handle: impl Fn(TcpStream) -> io::Result<()> + Clone + Send + 'static,
     ) -> Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let port = listener.local_addr()?.port();
@@ -36,13 +38,13 @@ impl Proxy {
         let ipv6 = TcpListener::bind((Ipv6Addr::LOCALHOST, port)).ok();
         let connections = Arc::new(Mutex::new(Vec::new()));
         for listener in [Some(listener), ipv6].into_iter().flatten() {
-            let (log, connections) = (log.clone(), Arc::clone(&connections));
+            let (handle, connections) = (handle.clone(), Arc::clone(&connections));
             thread::spawn(move || {
                 for client in listener.incoming().flatten() {
-                    let log = log.clone();
+                    let handle = handle.clone();
                     // A dropped connection ends in an error here, and the app sees it too.
                     let connection = thread::spawn(move || {
-                        let _ = handle(client, &log);
+                        let _ = handle(client);
                     });
                     connections.lock().unwrap().push(connection);
                 }
@@ -60,6 +62,15 @@ impl Proxy {
             let _ = connection.join();
         }
         was_used
+    }
+}
+
+fn query(sql: String, parameters: Vec<String>) -> Statement {
+    let kind = Kind::Query;
+    Statement {
+        sql,
+        parameters,
+        kind,
     }
 }
 
@@ -156,9 +167,7 @@ fn read_statements(
                 let mut pending = pending.lock().unwrap();
                 let parameters = Vec::new();
                 let sql = text();
-                pending
-                    .sending
-                    .push((moment, Statement { sql, parameters }));
+                pending.sending.push((moment, query(sql, parameters)));
                 let batch = std::mem::take(&mut pending.sending);
                 pending.batches.push_back(batch);
             }
@@ -174,7 +183,7 @@ fn read_statements(
                 if let Some((sql, types)) = prepared.get(&name) {
                     let sql = sql.clone();
                     let parameters = parameters::read(rest, types).unwrap_or_default();
-                    let statement = Statement { sql, parameters };
+                    let statement = query(sql, parameters);
                     pending.lock().unwrap().sending.push((moment, statement));
                 }
             }
@@ -230,9 +239,7 @@ fn read_told(mut client: TcpStream, log: &Log) -> io::Result<()> {
         }
         let moment = log.sent();
         let parameters = Vec::new();
-        pending
-            .transaction
-            .push((moment, Statement { sql, parameters }));
+        pending.transaction.push((moment, query(sql, parameters)));
         if !is_open {
             log.add(pending.take());
         }
@@ -281,10 +288,7 @@ mod tests {
     use super::*;
 
     fn statement(sql: &str) -> Statement {
-        Statement {
-            sql: sql.into(),
-            parameters: Vec::new(),
-        }
+        query(sql.into(), Vec::new())
     }
 
     #[test]

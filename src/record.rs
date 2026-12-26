@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use anyhow::{Result, anyhow};
 use tiny_http::{Header, Response, Server};
-use ureq::http;
+use ureq::http::{self, HeaderMap, HeaderName};
 
 use crate::app::RunningApp;
 use crate::checkout;
@@ -162,10 +162,8 @@ fn pass_on(mut request: tiny_http::Request, agent: &ureq::Agent, url: &str) -> R
         }
     };
     let mut response = Response::from_data(answer.clone()).with_status_code(parts.status.as_u16());
-    for (name, value) in &parts.headers {
-        if !CONNECTION_HEADERS.contains(&name.as_str())
-            && let Ok(header) = Header::from_bytes(name.as_str(), value.as_bytes())
-        {
+    for (name, value) in headers_to_pass(&parts.headers) {
+        if let Ok(header) = Header::from_bytes(name.as_str(), value) {
             response.add_header(header);
         }
     }
@@ -192,7 +190,15 @@ fn pass_on(mut request: tiny_http::Request, agent: &ureq::Agent, url: &str) -> R
     })
 }
 
-fn forward(
+/// Without the ones about the connection.
+pub fn headers_to_pass(headers: &HeaderMap) -> impl Iterator<Item = (&HeaderName, &[u8])> {
+    let headers = headers.iter();
+    headers
+        .filter(|(name, _)| !CONNECTION_HEADERS.contains(&name.as_str()))
+        .map(|(name, value)| (name, value.as_bytes()))
+}
+
+pub fn forward(
     agent: &ureq::Agent,
     url: &str,
     method: &str,

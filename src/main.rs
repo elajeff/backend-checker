@@ -12,6 +12,7 @@ mod follow;
 mod init;
 mod jvm;
 mod log;
+mod outside;
 mod parameters;
 mod progress;
 mod proxy;

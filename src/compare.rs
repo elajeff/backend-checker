@@ -5,7 +5,6 @@ use crate::answers;
 use crate::log::{Moment, Statement, Transaction};
 use crate::run::Run;
 use crate::settings::Settings;
-use crate::sql;
 use crate::values::{self, Values};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -207,7 +206,7 @@ fn unexplained(runs: &[&Run], changed: &[Changed]) -> Vec<Difference> {
     for (index, run) in runs.iter().enumerate() {
         for transaction in &run.transactions {
             let statements = transaction.statements.iter();
-            for shape in statements.filter_map(|statement| sql::shape(&statement.sql)) {
+            for shape in statements.filter_map(Statement::shape) {
                 let sent = &mut sent.entry(shape).or_default()[index];
                 match transaction.moment {
                     Moment::Request(_) => sent.asked += 1,
@@ -352,10 +351,7 @@ fn unasked(runs: Runs) -> HashSet<String> {
 }
 
 fn first_shape(transaction: &Transaction) -> Option<String> {
-    let mut shapes = transaction
-        .statements
-        .iter()
-        .filter_map(|statement| sql::shape(&statement.sql));
+    let mut shapes = transaction.statements.iter().filter_map(Statement::shape);
     shapes.find(|shape| !shape.starts_with("BEGIN") && !shape.starts_with("START TRANSACTION"))
 }
 
@@ -364,9 +360,8 @@ fn statements(old: &[Statement], new: &[Statement], values: &mut Values) -> Vec<
     let mut sent = BTreeMap::<String, [Vec<Vec<String>>; 2]>::new();
     for (version, statements) in [old, new].into_iter().enumerate() {
         for statement in statements {
-            if let Some(shape) = sql::shape(&statement.sql) {
-                let values = sql::values(&statement.sql, &statement.parameters);
-                sent.entry(shape).or_default()[version].push(values);
+            if let Some(shape) = statement.shape() {
+                sent.entry(shape).or_default()[version].push(statement.values());
             }
         }
     }
@@ -481,6 +476,7 @@ mod tests {
         Statement {
             sql: sql.into(),
             parameters: parameters.iter().map(|value| value.to_string()).collect(),
+            ..Statement::default()
         }
     }
 

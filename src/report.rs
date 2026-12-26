@@ -134,6 +134,22 @@ pub fn already_failed(requests: &[Failed], full: bool) -> String {
     text + "If one is meant to fail, add the status to it, such as `status = 404`.\n"
 }
 
+/// Calls that were held back, or an empty text.
+pub fn held(calls: &[String], full: bool) -> String {
+    if calls.is_empty() {
+        return String::new();
+    }
+    let shown = if full { calls.len() } else { MOST_OTHERS };
+    let mut text = "\nThese calls to other services were held back:\n".to_string();
+    for call in calls.iter().take(shown) {
+        text += &format!("  {call}\n");
+    }
+    if calls.len() > shown {
+        text += &format!("  and {} more, --full lists them\n", calls.len() - shown);
+    }
+    text + "The app got an empty answer. If it needs the real one, add the host to `let_through`.\n"
+}
+
 /// Whether the short text leaves something out.
 pub fn is_shortened(changed: &[Changed]) -> bool {
     text(changed, 0, false) != text(changed, 0, true)
