@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -63,6 +64,16 @@ impl Statement {
             Kind::Passed | Kind::Held => self.parameters.clone(),
         }
     }
+}
+
+/// The calls that were held back, and how often.
+pub fn held(transactions: &[Transaction]) -> BTreeMap<String, usize> {
+    let mut calls = BTreeMap::new();
+    let sent = transactions.iter().flat_map(|done| &done.statements);
+    for call in sent.filter(|sent| sent.kind == Kind::Held) {
+        *calls.entry(call.sql.clone()).or_default() += 1;
+    }
+    calls
 }
 
 /// What an app has sent, and what it was doing by then. Every clone is the same log.

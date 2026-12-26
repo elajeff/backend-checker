@@ -2,7 +2,7 @@ This is my first attempt at creating something useful in Rust so on the off chan
 
 # backend checker
 
-Shows what your backend does differently after an edit. It runs the last commit and your current files side by side, sends both the same requests, and compares the answers and the database queries.
+Shows what your backend does differently after an edit. It runs the last commit and your current files side by side, sends both the same requests, and compares the answers, the database queries, and the emails and payments that would've been sent.
 
 I write a lot of code with AI tools. A diff shows which lines an edit changed, and the tests show whether the things I thought of still work. Neither tells me that a page now loads every row twice, or that an endpoint stopped checking who's asking.
 
@@ -35,6 +35,7 @@ Ria and Ola can now delete each other's comments. None of that project's own tes
 - Gives each version its own copy of your database. The original is only read.
 - Sends the requests from your settings file, as different users if you want. It can record them while you use the app.
 - Compares the status, the headers, every JSON field and the SQL each request ran, with the values in it. A small proxy in front of PostgreSQL notes the statements, and Python tells which ones SQLite gets, so the app needs no plugin.
+- Holds back emails and calls that change something at another service, and compares them like the rest. The app gets an empty answer, as if it had worked. This works in Java, Node and Python.
 - Runs the old version twice. Whatever differs between those two runs, such as a random value or a scheduled job, isn't reported.
 - Counts queries that come long after their answer, such as the ones of a worker, over the whole run. If an edit adds or removes one, it's listed under `In the background`.
 - Lists requests that take much longer than before, at least three times as long and 100 ms more. Both versions run again to be sure.
@@ -294,7 +295,7 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 - Three copies of the app run at once, two of the old version and one of the new.
 - Without a `[database]` section the app uses its usual database, and the requests change it.
 - Pulling or switching branches looks like one big edit to the automatic checks.
-- Emails and calls to other services are only held back [in Java, Node and Python](docs/settings.md#calls-to-other-services). Elsewhere a check really sends them, at least three times. `init` names the common packages that do this. Point email and payment settings at something harmless in `env`.
+- Emails and calls to other services are only held back [in Java, Node and Python](docs/settings.md#calls-to-other-services). In other languages a check really sends them, at least three times. Point email and payment settings at something harmless in `env` there.
 - A list that the app returns in random order, such as a Java `Set`, isn't reported if any request got it in two orders from the old version. If that list is in only one or two answers, it can still show up as a change.
 - `find` runs the versions one after another, so a scheduled job can land in only one of them and show up as a change.
 

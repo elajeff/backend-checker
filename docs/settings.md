@@ -8,7 +8,7 @@ Everything is in `backend-checker.toml`, or the file given with `--config`. A ke
 - In a Node app the port goes into `PORT`, or into a name such as `APP_PORT` if `.env` has that instead.
 - The database comes from a PostgreSQL address in `.env`, from variables such as `DB_HOST` and `DB_PORT`, or from Spring's `application` files. If there's none, it's the first SQLite file in the project, and variables in `.env` that name it get `{db_file}`.
 - Folders and files such as `node_modules`, `.venv` and `.env` go into `share` if they aren't in Git.
-- Packages that send or change something elsewhere, such as Stripe, Nodemailer or Supabase, are named, since a check doesn't hold them back. Set their keys or addresses to test ones in `[app.env]`. It only knows common packages, so look for others yourself.
+- Packages that send or change something elsewhere, such as Stripe, Nodemailer or Supabase, are named, since a check [holds that back](#calls-to-other-services) and the app gets an empty answer. It only knows common packages.
 
 If the app doesn't start, it says why and leaves the file for you to correct. A folder that's built by another project and isn't in Git is a common reason, and it belongs in `share`.
 
@@ -75,13 +75,13 @@ A check sends every request at least three times. In Java, Node and Python, the 
 - Everything else is held back. The app gets a 200 with `{}`, or with nothing if it neither sends nor asks for JSON or a form.
 - Emails sent through a mail server (ports 25, 465, 587, 1025, 2465, 2525 and 2587) are taken and not sent, whatever the login. In Node and Python that includes a server on your own computer, such as Mailpit.
 - All of them are compared like database queries. If an edit changes the amount of a payment or drops a call, it's in the report, with the field that's different.
-- The calls that were held back are listed below the report.
+- The calls that were held back are listed below the report, or with the error if the app doesn't start.
 
 In an email, the subject, the sender, everyone it goes to and each line of the text are compared, and the name and size of the files. A line with a random link isn't, since it's different every time. The other lines still are.
 
 If the app needs the real answer, such as from a login service or a language model, add the host to `let_through`. Then its calls go through each time, and encrypted ones aren't compared.
 
-A certificate that's made for each check lets it read encrypted calls. Only the app in the check trusts it, through `NODE_EXTRA_CA_CERTS` in Node the script from `PYTHONPATH` in Python, and a file named in `JAVA_TOOL_OPTIONS` in Java. HTTP/2 and WebSockets aren't supported, so an app that insists on one of them gets an error unless the host is in `let_through`.
+A certificate that's made for each check lets it read encrypted calls. Only the app in the check trusts it, through `NODE_EXTRA_CA_CERTS` in Node, the script from `PYTHONPATH` in Python, and a file named in `JAVA_TOOL_OPTIONS` in Java. HTTP/2 and WebSockets aren't supported, so an app that insists on one of them gets an error unless the host is in `let_through`.
 
 These aren't held back:
 

@@ -93,6 +93,21 @@ require('http').createServer((request, response) => {
     assert_eq!(text, "0 of 1 requests changed\n");
 }
 
+#[test]
+#[ignore = "needs Node"]
+fn names_the_calls_if_the_app_does_not_start() {
+    let app =
+        "fetch('https://login.example/token', { method: 'POST' }).then(() => process.exit(1))";
+    let project = project("outside-start", "node app.js", "app.js", app);
+    let output = project.check();
+    let text = String::from_utf8(output.stderr).unwrap();
+    assert!(text.contains("the app stopped early"), "{text}");
+    assert!(
+        text.contains("\n  POST https://login.example/token\n"),
+        "{text}"
+    );
+}
+
 /// Nothing on the internet has this address, so a call that isn't held back gets no answer.
 const PYTHON_APP: &str = "\
 import asyncio, http.client, os, socket, ssl
