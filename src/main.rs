@@ -11,6 +11,7 @@ mod find;
 mod follow;
 mod init;
 mod jvm;
+mod log;
 mod parameters;
 mod progress;
 mod proxy;

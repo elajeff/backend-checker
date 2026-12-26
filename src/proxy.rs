@@ -3,129 +3,63 @@ use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::net::{Ipv6Addr, Shutdown, TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
 
 use anyhow::Result;
 
+use crate::log::{Log, Moment, Statement, Transaction};
 use crate::parameters;
-
-/// How long after the last request a late statement can still come.
-pub const LATEST: Duration = Duration::from_secs(5);
-
-/// What the app was doing when a statement was sent.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum Moment {
-    #[default]
-    Startup,
-    ReadyCheck,
-    /// Nobody was asking for anything.
-    Idle,
-    /// Answering this one. The first is 0.
-    Request(usize),
-    /// Done with the last one at that time, and idle after `LATEST`.
-    After(Instant),
-}
-
-/// Statements between two points where the connection was outside a transaction.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Transaction {
-    /// When the first statement was sent.
-    pub moment: Moment,
-    pub statements: Vec<Statement>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Statement {
-    pub sql: String,
-    /// What was sent for `$1`, `$2` and so on.
-    pub parameters: Vec<String>,
-}
 
 /// Sits between the app and Postgres and notes the statements that go through. With SQLite nothing
 /// goes through, and `follow.py` tells it the statements.
 pub struct Proxy {
     pub port: u16,
-    log: Arc<Mutex<Log>>,
-}
-
-#[derive(Default)]
-struct Log {
-    moment: Moment,
-    /// When something was sent last, by the app or by Postgres.
-    last_message: Option<Instant>,
-    transactions: Vec<Transaction>,
-    connections: Vec<JoinHandle<()>>,
-}
-
-impl Log {
-    /// Call this when something is sent. Returns the moment it belongs to.
-    fn sent(&mut self) -> Moment {
-        self.last_message = Some(Instant::now());
-        match self.moment {
-            Moment::After(done) if done.elapsed() > LATEST => Moment::Idle,
-            moment => moment,
-        }
-    }
+    connections: Arc<Mutex<Vec<JoinHandle<()>>>>,
 }
 
 impl Proxy {
-    pub fn start(database_port: u16) -> Result<Self> {
-        Self::listen(move |client, log| pass_on(client, database_port, log))
+    pub fn start(database_port: u16, log: &Log) -> Result<Self> {
+        Self::listen(log, move |client, log| pass_on(client, database_port, log))
     }
 
-    pub fn for_sqlite() -> Result<Self> {
-        Self::listen(read_told)
+    pub fn for_sqlite(log: &Log) -> Result<Self> {
+        Self::listen(log, read_told)
     }
 
     fn listen(
-        handle: impl Fn(TcpStream, &Mutex<Log>) -> io::Result<()> + Copy + Send + 'static,
+        log: &Log,
+        handle: impl Fn(TcpStream, &Log) -> io::Result<()> + Copy + Send + 'static,
     ) -> Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let port = listener.local_addr()?.port();
         // An app that connects to `localhost` tries this one first, and on Windows it takes two
         // seconds to give up.
         let ipv6 = TcpListener::bind((Ipv6Addr::LOCALHOST, port)).ok();
-        let log = Arc::new(Mutex::new(Log::default()));
+        let connections = Arc::new(Mutex::new(Vec::new()));
         for listener in [Some(listener), ipv6].into_iter().flatten() {
-            let shared = Arc::clone(&log);
+            let (log, connections) = (log.clone(), Arc::clone(&connections));
             thread::spawn(move || {
                 for client in listener.incoming().flatten() {
-                    let log = Arc::clone(&shared);
+                    let log = log.clone();
                     // A dropped connection ends in an error here, and the app sees it too.
                     let connection = thread::spawn(move || {
                         let _ = handle(client, &log);
                     });
-                    shared.lock().unwrap().connections.push(connection);
+                    connections.lock().unwrap().push(connection);
                 }
             });
         }
-        Ok(Self { port, log })
+        Ok(Self { port, connections })
     }
 
-    pub fn set_moment(&self, moment: Moment) {
-        self.log.lock().unwrap().moment = moment;
-    }
-
-    pub fn last_message(&self) -> Option<Instant> {
-        self.log.lock().unwrap().last_message
-    }
-
-    /// The ones that finished since the last call.
-    pub fn take_transactions(&self) -> Vec<Transaction> {
-        std::mem::take(&mut self.log.lock().unwrap().transactions)
-    }
-
-    /// Waits for the connections to end, so the app has to be stopped first. Returns `None` if
-    /// there never was one.
-    pub fn finish(self) -> Option<Vec<Transaction>> {
-        let connections = std::mem::take(&mut self.log.lock().unwrap().connections);
-        if connections.is_empty() {
-            return None;
-        }
+    /// Waits for the connections to end, so the app has to be stopped first. Returns whether there
+    /// ever was one.
+    pub fn finish(self) -> bool {
+        let connections = std::mem::take(&mut *self.connections.lock().unwrap());
+        let was_used = !connections.is_empty();
         for connection in connections {
             let _ = connection.join();
         }
-        Some(self.take_transactions())
+        was_used
     }
 }
 
@@ -159,7 +93,7 @@ impl Pending {
     }
 }
 
-fn pass_on(mut client: TcpStream, database_port: u16, log: &Mutex<Log>) -> io::Result<()> {
+fn pass_on(mut client: TcpStream, database_port: u16, log: &Log) -> io::Result<()> {
     let mut server = TcpStream::connect(("127.0.0.1", database_port))?;
     client.set_nodelay(true)?;
     server.set_nodelay(true)?;
@@ -178,7 +112,7 @@ fn pass_on(mut client: TcpStream, database_port: u16, log: &Mutex<Log>) -> io::R
     let mut pending = pending.into_inner().unwrap();
     let cut_off = pending.batches.drain(..).flatten().collect::<Vec<_>>();
     pending.transaction.extend(cut_off);
-    log.lock().unwrap().transactions.extend(pending.take());
+    log.add(pending.take());
     Ok(())
 }
 
@@ -202,7 +136,7 @@ fn read_statements(
     client: &TcpStream,
     server: &TcpStream,
     pending: &Mutex<Pending>,
-    log: &Mutex<Log>,
+    log: &Log,
 ) -> io::Result<()> {
     let (mut client, mut server) = buffered(client, server);
     let mut prepared = HashMap::new();
@@ -215,7 +149,7 @@ fn read_statements(
             rest = after.get(1..).unwrap_or_default();
             String::from_utf8_lossy(text).into_owned()
         };
-        let moment = log.lock().unwrap().sent();
+        let moment = log.sent();
         match header[0] {
             // Query
             b'Q' => {
@@ -261,7 +195,7 @@ fn read_answers(
     server: &TcpStream,
     client: &TcpStream,
     pending: &Mutex<Pending>,
-    log: &Mutex<Log>,
+    log: &Log,
 ) -> io::Result<()> {
     let (mut server, mut client) = buffered(server, client);
     loop {
@@ -269,9 +203,8 @@ fn read_answers(
         // ReadyForQuery
         if header[0] == b'Z' {
             let finished = pending.lock().unwrap().ready_for_query(body[0]);
-            let mut log = log.lock().unwrap();
-            log.last_message = Some(Instant::now());
-            log.transactions.extend(finished);
+            log.answered();
+            log.add(finished);
         }
         client.write_all(&header)?;
         client.write_all(&body)?;
@@ -281,7 +214,7 @@ fn read_answers(
 /// Reads the statements of a connection to a SQLite file, each after its length. An empty one means
 /// that another connection starts. The app waits for the answer, so none of them can be taken for one
 /// of the next request.
-fn read_told(mut client: TcpStream, log: &Mutex<Log>) -> io::Result<()> {
+fn read_told(mut client: TcpStream, log: &Log) -> io::Result<()> {
     client.set_nodelay(true)?;
     let mut pending = Pending::default();
     let mut is_open = false;
@@ -295,19 +228,17 @@ fn read_told(mut client: TcpStream, log: &Mutex<Log>) -> io::Result<()> {
             Some("ROLLBACK") if words.all(|word| word != "TO") => is_open = false,
             _ => {}
         }
-        let mut log = log.lock().unwrap();
         let moment = log.sent();
         let parameters = Vec::new();
         pending
             .transaction
             .push((moment, Statement { sql, parameters }));
         if !is_open {
-            log.transactions.extend(pending.take());
+            log.add(pending.take());
         }
-        drop(log);
         client.write_all(&[0])?;
     }
-    log.lock().unwrap().transactions.extend(pending.take());
+    log.add(pending.take());
     Ok(())
 }
 

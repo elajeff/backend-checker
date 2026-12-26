@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Duration;
 
 use crate::answers;
-use crate::proxy::{Moment, Statement, Transaction};
+use crate::log::{Moment, Statement, Transaction};
 use crate::run::Run;
 use crate::settings::Settings;
 use crate::sql;
