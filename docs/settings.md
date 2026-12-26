@@ -7,6 +7,7 @@ Everything is in `backend-checker.toml`, or the file given with `--config`. A ke
 - The commands come from `pom.xml`, `package.json`, or the Python file with the app in it.
 - The database comes from a PostgreSQL address in `.env`, from variables such as `DB_HOST` and `DB_PORT`, or from Spring's `application` files. If there's none, it's the first SQLite file in the project, and variables in `.env` that name it get `{db_file}`.
 - Folders and files such as `node_modules`, `.venv` and `.env` go into `share` if they aren't in Git.
+- Packages that send or change something elsewhere, such as Stripe, Nodemailer or Supabase, are named, since a check doesn't hold them back. Set their keys or addresses to test ones in `[app.env]`. It only knows common packages, so look for others yourself.
 
 If the app doesn't start, it says why and leaves the file for you to correct. A folder that's built by another project and isn't in Git is a common reason, and it belongs in `share`.
 

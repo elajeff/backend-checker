@@ -293,7 +293,7 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 - Three copies of the app run at once, two of the old version and one of the new.
 - Without a `[database]` section the app uses its usual database, and the requests change it.
 - Pulling or switching branches looks like one big edit to the automatic checks.
-- Calls to other services aren't held back. Point email and payment settings at something harmless in `env`.
+- Calls to other services aren't held back, and a check sends every request at least three times. `init` names the common packages that do this. Point email and payment settings at something harmless in `env`.
 - A list that the app returns in random order, such as a Java `Set`, isn't reported if any request got it in two orders from the old version. If that list is in only one or two answers, it can still show up as a change.
 - `find` runs the versions one after another, so a scheduled job can land in only one of them and show up as a change.
 
