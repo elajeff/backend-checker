@@ -1,6 +1,6 @@
 [package]
 name = "backend-checker"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 description = "Shows which answers and database queries of a backend changed after an edit"
 repository = "https://github.com/elajeff/backend-checker"
