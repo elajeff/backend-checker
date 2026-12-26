@@ -14,6 +14,7 @@ use crate::progress;
 use crate::proxy::{Moment, Proxy, Transaction};
 use crate::requests::{Answer, Session};
 use crate::settings::{Database, Request, Settings};
+use crate::sqlite::Copy;
 
 /// Some apps still send statements after they've answered. They belong to that request, so the next
 /// one waits until nothing was sent for this long.
@@ -53,6 +54,7 @@ pub struct Version<'a> {
     app: RunningApp,
     proxy: Option<Proxy>,
     follower: Follower,
+    _copy: Option<Copy>,
     pub session: Session,
     /// Requests to wait longer after.
     pub long_waits: HashSet<usize>,
@@ -119,6 +121,7 @@ impl<'a> Version<'a> {
             app,
             proxy,
             follower,
+            _copy: copy,
             session,
             long_waits: HashSet::new(),
             idle_since: Instant::now(),
