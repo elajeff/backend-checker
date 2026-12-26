@@ -247,6 +247,7 @@ fn find_services(folder: &Path) -> Result<Vec<&'static str>> {
         "package.json",
         "pyproject.toml",
         "pom.xml",
+        "build.gradle*",
         "*requirements*.txt",
     ];
     let list = ["ls-files", "-co", "--exclude-standard"];
@@ -294,6 +295,38 @@ fn find_backend(folder: &Path, above: &[String]) -> Result<Found> {
             build: Some(format!("{without_jar} {maven} -q -DskipTests package")),
             start: "java -jar target/app.jar".into(),
             is_jar: true,
+            env: port("SERVER_PORT"),
+            ..Found::default()
+        });
+    }
+    if (read("build.gradle") + &read("build.gradle.kts")).contains("org.springframework.boot") {
+        // In a project with several parts it's in the folder above.
+        let wrapper = |name: &str| {
+            let mut paths = above.iter().map(|above| format!("{above}{name}"));
+            paths.find(|path| folder.join(path).exists())
+        };
+        // Without a name in `settings.gradle`, the jar is named after the folder, and the copy is in
+        // another one.
+        let build = match cfg!(windows) {
+            true => {
+                let gradle = wrapper("gradlew.bat").map_or("gradle".into(), |path| {
+                    format!(".\\{}", path.replace('/', "\\"))
+                });
+                format!(
+                    "del /q build\\libs\\*.jar 2>nul & {gradle} -q bootJar && ren build\\libs\\*.jar app.jar"
+                )
+            }
+            false => {
+                let gradle = wrapper("gradlew").map_or("gradle".into(), |path| format!("./{path}"));
+                format!(
+                    "rm -f build/libs/*.jar; {gradle} -q bootJar && mv build/libs/*.jar build/libs/app.jar"
+                )
+            }
+        };
+        return Ok(Found {
+            kind: "a Spring Boot app built with Gradle",
+            build: Some(build),
+            start: "java -jar build/libs/app.jar".into(),
             env: port("SERVER_PORT"),
             ..Found::default()
         });

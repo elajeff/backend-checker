@@ -118,6 +118,36 @@ fn builds_next_js_so_that_lines_can_be_followed() {
 }
 
 #[test]
+fn builds_with_gradle() {
+    let project = Project::new("init-gradle", "", "{}");
+    fs::remove_file(project.0.join("backend-checker.toml")).unwrap();
+    project.write(
+        "build.gradle",
+        "id 'org.springframework.boot' version '3.5.0'",
+    );
+    // Without a name in `settings.gradle`, Gradle takes the folder's for the jar.
+    project.write(
+        "gradlew.bat",
+        "@mkdir build\\libs\r\n@echo %*> build\\libs\\a-0.0.1.jar\r\n",
+    );
+    project.write(
+        "gradlew",
+        "#!/bin/sh\nmkdir -p build/libs\necho \"$@\" > build/libs/a-0.0.1.jar\n",
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let can_run = fs::Permissions::from_mode(0o755);
+        fs::set_permissions(project.0.join("gradlew"), can_run).unwrap();
+    }
+
+    // The jar isn't a real one, so the app doesn't start.
+    project.run(&["init"]);
+    let jar = project.0.join(".git/backend-checker/a/build/libs/app.jar");
+    assert_eq!(fs::read_to_string(jar).unwrap().trim(), "-q bootJar");
+}
+
+#[test]
 #[ignore = "needs Python"]
 fn writes_the_settings_of_a_django_app() {
     let project = Project::new("init-django", "", "{}");
