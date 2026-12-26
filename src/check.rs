@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 
+use crate::accepted::{self, Accepted};
 use crate::cause::{Causes, Parts, Versions};
 use crate::compare::{self, Changed, Slower};
 use crate::database::Source;
@@ -27,10 +28,18 @@ pub fn check(config: &Path, against: &str, full: bool) -> Result<u8> {
     let edits = Edits::between(&new_folder, against, &files, &settings.app.watch)?;
     let parts = Parts::between(&new_folder, against, &files, &settings.app.watch)?;
     let folders = [&*old_folder, &new_folder];
-    let result = compare_versions(&settings, &new_folder, folders, &edits, &parts)?;
+    let accepted = Accepted::load(config, against)?;
+    let result = compare_versions(&settings, &new_folder, folders, &edits, &parts, &accepted)?;
+    accepted::save(config, &new_folder, &result.changed)?;
     print!("{}", report::text(&result.changed, result.sent, full));
     if !full && report::is_shortened(&result.changed) {
         println!("\nAdd --full to see every change.");
+    }
+    if result.accepted > 0 {
+        println!(
+            "\nChanges that aren't listed because you accepted them: {}",
+            result.accepted
+        );
     }
     print!("{}", report::slower(&result.slower));
     print!(
@@ -84,6 +93,8 @@ pub const ONLY_ONE_STARTED: &str = "the old version runs twice in the same folde
 
 pub struct Comparison {
     pub changed: Vec<Changed>,
+    /// How many changes were left out, since they're meant to be there.
+    pub accepted: usize,
     pub slower: Vec<Slower>,
     /// How many requests there were.
     pub sent: usize,
@@ -144,6 +155,7 @@ pub fn compare_versions(
     folders: [&Path; 2],
     edits: &Edits,
     parts: &Parts,
+    accepted: &Accepted,
 ) -> Result<Comparison> {
     if settings.requests.is_empty() {
         bail!(
@@ -185,6 +197,7 @@ pub fn compare_versions(
         slower = compare::slower(settings, &[&old, &again, &third], &[&new, &second]);
     }
     drop(progress);
+    let accepted = accepted.take_out(&mut changed);
     let causes = match changed.is_empty() && slower.is_empty() {
         true => Causes::default(),
         false => versions.find_causes(parts, unchanged, &new, &mut changed, &slower),
@@ -204,6 +217,7 @@ pub fn compare_versions(
     };
     Ok(Comparison {
         changed,
+        accepted,
         slower,
         sent: old.answers.len(),
         not_checked: [stopped, not_saved(settings, &old)].concat(),

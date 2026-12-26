@@ -137,6 +137,32 @@ If the edit has several parts, more versions run after the check, two at a time,
 
 If the new version doesn't start at all, it looks for the edit that broke it in the same way.
 
+### Changes you want
+
+```sh
+backend-checker accept "GET /notes" --note "newest first now"
+```
+
+This accepts what the last check found for that request, and `accept --all` accepts all of it. Accepted changes aren't listed until you commit the edit, only counted:
+
+```
+0 of 65 requests changed
+Changes that aren't listed because you accepted them: 405
+```
+
+They're saved in `backend-checker.accepted.toml`, which you can read, edit and commit:
+
+```toml
+[[accepted]]
+request = "GET /notes"
+change = "answer: the items are in another order"
+exact = "7e677828b6d161c0"
+since = "7dfd593a51e17b0160edcb18ce3ea0b4e927f6c8"
+note = "newest first now"
+```
+
+`exact` stands for all the values in the change. If the next edit gives the request another status, another query or one more field, that's a different change, and it's listed. Ids and times that every run makes anew don't count. To take a decision back, delete its entry.
+
 ### Requests that got slower
 
 Some edits change neither the answer nor the SQL. In the RealWorld API I raised the cost of the password hash from 10 to 13, and the report ended with this:
@@ -313,6 +339,7 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 | `src/proxy.rs`, `src/log.rs`, `src/parameters.rs`, `src/sql.rs` | Noting the SQL statements and the values in them |
 | `src/compare.rs`, `src/answers.rs` | Finding the requests that changed, and what's different in their answers |
 | `src/cause.rs` | Undoing parts of an edit to find what caused a change |
+| `src/accepted.rs` | Remembering the changes you accepted |
 | `src/values.rs` | Telling new ids and times from wrong ones |
 | `src/edits.rs`, `src/follow.rs` | Finding the edited lines, and which of them ran |
 | `src/outside.rs`, `src/mail.rs`, `src/hold.js`, `src/hold.py` | Holding back emails and calls to other services |

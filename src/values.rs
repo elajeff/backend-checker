@@ -128,18 +128,65 @@ impl<'a> Values<'a> {
 
 /// The ids two runs of the same version have in common.
 pub fn shared_ids(first: &Run, second: &Run) -> HashSet<String> {
-    let ids = |run: &Run| -> HashSet<String> {
-        let statements = run.transactions.iter().flat_map(|done| &done.statements);
-        let sent = statements
-            .flat_map(|statement| std::iter::once(&statement.sql).chain(&statement.parameters));
-        let answers = run.answers.iter().map(|answer| &answer.body);
-        answers
-            .chain(sent)
-            .flat_map(|text| CHANGING.captures_iter(text))
-            .filter_map(|found| Some(found.name("id")?.as_str().to_lowercase()))
-            .collect()
-    };
-    &ids(first) & &ids(second)
+    let mut shared = &found(first) & &found(second);
+    shared.retain(|text| {
+        CHANGING
+            .captures(text)
+            .is_some_and(|found| found.name("id").is_some())
+    });
+    shared
+}
+
+/// Every id, time and token in the answers and statements.
+fn found(run: &Run) -> HashSet<String> {
+    let statements = run.transactions.iter().flat_map(|done| &done.statements);
+    let sent = statements
+        .flat_map(|statement| std::iter::once(&statement.sql).chain(&statement.parameters));
+    let answers = run.answers.iter().map(|answer| &answer.body);
+    answers
+        .chain(sent)
+        .flat_map(|text| CHANGING.find_iter(text))
+        .map(|found| found.as_str().to_lowercase())
+        .collect()
+}
+
+/// Tells what was made during a check from what was in the data or the code.
+pub struct Made {
+    /// Ids and times that two runs of the same version share.
+    shared: HashSet<String>,
+    started: f64,
+}
+
+impl Made {
+    pub fn new(first: &Run, second: &Run, new: &Run) -> Self {
+        Self {
+            shared: &found(first) & &found(second),
+            started: new.started,
+        }
+    }
+
+    /// The text with a `*` for each id, time and signature that's another one in every check.
+    pub fn without(&self, text: &str) -> String {
+        const DAY: f64 = 86400.0;
+        self.without_until(text, DAY)
+    }
+
+    /// Times that are further away from the start than `longest` stay.
+    fn without_until(&self, text: &str, longest: f64) -> String {
+        let change = |found: &Captures| {
+            if let Some(claims) = found.name("claims") {
+                // Mostly they end some days from now.
+                let claims = decode(claims.as_str()).unwrap_or_default();
+                return self.without_until(&claims, f64::MAX);
+            }
+            let is_recent =
+                || seconds(found).is_none_or(|time| (time - self.started).abs() < longest);
+            let is_made = !self.shared.contains(&found[0].to_lowercase())
+                && (found.name("id").is_some() || is_recent());
+            if is_made { "*" } else { &found[0] }.to_string()
+        };
+        CHANGING.replace_all(text, change).into_owned()
+    }
 }
 
 /// The text with a `*` for everything that can be different in every run.
@@ -256,6 +303,21 @@ mod tests {
         // From the data.
         assert!(!values.same("2026-01-02T10:00:00Z", "2026-01-03T10:00:00Z"));
         assert!(!values.same("2026-01-02", "2026-01-03"));
+    }
+
+    #[test]
+    fn leaves_out_what_a_check_made() {
+        let made = Made {
+            shared: [RIA, "2026-12-22t09:30:00z"].map(String::from).into(),
+            started: 1_797_933_600.0,
+        };
+        let text = format!("{RIA} 2026-12-22T09:30:00Z 2027-06-01T00:00:00Z");
+        assert_eq!(made.without(&text), text);
+        let text = format!("{} 2026-12-22T10:00:01Z {}", NEW[0], NEW[1]);
+        assert_eq!(made.without(&text), "* * *");
+        // {"sub":"1","exp":1797937200}
+        let token = "eyJhbGci.eyJzdWIiOiIxIiwiZXhwIjoxNzk3OTM3MjAwfQ.c2lnbmF0dXJl";
+        assert_eq!(made.without(token), r#"{"sub":"1","exp":*}"#);
     }
 
     #[test]

@@ -31,6 +31,8 @@ pub struct Difference {
     /// The text without values, and without positions in lists.
     pub what: String,
     pub text: String,
+    /// The place with positions in lists, and the values without anything cut off.
+    pub whole: String,
     /// It's about a call to another service and not about a query.
     pub is_call: bool,
 }
@@ -74,6 +76,7 @@ pub struct Slower {
 impl Difference {
     /// `change` is ` is new` or ` is gone`, or empty if only the value is different.
     pub fn new(place: &str, change: &str, text: String) -> Self {
+        let whole = place.to_string();
         let names = place
             .split('.')
             .filter(|part| part.parse::<usize>().is_err());
@@ -83,8 +86,24 @@ impl Difference {
             what: format!("{place}{change}"),
             place,
             text,
+            whole,
             is_call: false,
         }
+    }
+
+    pub fn with_values(mut self, old: &str, new: &str) -> Self {
+        self.whole += &format!(": {old} -> {new}");
+        self
+    }
+
+    /// The same for the same change in another run, and for no other one.
+    pub fn exact(&self) -> String {
+        let text = format!("{}\n{}", self.what, self.whole);
+        // FNV-1a. The one in the standard library can change with the version of Rust.
+        let hash = text.bytes().fold(0xcbf29ce484222325, |hash: u64, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+        });
+        format!("{hash:016x}")
     }
 
     fn statements(count: i32, shape: String) -> Self {
@@ -92,6 +111,7 @@ impl Difference {
             kind: Kind::Statements(count),
             what: format!("{} {shape}", if count > 0 { "+" } else { "-" }),
             text: format!("{count:+}x {shape}"),
+            whole: format!("{count:+}x"),
             place: shape,
             is_call: false,
         }
@@ -140,6 +160,7 @@ pub fn changed(settings: &Settings, unchanged: Runs, old: Runs, new: Runs) -> Ve
         Kind::Order => true,
         _ => false,
     };
+    let made = values::Made::new(first, second, new[0]);
     let mut changed = Vec::new();
     let answers = old[0].answers.iter().zip(&new[0].answers);
     let requests = settings.sent().enumerate();
@@ -152,6 +173,9 @@ pub fn changed(settings: &Settings, unchanged: Runs, old: Runs, new: Runs) -> Ve
                 && !random.contains(&change.place)
                 && (!is_unsure(change) || again.iter().any(|other| other.what == change.what))
         });
+        for change in &mut changes {
+            change.whole = made.without(&change.whole);
+        }
         if !changes.is_empty() {
             let mut missing = new.made_up.clone();
             missing.retain(|name| !old.made_up.contains(name));
@@ -423,7 +447,7 @@ fn other_values(
         }
     }
     let mut found = Vec::new();
-    let mut add = |name: &str, what: &str, change: String| {
+    let mut add = |name: &str, what: &str, change: String, whole: String| {
         let difference = Difference {
             text: format!("{change} in {shape}"),
             place: format!("{name} in {shape}"),
@@ -432,6 +456,7 @@ fn other_values(
                 change,
                 statement: shape.into(),
             },
+            whole,
             is_call,
         };
         if !found.contains(&difference) {
@@ -443,7 +468,7 @@ fn other_values(
             for field in answers::bodies(&old[0], &new[0], values) {
                 // With the position in a list, so one random item doesn't hide the others.
                 let name = field.text.split([':', ' ']).next().unwrap_or_default();
-                add(name, &field.what, field.text.clone());
+                add(name, &field.what, field.text.clone(), field.whole);
             }
             continue;
         }
@@ -455,7 +480,7 @@ fn other_values(
             }
             let name = format!("value {}", index + 1);
             let change = format!("{name}: {}", change(&old, &new)).replace('\n', "\\n");
-            add(&name, &name, change);
+            add(&name, &name, change, format!("{old} -> {new}"));
         }
     }
     found
