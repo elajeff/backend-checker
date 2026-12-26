@@ -180,6 +180,14 @@ fn in_sqlite_file(folder: &Path, variables: &Variables) -> Result<Option<Databas
     }))
 }
 
+/// A file that takes the address from `DATABASE_URL`.
+pub fn reads_url(folder: &Path) -> Option<String> {
+    let code = ["*.py", "*.js", "*.mjs", "*.ts", "*.prisma"];
+    let search = ["grep", "-lw", "DATABASE_URL", "--"];
+    let files = git(folder, &[&search[..], &code[..]].concat()).ok()?;
+    files.lines().next().map(String::from)
+}
+
 /// The file with Django's settings, if it names a database `engine` that starts like this. The
 /// address is often written there too, and then no variable can point the app to a copy in PostgreSQL.
 pub fn in_django_settings(folder: &Path, engine: &str) -> Option<String> {
