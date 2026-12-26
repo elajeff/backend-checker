@@ -53,12 +53,16 @@ impl Follower {
         };
         let (python, java) = (written_in(&["py"]), written_in(&["java"]));
         let node = written_in(&["cjs", "cts", "js", "jsx", "mjs", "mts", "ts", "tsx"]);
-        if !python.is_empty() || database.is_some() {
-            follower.follow_python(app, project, &python, database)?;
-        }
         if !java.is_empty() {
             follower.follow_java(app, project, java)?;
         }
+        let input = json!({ "ports": WEB_PORTS, "to": outside.port });
+        fs::write(follower.folder.join("outside.json"), input.to_string())?;
+        fs::write(
+            follower.folder.join("certificate.pem"),
+            &outside.certificate,
+        )?;
+        follower.follow_python(app, project, &python, database)?;
         follower.hold_in_node(app, outside)?;
         if !node.is_empty() {
             follower.follow_node(project, &node)?;
@@ -79,6 +83,8 @@ impl Follower {
         fs::write(self.folder.join("input.json"), input.to_string())?;
         let script = self.folder.join("sitecustomize.py");
         fs::write(script, include_str!("follow.py"))?;
+        let script = self.folder.join("backend_checker_hold.py");
+        fs::write(script, include_str!("hold.py"))?;
 
         const PATH: &str = "PYTHONPATH";
         let usual = usual_value(app, PATH);
@@ -90,12 +96,10 @@ impl Follower {
     }
 
     fn hold_in_node(&mut self, app: &App, outside: &Outside) -> Result<()> {
-        let input = json!({ "ports": WEB_PORTS, "to": outside.port });
-        fs::write(self.folder.join("outside.json"), input.to_string())?;
         // Node only reads one file, and the app can need what's in its own.
         const CERTIFICATES: &str = "NODE_EXTRA_CA_CERTS";
         let own = fs::read(usual_value(app, CERTIFICATES)).unwrap_or_default();
-        let file = self.folder.join("certificates.pem");
+        let file = self.folder.join("node-certificates.pem");
         fs::write(&file, [outside.certificate.as_bytes(), &own].concat())?;
         self.env.insert(CERTIFICATES.into(), file.into());
         self.env
