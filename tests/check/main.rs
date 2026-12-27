@@ -399,6 +399,24 @@ fn ignores_the_folder_a_version_runs_in() {
     assert_eq!(text, "0 of 1 requests changed\n");
 }
 
+/// Such as in an error from a package, since both versions use the project's own `node_modules`.
+#[test]
+fn ignores_the_folder_of_the_project_in_a_worktree() {
+    let request = "[[request]]\nsend = \"GET /items\"\n";
+    let project = Project::new("worktree", request, "{}");
+    project.git("worktree add --quiet --detach .git/linked");
+    let linked = Project(project.0.join(".git/linked"));
+    let path = linked.0.display().to_string().replace('\\', "/");
+    let routes = item_routes(200).replace(
+        r#""status": 200 } }"#,
+        &format!(r#""status": 200, "body": "{path}/node_modules" }} }}"#),
+    );
+    linked.write("routes.json", &routes);
+    linked.git("-c user.name=test -c user.email=test@example.com commit --quiet -a -m routes");
+    let text = String::from_utf8(linked.check().stdout).unwrap();
+    assert_eq!(text, "0 of 1 requests changed\n");
+}
+
 #[test]
 fn does_not_wait_for_what_a_build_leaves_running() {
     let build = match cfg!(windows) {
