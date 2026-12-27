@@ -533,13 +533,20 @@ else to another service or took longer. Every change is in {file}.
 {report}
 
 Now sort these changes into what the user asked for and what they didn't. Go by {asked}
-- A change is only asked for if you can point to the words that ask for it. If you're not sure, it \
-isn't.
-- List the ones they didn't ask for first, under \"Not asked for\", and the others under \"Asked \
-for\". If there are none that they didn't ask for, say so. Don't leave any out.
-- For each one, say in a plain sentence what somebody who uses the app will notice, and which edit \
-does it. The report only names an edit if the change was gone without it. If it says `cause not \
-found` or names none, tell the user that the cause isn't known, and don't guess.
+- A change is only asked for if you can point to the words that ask for it.
+- Start with the ones they didn't ask for, each like this:
+
+**What somebody who uses the app will notice, in one plain sentence without technical words.**
+You didn't ask for this.
+Where: the file and line of the edit that does it
+Fix: one short sentence
+
+- Then the ones you're not sure about, one line each: \"Maybe not what you meant: ...\".
+- Then all the ones they asked for in one line: \"As you asked: ...\". If there are no others, this \
+line is enough.
+- Don't leave any change out. If nobody will notice one, such as an extra query, say that.
+- The report only names an edit if the change was gone without it. If it says `cause not found` or \
+names none, write \"Where: not known\", and don't guess.
 - They decide what to do about it, so leave the code as it is. If they say that a change is meant to \
 be there, run `backend-checker accept \"<request>\" --note \"<their reason>\"`, with the request as it's \
 written in the report. Don't run it before they say so."

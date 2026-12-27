@@ -260,11 +260,16 @@ backend-checker auto on
 
 From then on it checks whenever the AI has changed files and finished its answer. You get a line in the chat after every check, such as `Backend checked: 23 requests, nothing changed.`
 
-If the backend does something else than before the edit, the AI tells you what a user of the app would notice and which edit does it. With Claude Code, Codex and Antigravity it also gets what you wrote since the last check, and lists the changes you didn't ask for first. If one of them is fine, say so, and the AI [accepts it](#changes-you-want).
+If the backend does something else than before the edit, the AI tells you what a user of the app would notice and which edit does it. With Claude Code, Codex and Antigravity it also gets what you wrote since the last check, and starts with the changes you didn't ask for. The ones you did ask for only get one line. If one of the others is fine, say so, and the AI [accepts it](#changes-you-want).
 
-I had Claude replace a loop with a lookup, and the loop also checked the owner:
+I asked Claude for a default of 5 articles instead of 10 in the Express RealWorld example, and to tidy up by removing the `orderBy`:
 
-> The backend check found one change: `GET /notes/2` as `ria` used to return 404 and now returns 200 with ola's note.
+> **People no longer see the newest articles first: the lists I checked now start with the oldest, and asking for just one article gives the oldest one.**  
+> You didn't ask for this. You asked for the `orderBy` block to go as a tidy-up, not for a different order.  
+> Where: `src/app/routes/article/article.service.ts:79`, where the block was removed  
+> Fix: put back `orderBy: { createdAt: 'desc' }` and keep the default of 5.
+>
+> As you asked: the `orderBy` block is gone, and the default is now 5 instead of 10.
 
 If there are no requests yet, the AI writes the first ones, and the edit is checked with them. If no request ran an edited line, the AI gets those lines too. It adds requests for them to `backend-checker.toml`, runs the check again and tells you what came out. I asked Claude to lower the oldest age of a pet in Petclinic from 50 years to 30. None of my requests had an old pet, so it added two:
 
