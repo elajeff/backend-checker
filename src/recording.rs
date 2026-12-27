@@ -93,10 +93,11 @@ pub fn request(exchange: &Exchange) -> Result<Request, &'static str> {
         }
         request.body = Some(json_body(text));
     }
-    let texts = [&request.send, text];
+    let texts = [&request.send, text].into_iter();
+    // A `{` in a form is encoded in the text.
+    let form = request.form.iter().flat_map(BTreeMap::values);
     if texts
-        .into_iter()
-        .chain(request.headers.values().map(String::as_str))
+        .chain(form.chain(request.headers.values()).map(String::as_str))
         .any(uses_saved_value)
     {
         return Err("it contains a {name}, which stands for a saved value");
@@ -408,5 +409,7 @@ mod tests {
         assert_eq!(form["x"], "");
         assert!(request(&exchange("multipart/form-data; boundary=x", "--x")).is_err());
         assert!(request(&exchange("application/json", r#"{"text":"Hi {name}"}"#)).is_err());
+        let form = exchange("application/x-www-form-urlencoded", "text=Hi+%7Bname%7D");
+        assert!(request(&form).is_err());
     }
 }
