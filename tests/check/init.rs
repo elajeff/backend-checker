@@ -159,12 +159,12 @@ fn builds_with_gradle() {
 fn writes_the_settings_of_a_django_app() {
     let project = Project::new("init-django", "", "{}");
     fs::remove_file(project.0.join("backend-checker.toml")).unwrap();
-    fs::create_dir_all(project.0.join("src/shop")).unwrap();
+    fs::create_dir_all(project.0.join("latest/shop")).unwrap();
     let engine = "DATABASES = {'default': {'ENGINE': 'django.db.backends.postgresql'}}\n";
-    project.write("src/shop/settings.py", engine);
+    project.write("latest/shop/settings.py", engine);
     // Answers like `runserver`, so the test doesn't need Django.
     project.write(
-        "src/manage.py",
+        "latest/manage.py",
         "# django.core.management
 import sys
 from http.server import HTTPServer, SimpleHTTPRequestHandler
@@ -178,39 +178,41 @@ HTTPServer(('127.0.0.1', int(sys.argv[2])), SimpleHTTPRequestHandler).serve_fore
     let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
     assert!(output.status.success(), "{text}");
     assert!(
-        text.contains("src/shop/settings.py uses PostgreSQL"),
+        text.contains("latest/shop/settings.py uses PostgreSQL"),
         "{text}"
     );
     let settings = fs::read_to_string(project.0.join("backend-checker.toml")).unwrap();
     assert_eq!(
         settings,
-        "[app]\nstart = \"python src/manage.py runserver {port} --noreload\"\n"
+        "[app]\nstart = \"python latest/manage.py runserver {port} --noreload\"\n"
     );
 
     // With an address that isn't in a `.env` file.
     fs::remove_file(project.0.join("backend-checker.toml")).unwrap();
     let url = "DATABASES = {'default': env.db('DATABASE_URL')}\n";
-    project.write("src/shop/settings.py", url);
+    project.write("latest/shop/settings.py", url);
     let output = project.run(&["init"]);
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(
-        text.contains("src/shop/settings.py reads DATABASE_URL, but"),
+        text.contains("latest/shop/settings.py reads DATABASE_URL, but"),
         "{text}"
     );
 
     // The same with SQLite.
     fs::remove_file(project.0.join("backend-checker.toml")).unwrap();
     project.write(
-        "src/shop/settings.py",
+        "latest/shop/settings.py",
         &engine.replace("postgresql", "sqlite3"),
     );
-    project.write("src/shop.db", "SQLite format 3\0");
-    project.write(".env", "DATABASE_URL=sqlite:///./src/shop.db?timeout=9\n");
+    project.write("latest/shop.db", "SQLite format 3\0");
+    project.write(
+        ".env",
+        "DATABASE_URL=sqlite:///./latest/shop.db?timeout=9\n",
+    );
     let output = project.run(&["init"]);
     let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
     assert!(output.status.success(), "{text}");
     let settings = fs::read_to_string(project.0.join("backend-checker.toml")).unwrap();
-    let database =
-        "DATABASE_URL = \"sqlite:///{db_file}?timeout=9\"\n\n[database]\nfile = \"src/shop.db\"\n";
+    let database = "DATABASE_URL = \"sqlite:///{db_file}?timeout=9\"\n\n[database]\nfile = \"latest/shop.db\"\n";
     assert!(settings.ends_with(database), "{settings}");
 }
