@@ -343,7 +343,7 @@ I ran it 52 times on unchanged code, 13 times per backend and two at a time. It 
 
 ```sh
 cargo test                       # without a database
-cargo test -- --include-ignored  # also the ones that need a database, Python or Java
+cargo test -- --include-ignored  # also the ones that need a database, Python, Java or Node
 ```
 
 The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test@127.0.0.1:5432`. They create and drop databases there, so use a throwaway server. GitHub Actions runs the tests on Linux and Windows, and the database tests on Linux with PostgreSQL 14 to 18, with Supabase's image, and with PgBouncer in front of the original.
