@@ -5,7 +5,9 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use regex::Regex;
 use serde_json::Value;
+use ureq::config::ConfigBuilder;
 use ureq::http::{self, HeaderMap};
+use ureq::typestate::AgentScope;
 
 use crate::compare;
 use crate::settings::{Request, User};
@@ -52,6 +54,15 @@ impl Answer {
     }
 }
 
+/// Settings for a client that returns every answer as it is, errors and redirects too.
+pub fn passing_on(longest: Duration) -> ConfigBuilder<AgentScope> {
+    ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .max_redirects(0)
+        .timeout_global(Some(longest))
+        .allow_non_standard_methods(true)
+}
+
 /// Sends the requests of one run and remembers cookies and saved values between them.
 pub struct Session {
     url: String,
@@ -70,13 +81,7 @@ pub struct Session {
 
 impl Session {
     pub fn new(url: String, users: BTreeMap<String, User>, seconds: u64) -> Self {
-        let agent = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .max_redirects(0)
-            .timeout_global(Some(Duration::from_secs(seconds)))
-            .allow_non_standard_methods(true)
-            .build()
-            .into();
+        let agent = passing_on(Duration::from_secs(seconds)).build().into();
         Self {
             url,
             users,
