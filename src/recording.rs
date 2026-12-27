@@ -284,13 +284,14 @@ fn find_changing(path: &str, old: &Value, new: &Value, found: &mut Vec<(String, 
 }
 
 /// `user.token` becomes `user_token`, and a plain `id` from `POST /notes` becomes `notes_id`. A
-/// number is added if the name is taken.
+/// value in a plain list, such as `["a1", "b2"]`, gets the name from the request alone. A number is
+/// added if the name is taken.
 fn unused_name(send: &str, path: &str, names: &HashSet<String>) -> String {
     let mut parts: Vec<_> = path
         .split('.')
         .filter(|part| part.parse::<usize>().is_err())
         .collect();
-    if parts == ["id"] {
+    if parts.is_empty() || parts == ["id"] {
         let folders = send
             .split('?')
             .next()
@@ -299,8 +300,9 @@ fn unused_name(send: &str, path: &str, names: &HashSet<String>) -> String {
             .skip(1);
         let last = folders
             .filter(|part| !part.is_empty() && !part.contains('{'))
-            .last();
-        parts.splice(..0, last);
+            .last()
+            .unwrap_or("value");
+        parts.insert(0, last);
     }
     let name = parts
         .join("_")
@@ -403,6 +405,15 @@ mod tests {
                 .map_or_else(|| loaded.to_string(), String::from);
             assert_eq!(sent, body);
         }
+    }
+
+    #[test]
+    fn names_a_value_after_its_place() {
+        let name = |send, path| unused_name(send, path, &HashSet::from(["ids".to_string()]));
+        assert_eq!(name("POST /users/login", "user.token"), "user_token");
+        assert_eq!(name("POST /notes?tag=a", "id"), "notes_id");
+        assert_eq!(name("GET /ids", "0"), "ids2");
+        assert_eq!(name("GET /", "0"), "value");
     }
 
     #[test]
