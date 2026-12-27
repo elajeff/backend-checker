@@ -154,7 +154,8 @@ fn in_several_variables(variables: &Variables) -> Option<Database> {
     None
 }
 
-fn in_spring_settings(folder: &Path, variables: &Variables) -> Result<Option<Database>> {
+/// The texts of Spring's settings files.
+fn spring_settings(folder: &Path) -> Result<Vec<String>> {
     let files = "src/main/resources/application*";
     let files = git(folder, &["ls-files", "-co", files])?;
     let read = |file| fs::read_to_string(folder.join(file)).unwrap_or_default();
@@ -165,15 +166,20 @@ fn in_spring_settings(folder: &Path, variables: &Variables) -> Result<Option<Dat
         .flat_map(|(_, text)| text.lines())
         .filter(|line| line.contains("active"))
         .collect();
-    for (file, text) in &texts {
+    let is_used = |file: &str| {
         // `application-dev.yml` only counts if the profile `dev` is on.
         let name = file.rsplit('/').next().unwrap_or_default();
         let profile = name.split('.').next().unwrap_or_default();
         let profile = profile.strip_prefix("application-");
-        if profile.is_some_and(|profile| !active.contains(profile)) {
-            continue;
-        }
-        if let Some(address) = spring_address(text, variables) {
+        profile.is_none_or(|profile| active.contains(profile))
+    };
+    let used = texts.into_iter().filter(|(file, _)| is_used(file));
+    Ok(used.map(|(_, text)| text).collect())
+}
+
+fn in_spring_settings(folder: &Path, variables: &Variables) -> Result<Option<Database>> {
+    for text in spring_settings(folder)? {
+        if let Some(address) = spring_address(&text, variables) {
             let options = address.options_of_copy();
             let copy = format!("jdbc:postgresql://127.0.0.1:{{db_port}}/{{db_name}}{options}");
             let mut env = Variables::from([("SPRING_DATASOURCE_URL".into(), copy)]);
@@ -218,8 +224,17 @@ fn in_sqlite_file(folder: &Path, variables: &Variables) -> Result<Option<Databas
     else {
         return Ok(None);
     };
+    let mut variables = variables.clone();
+    let in_spring = Regex::new(r#"(?m)^[^#\n]*(jdbc:sqlite:[^\s"'}]+)"#).unwrap();
+    for text in spring_settings(folder)? {
+        if let Some(url) = in_spring.captures(&text) {
+            // This variable goes before Spring's own files.
+            let name = "SPRING_DATASOURCE_URL".into();
+            variables.entry(name).or_insert(url[1].into());
+        }
+    }
     // Such as `sqlite:///./app.db`, or `file:./dev.db` for Prisma, which starts in its own folder.
-    let address = Regex::new(r"^(sqlite[+\w]*:(?:///)?|file:|)([^?]+)(\?.*)?$").unwrap();
+    let address = Regex::new(r"^((?:jdbc:)?sqlite[+\w]*:(?:///)?|file:|)([^?]+)(\?.*)?$").unwrap();
     let copy = |value: &str| {
         let parts = address.captures(value)?;
         let is_same = Path::new(&parts[2]).file_name() == Path::new(file).file_name();
@@ -443,6 +458,21 @@ mod tests {
         let env = "DATABASE_URL=postgresql://o:x@127.0.0.1:{db_port}/{db_name}\nDIRECT_URL=postgres://o:x@127.0.0.1:{db_port}/{db_name}?a=1\n";
         assert_eq!(database.env, read_env(env));
         assert_eq!(database.others, ["ANALYTICS_URL"]);
+    }
+
+    #[test]
+    fn points_spring_to_the_copy_of_its_sqlite_file() {
+        let folder = std::env::temp_dir().join("backend-checker-spring-sqlite");
+        let resources = folder.join("src/main/resources");
+        fs::create_dir_all(&resources).unwrap();
+        let settings = "spring.datasource.url=jdbc:sqlite:shop.db?foreign_keys=on\n";
+        fs::write(resources.join("application.properties"), settings).unwrap();
+        fs::write(folder.join("shop.db"), "SQLite format 3\0").unwrap();
+        git(&folder, &["init", "--quiet"]).unwrap();
+        let database = find(&folder, &[]).unwrap().unwrap();
+        fs::remove_dir_all(&folder).unwrap();
+        let url = "jdbc:sqlite:{db_file}?foreign_keys=on";
+        assert_eq!(database.env["SPRING_DATASOURCE_URL"], url);
     }
 
     #[test]
