@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsString;
+use std::hash::{BuildHasher, RandomState};
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
@@ -35,13 +36,16 @@ impl Follower {
         database: Option<(&Copy, u16)>,
         outside: &Outside,
     ) -> Result<Self> {
-        let folder = format!("backend-checker-{}-{name}", std::process::id());
+        // The app runs the scripts in it. On a shared computer, somebody else could make a folder
+        // with a name they can guess and put their own there.
+        let random = RandomState::new().hash_one(name);
+        let folder = format!("backend-checker-{name}-{random:x}");
         let mut follower = Self {
             folder: env::temp_dir().join(folder),
             jvm: None,
             env: BTreeMap::new(),
         };
-        fs::create_dir_all(&follower.folder)?;
+        fs::create_dir(&follower.folder)?;
         let written_in = |endings: &[&str]| -> Lines {
             let files = edited.iter();
             let files = files.filter(|(file, _)| endings.contains(&ending(file)));
