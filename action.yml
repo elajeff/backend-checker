@@ -9,7 +9,7 @@ inputs:
     description: The settings file.
     default: backend-checker.toml
   token:
-    description: Writes the comment. It needs `pull-requests: write`.
+    description: Writes the comment, so the job needs the permission to write pull requests.
     default: ${{ github.token }}
 
 runs:
