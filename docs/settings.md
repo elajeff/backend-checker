@@ -41,6 +41,24 @@ Every Next.js build gives other names and numbers to its files, scripts and form
 
 A version that's still built from the last check isn't built again. It is if the `build` command or something in `share` has changed.
 
+### Windows, Linux and macOS
+
+Commands and paths can be different on your machine and on GitHub or a teammate's. `[app.windows]`, `[app.linux]` and `[app.macos]` replace `share`, `build` and `start` there, and add to `env`:
+
+```toml
+[app]
+share = [".venv", ".env"]
+start = '.venv\Scripts\python.exe -m flask run --port {port}'
+
+[app.linux]
+share = []
+start = "python -m flask run --port {port}"
+```
+
+What isn't in there stays the same.
+
+### If an edit doesn't show
+
 Once the file is complete, change something a request returns and run a check. If it says 0 changed, the edit doesn't get into the build. In the RealWorld API, `nx build` took the old output from its cache, and `nx build --skip-nx-cache` fixed that.
 
 ## `[database]`
