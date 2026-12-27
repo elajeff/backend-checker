@@ -26,5 +26,5 @@ def notes():
 
 @app.get("/notes/<int:note>")
 def note(note):
-    found = rows("SELECT id, title FROM notes WHERE id = %s AND owner = %s", note, request.headers["X-User"])
+    found = rows("SELECT id, title FROM notes WHERE id = %s", note)
     return (jsonify(found[0]), 200) if found else ("", 404)
