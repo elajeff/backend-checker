@@ -435,7 +435,7 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 - After three requests that never get an answer, the rest aren't sent. The report says how many are missing.
 - Recording leaves out uploads, WebSockets, streams and Next.js server actions. If your login is a server action, [set its cookie yourself](docs/settings.md#recording). A CSRF token that goes from a cookie into a header isn't updated, so those requests get a 403.
 - Three copies of the app run at once, two of the old version and one of the new.
-- Without a `[database]` section the app uses its usual database, and the requests change it.
+- Only PostgreSQL and SQLite are copied. A check stops if it finds the address of another database, such as MySQL, unless you [allow it](docs/settings.md#app) to change that one. An address that's written in the code isn't found.
 - Pulling or switching branches looks like one big edit to the automatic checks.
 - Emails and calls to other services are only held back [in Java, Node and Python](docs/settings.md#calls-to-other-services). In other languages a check really sends them, at least three times. Point email and payment settings at something harmless in `env` there.
 - A list that the app returns in random order, such as a Java `Set`, isn't reported if any request got it in two orders from the old version. If that list is in only one or two answers, it can still show up as a change, and get an edit as its cause that has nothing to do with it.

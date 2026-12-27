@@ -28,6 +28,7 @@ If the app doesn't start, it says why and leaves the file for you to correct. A 
 | `let_through` | Hosts of other services that really get what the app sends them, such as `["api.openai.com"]`. A name counts for its subdomains too |
 | `openapi` | Path where the app serves its OpenAPI description as JSON |
 | `ready_seconds` | How long to wait for `ready`. 60 by default |
+| `change_data` | `true` lets a check change a database that isn't copied. Without it, a check stops if `.env` or the settings of Spring or Django name one, such as MySQL |
 | `answer_seconds` | How long to wait for each answer. After three requests without one, the rest aren't sent. 30 by default |
 
 `start` and `env` can contain `{port}`, and `{db_port}` and `{db_name}` for PostgreSQL or `{db_file}` for SQLite, and `{redis_port}` for [Redis](#redis). The app has to listen on `{port}`.

@@ -281,3 +281,32 @@ HTTPServer(('127.0.0.1', int(sys.argv[2])), SimpleHTTPRequestHandler).serve_fore
     let database = "DATABASE_URL = \"sqlite:///{db_file}?timeout=9\"\n\n[database]\nfile = \"latest/shop.db\"\n";
     assert!(settings.ends_with(database), "{settings}");
 }
+
+#[test]
+fn stops_before_requests_change_a_database_without_a_copy() {
+    let routes = r#"{ "GET /health": { "status": 200 }, "GET /items": { "status": 200 } }"#;
+    let project = Project::new("no-copy", ITEMS, routes);
+    for variables in [
+        "SHOP_DB=mysql+pymysql://app:secret@localhost/shop",
+        "MONGO_URI=\"mongodb+srv://app:secret@cluster.example.com\"",
+        "DATABASE_URL=postgresql://app:secret@localhost/shop",
+        "DB_CONNECTION=mysql\nDB_DATABASE=shop",
+    ] {
+        project.write(".env", variables);
+        let output = project.check();
+        let text = printed(&output);
+        let name = variables.split('=').next().unwrap();
+        assert!(text.contains(&format!("the database in {name} ")), "{text}");
+        assert!(!text.contains("secret"), "{text}");
+        assert_eq!(output.status.code(), Some(2));
+    }
+
+    project.write(".env", "TEST_DATABASE_URL=mysql://localhost/test");
+    assert_eq!(project.check().status.code(), Some(0));
+    project.write(".env", "DATABASE_URL=mysql://localhost/shop");
+    project.start_with(&format!(
+        "change_data = true\nstart = '\"{}\"'",
+        test_app().display()
+    ));
+    assert_eq!(project.check().status.code(), Some(0));
+}
