@@ -476,6 +476,27 @@ fn stops_the_app_on_ctrl_c() {
     assert_eq!(status.code(), Some(130));
 }
 
+/// A check adds to these variables itself.
+#[test]
+fn fills_the_port_into_options_for_java() {
+    let project = Project::new("options", HEALTH, &item_routes(200));
+    let settings = fs::read_to_string(project.0.join("backend-checker.toml")).unwrap();
+    let print = match cfg!(windows) {
+        true => "set > env.txt &",
+        false => "env > env.txt;",
+    };
+    let settings = settings.replace("start = '", &format!("start = '{print} "));
+    let options = "env = { JAVA_TOOL_OPTIONS = \"-Dserver.port={port}\",";
+    project.write(
+        "backend-checker.toml",
+        &settings.replace("env = {", options),
+    );
+    assert!(project.check().status.success());
+    let read = |file: &str| fs::read_to_string(project.0.join(file)).unwrap();
+    let filled = format!("JAVA_TOOL_OPTIONS=-Dserver.port={} ", read("port.txt"));
+    assert!(read("env.txt").contains(&filled));
+}
+
 #[test]
 fn needs_no_ready_path_but_a_request() {
     let project = Project::new("short", "", &item_routes(200));

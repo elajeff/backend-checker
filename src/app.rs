@@ -92,7 +92,10 @@ impl RunningApp {
             .current_dir(folder)
             .envs(NO_INSTALL)
             .envs(app.env.iter().map(|(name, value)| (name, fill(value))))
-            .envs(env)
+            .envs(env.iter().map(|(name, value)| {
+                let filled = value.to_str().map(|value| fill(value).into());
+                (name, filled.unwrap_or_else(|| value.clone()))
+            }))
             .stdin(Stdio::null())
             .stdout(output.try_clone()?)
             .stderr(output);
