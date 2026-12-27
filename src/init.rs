@@ -324,18 +324,26 @@ fn find_backend(folder: &Path, above: &[String]) -> Result<Found> {
     let read = |name: &str| fs::read_to_string(folder.join(name)).unwrap_or_default();
     let port = |name: &str| BTreeMap::from([(name.to_string(), "{port}".to_string())]);
 
+    // The script that brings the right version of a build tool. In a project with several parts it's
+    // in the folder above.
+    let wrapper = |[windows, other]: [&str; 2], usual: &str| {
+        let name = if cfg!(windows) { windows } else { other };
+        let mut paths = above.iter().map(|above| format!("{above}{name}"));
+        let path = paths.find(|path| folder.join(path).exists());
+        // `cmd` needs the backslash, and `sh` doesn't look in the current folder by itself.
+        path.map_or(usual.to_string(), |path| match cfg!(windows) {
+            true => format!(".\\{}", path.replace('/', "\\")),
+            false => format!("./{path}"),
+        })
+    };
+
     if read("pom.xml").contains("spring-boot") {
         // The jar of the last version stays there under its own name, and `start` would still run it.
         let without_jar = match cfg!(windows) {
             true => "del /q target\\*.jar 2>nul &",
             false => "rm -f target/*.jar;",
         };
-        // `cmd` needs the backslash, and `sh` doesn't look in the current folder by itself.
-        let maven = match cfg!(windows) {
-            true if folder.join("mvnw.cmd").exists() => ".\\mvnw.cmd",
-            false if folder.join("mvnw").exists() => "./mvnw",
-            _ => "mvn",
-        };
+        let maven = wrapper(["mvnw.cmd", "mvnw"], "mvn");
         return Ok(Found {
             kind: "a Spring Boot app built with Maven",
             build: Some(format!("{without_jar} {maven} -q -DskipTests package")),
@@ -346,28 +354,16 @@ fn find_backend(folder: &Path, above: &[String]) -> Result<Found> {
         });
     }
     if (read("build.gradle") + &read("build.gradle.kts")).contains("org.springframework.boot") {
-        // In a project with several parts it's in the folder above.
-        let wrapper = |name: &str| {
-            let mut paths = above.iter().map(|above| format!("{above}{name}"));
-            paths.find(|path| folder.join(path).exists())
-        };
+        let gradle = wrapper(["gradlew.bat", "gradlew"], "gradle");
         // Without a name in `settings.gradle`, the jar is named after the folder, and the copy is in
         // another one.
         let build = match cfg!(windows) {
-            true => {
-                let gradle = wrapper("gradlew.bat").map_or("gradle".into(), |path| {
-                    format!(".\\{}", path.replace('/', "\\"))
-                });
-                format!(
-                    "del /q build\\libs\\*.jar 2>nul & {gradle} -q bootJar && ren build\\libs\\*.jar app.jar"
-                )
-            }
-            false => {
-                let gradle = wrapper("gradlew").map_or("gradle".into(), |path| format!("./{path}"));
-                format!(
-                    "rm -f build/libs/*.jar; {gradle} -q bootJar && mv build/libs/*.jar build/libs/app.jar"
-                )
-            }
+            true => format!(
+                "del /q build\\libs\\*.jar 2>nul & {gradle} -q bootJar && ren build\\libs\\*.jar app.jar"
+            ),
+            false => format!(
+                "rm -f build/libs/*.jar; {gradle} -q bootJar && mv build/libs/*.jar build/libs/app.jar"
+            ),
         };
         return Ok(Found {
             kind: "a Spring Boot app built with Gradle",
