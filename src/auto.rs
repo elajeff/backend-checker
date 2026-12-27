@@ -203,22 +203,36 @@ fn check(folder: &Path) -> Result<Option<Found>> {
     let only_settings = edited.lines().all(is_ours);
 
     let mut results = Vec::new();
+    let mut without_requests = Vec::new();
     for config in configs {
         // Also if only the settings were edited, so the AI hears about a mistake in them.
         let settings = Settings::load(&config)?;
-        if !only_settings && let Some(result) = compare(&settings, &config, &old, &new)? {
+        if only_settings {
+            continue;
+        }
+        if settings.requests.is_empty() {
+            let edited = watched(&settings, &config, &old, &new)?;
+            let edited: Vec<_> = edited.lines().filter(|file| can_matter(file)).collect();
+            if !edited.is_empty() {
+                without_requests.push(ask_for_first_requests(&settings, &config, &edited, &old));
+            }
+        } else if let Some(result) = compare(&settings, &config, &old, &new)? {
             results.push((config, result));
         }
     }
     if results.is_empty() {
-        return Ok(None);
+        return Ok((!without_requests.is_empty()).then(|| Found {
+            line: "Backend not checked yet, since there are no requests to send.".into(),
+            message: Some(without_requests.join("\n\n")),
+        }));
     }
     let compared = results.iter().map(|(_, result)| result);
     status::save(folder, compared.clone())?;
     let data = checkout::data_folder(folder)?;
     let changes = text(&results, &old, &data.join("report.txt"), &prompts)?;
     let failures = ask_about_failures(&results, &old, &data.join("failed.txt"))?;
-    let messages: Vec<_> = changes.into_iter().chain(failures).collect();
+    let messages = changes.into_iter().chain(failures);
+    let messages: Vec<_> = messages.chain(without_requests).collect();
     // Nobody expects a check after a new test.
     if messages.is_empty() && !edited.lines().any(can_matter) {
         return Ok(None);
@@ -229,13 +243,18 @@ fn check(folder: &Path) -> Result<Option<Found>> {
     }))
 }
 
+/// The edited files, without the ones that aren't in `watch`.
+fn watched(settings: &Settings, config: &Path, old: &str, new: &str) -> Result<String> {
+    let mut diff = vec!["diff", "--name-only", old, new, "--"];
+    diff.extend(settings.app.watch.iter().map(String::as_str));
+    git(&settings.folder(config)?, &diff)
+}
+
 /// Compares two commits, unless nothing in `watch` was edited.
 fn compare(settings: &Settings, config: &Path, old: &str, new: &str) -> Result<Option<Comparison>> {
     let App { share, watch, .. } = &settings.app;
     let project = settings.folder(config)?;
-    let mut diff = vec!["diff", "--name-only", old, new, "--"];
-    diff.extend(watch.iter().map(String::as_str));
-    if !watch.is_empty() && git(&project, &diff)?.is_empty() {
+    if !watch.is_empty() && watched(settings, config, old, new)?.is_empty() {
         return Ok(None);
     }
     let before = checkout::check_out(&project, old, share, &[])?;
@@ -323,6 +342,56 @@ this compares with the version from before the edit again. Then tell them what i
 If the files aren't part of the backend, tell the user that instead, and offer to list the \
 backend's paths as `watch` in `[app]`, so that edits elsewhere are skipped."
     )
+}
+
+/// `old` is the version from before the edit.
+fn ask_for_first_requests(
+    settings: &Settings,
+    config: &Path,
+    edited: &[&str],
+    old: &str,
+) -> String {
+    let edited: Vec<_> = edited.iter().map(|file| file.to_string()).collect();
+    let files = first_lines(&edited);
+    let config = config.display();
+    let mut text = format!(
+        "\
+backend-checker sends requests to the backend from before and after an edit, but {config} has none \
+yet. The user wants the first ones. These files were just edited:
+
+  {files}
+
+"
+    );
+    if settings.database.is_none() {
+        text += "\
+- The file has no `[database]`. If the app uses one, add that first, or the requests change the \
+user's own data.
+";
+    }
+    if settings.app.openapi.is_some() {
+        text += &format!(
+            "\
+- Run `backend-checker requests --config \"{config}\"`. It writes some from the app's own \
+description of its routes. Then add what's missing.
+"
+        );
+    }
+    text += &format!(
+        "\
+- `backend-checker settings` prints how to write them and which ones are good to have. Take the \
+routes from the code, starting with the ones that use the edited files. Use two users if the app \
+has a login, so that a missing check on who's asking shows.
+- Leave the backend's code as it is.
+
+Then run this, which can take a minute or two, and correct requests that fail but shouldn't:
+
+  backend-checker --config \"{config}\" --against {old}
+
+At the end, tell the user in a few plain sentences how many requests there are now, which routes \
+have none, and what the run shows about the edit."
+    );
+    text
 }
 
 /// `old` is the version from before the edit.

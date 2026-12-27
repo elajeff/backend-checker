@@ -231,6 +231,7 @@ Grok Build was called Cursor and still uses that folder. Its terminal version, `
 - `UserPromptSubmit`, or `Stop` in Antigravity, keeps your last 5 messages to the AI in `.git/backend-checker/asked.json`, at most 2000 characters of each, until the next check. The AI gets them with the changes, to tell which ones you asked for.
 - The files are saved as a commit under `refs/worktree/backend-checker`, which isn't on any branch and isn't pushed. Ignored files aren't in it.
 - Both versions run from checkouts in `.git/backend-checker`. Whatever they need from outside Git has to be in `share`.
+- If there are no requests yet, the AI is asked to write the first ones, starting with the routes that use the edited files, and to run the check once more.
 - If some edited lines didn't run, the AI is asked to add requests for up to 20 of them and to run the check once more. An edit that only touches `backend-checker.toml` doesn't start another check.
 - If it can't tell which lines ran, the AI is asked to compare the edit with the requests and tell you what they don't seem to reach. It only offers to add requests. If the files aren't part of the backend, it offers to set `watch`.
 - If requests already failed before the edit, the AI is asked to look at up to 20 of them. It adds `status` to the ones that are meant to fail and corrects wrong requests. If the backend is wrong, it only tells you. It's asked once per request.
