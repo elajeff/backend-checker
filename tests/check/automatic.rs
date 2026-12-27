@@ -187,6 +187,32 @@ fn automatic_checks_ask_once_about_a_request_that_already_failed() {
 }
 
 #[test]
+fn automatic_checks_ask_once_for_each_settings_file() {
+    let routes = |edit: &str| {
+        format!(
+            r#"{{ "GET /health": {{ "status": 200 }}, "GET /broken": {{ "status": 500 }}, "GET /{edit}": {{}} }}"#
+        )
+    };
+    let request = "watch = [\"routes.json\"]\n[[request]]\nsend = \"GET /broken\"\n";
+    let project = Project::new("ask-two", request, &routes("a"));
+    for folder in ["one", "two"] {
+        fs::create_dir(project.0.join(folder)).unwrap();
+        for file in ["backend-checker.toml", "routes.json"] {
+            fs::copy(project.0.join(file), project.0.join(folder).join(file)).unwrap();
+        }
+    }
+    fs::remove_file(project.0.join("backend-checker.toml")).unwrap();
+    project.git("add .");
+    project.git("-c user.name=test -c user.email=test@example.com commit --quiet -m folders");
+    auto(&project, "on");
+    for (folder, edit, is_asked) in [("one", "b", true), ("two", "b", true), ("one", "c", false)] {
+        project.write(&format!("{folder}/routes.json"), &routes(edit));
+        let (_, text) = auto_check(&project);
+        assert_eq!(text.contains("GET /broken"), is_asked, "{text}");
+    }
+}
+
+#[test]
 fn automatic_checks_say_when_they_cannot_follow_an_edit() {
     let request = "[[request]]\nsend = \"GET /items\"\n";
     let project = Project::new("not-followed", request, &item_routes(200));
