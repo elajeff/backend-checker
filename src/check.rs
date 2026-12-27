@@ -216,7 +216,12 @@ pub fn compare_versions(
         accepted,
         slower,
         sent: old.answers.len(),
-        not_checked: [stopped, not_saved(settings, &old)].concat(),
+        not_checked: [
+            stopped,
+            not_saved(settings, &old),
+            ignored_redis(&old, &new),
+        ]
+        .concat(),
         not_run,
         not_followed,
         already_failed: already_failed(settings, &old, &new),
@@ -385,6 +390,16 @@ fn held(old: &Run, new: &Run) -> Vec<String> {
     calls
         .map(|(call, times)| report::with_times(&call, times))
         .collect()
+}
+
+/// With another Redis, one version could answer with what another one cached.
+fn ignored_redis(old: &Run, new: &Run) -> Vec<String> {
+    let text = "The app never connected to the Redis it was given. If it uses another one, the \
+                versions share that, and a change can be hidden. Set the variable it reads the \
+                address from in [app.env], with {redis_port} as the port. If it doesn't use Redis, \
+                remove [redis].";
+    let is_ignored = old.ignored_redis && new.ignored_redis;
+    is_ignored.then(|| text.into()).into_iter().collect()
 }
 
 pub fn not_saved(settings: &Settings, old: &Run) -> Vec<String> {

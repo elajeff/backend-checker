@@ -118,6 +118,7 @@ dependencies = [
  "anyhow",
  "ctrlc",
  "mailparse",
+ "percent-encoding",
  "postgres",
  "process-wrap",
  "rcgen",

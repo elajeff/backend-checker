@@ -14,6 +14,7 @@ use crate::log::{self, Log, Moment, Transaction};
 use crate::outside::Outside;
 use crate::progress;
 use crate::proxy::Proxy;
+use crate::redis::Redis;
 use crate::report;
 use crate::requests::{Answer, Session};
 use crate::settings::{Request, Settings};
@@ -47,6 +48,8 @@ pub struct Run {
     pub started: f64,
     /// How long the requests took.
     pub seconds: f64,
+    /// Whether it got a Redis and never connected to it.
+    pub ignored_redis: bool,
 }
 
 /// A version of the backend that's running, with its own copy of the database.
@@ -56,6 +59,7 @@ pub struct Version<'a> {
     // Dropped in this order, since the app is connected to the proxy.
     app: RunningApp,
     proxy: Option<Proxy>,
+    redis: Option<Redis>,
     log: Log,
     follower: Follower,
     _copy: Option<Copy>,
@@ -81,7 +85,7 @@ impl<'a> Version<'a> {
         progress::show(name, "starting");
         let log = Log::default();
         let (mut proxy, mut copy) = (None, None);
-        let places = match database {
+        let mut places = match database {
             Some(Source::Postgres(server)) => {
                 let name = server.copy(name)?;
                 let port = proxy.insert(Proxy::start(server.port(), &log)?).port;
@@ -95,6 +99,14 @@ impl<'a> Version<'a> {
             }
             None => Vec::new(),
         };
+        let redis = settings.redis.as_ref();
+        let redis = redis.map(|redis| Redis::start(&redis.url, folder, name));
+        let redis = redis.transpose()?;
+        places.extend(
+            redis
+                .iter()
+                .map(|redis| ("{redis_port}", redis.port().to_string())),
+        );
         let database = copy.as_ref().zip(proxy.as_ref());
         let database = database.map(|(copy, proxy)| (copy, proxy.port));
         let app = &settings.app;
@@ -132,6 +144,7 @@ impl<'a> Version<'a> {
             name,
             app,
             proxy,
+            redis,
             log,
             follower,
             _copy: copy,
@@ -237,6 +250,9 @@ impl<'a> Version<'a> {
             if !was_used && !is_sqlite {
                 bail!("the app never connected to its copy of the database");
             }
+        }
+        if let Some(redis) = self.redis {
+            run.ignored_redis = !redis.finish()?;
         }
         run.transactions.extend(self.log.take_transactions());
         Ok(run)

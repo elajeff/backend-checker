@@ -29,7 +29,7 @@ If the app doesn't start, it says why and leaves the file for you to correct. A 
 | `ready_seconds` | How long to wait for `ready`. 60 by default |
 | `answer_seconds` | How long to wait for each answer. After three requests without one, the rest aren't sent. 30 by default |
 
-`start` and `env` can contain `{port}`, and `{db_port}` and `{db_name}` for PostgreSQL or `{db_file}` for SQLite. The app has to listen on `{port}`.
+`start` and `env` can contain `{port}`, and `{db_port}` and `{db_name}` for PostgreSQL or `{db_file}` for SQLite, and `{redis_port}` for [Redis](#redis). The app has to listen on `{port}`.
 
 In `cmd` a program path needs backslashes: `start = '.venv\Scripts\python.exe -m uvicorn app.main:app --port {port}'`. The single quotes keep TOML from reading them as escapes.
 
@@ -119,6 +119,26 @@ Your dev server can keep running. What it has written but not moved into the fil
 ### Before the first request
 
 `idle_seconds` goes at the top of the file, above `[app]`. It's how long to watch the app before the first request, to learn what it sends on its own. 1 by default. Raise it if the app is still busy with its own work by then. After the last request, the app is watched for one more second, or for 5 if a query seems to have changed, since a scheduled job or a query that comes late can look like a change.
+
+## `[redis]`
+
+```toml
+[app.env]
+REDIS_URL = "redis://127.0.0.1:{redis_port}"
+
+[redis]
+url = "redis://localhost:6379"
+```
+
+Without this, all versions use the same Redis. Then the new version can answer with what the old one cached, and the change doesn't show. If a worker of yours is running, it also gets the jobs that a check puts in a queue.
+
+- Each version gets numbered databases that were empty, from the last one down. They're emptied again after the run, and your own aren't touched.
+- `url` is a Redis or Valkey on this machine. Nothing is copied from it, so the versions start without your sessions and caches. If it needs a password, put it in both addresses.
+- If the app reads a host and a port, `{redis_port}` goes into the variable for the port.
+- `SELECT` works, and `FLUSHALL` only empties the database that the version is using.
+- Messages sent with `PUBLISH` still reach every version, since Redis doesn't keep them apart by database.
+- What the app writes to Redis isn't compared, only its answers.
+- It doesn't work with Redis Cluster or Upstash.
 
 ## Calls to other services
 

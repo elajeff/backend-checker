@@ -14,6 +14,7 @@ use crate::sqlite;
 pub struct Settings {
     pub app: App,
     pub database: Option<Database>,
+    pub redis: Option<Redis>,
     /// How long to watch the app before the first request, to learn what it does on its own.
     #[serde(default = "default_idle_seconds")]
     pub idle_seconds: u64,
@@ -35,8 +36,16 @@ pub struct Database {
     pub file: Option<PathBuf>,
 }
 
+/// The Redis whose empty databases the versions get.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Redis {
+    pub url: String,
+}
+
 /// How to start the backend. `start` and `env` can contain `{port}`, the port it has to listen
-/// on, and with a database also `{db_port}` and `{db_name}`, or `{db_file}` for SQLite.
+/// on, and with a database also `{db_port}` and `{db_name}`, or `{db_file}` for SQLite. With Redis
+/// it's `{redis_port}`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct App {
@@ -160,7 +169,13 @@ impl App {
 
     /// Without the values that are only known once a version starts.
     pub fn build_env(&self) -> impl Iterator<Item = (&String, &String)> {
-        let places = ["{port}", "{db_port}", "{db_name}", "{db_file}"];
+        let places = [
+            "{port}",
+            "{db_port}",
+            "{db_name}",
+            "{db_file}",
+            "{redis_port}",
+        ];
         let is_known = move |value: &str| !places.iter().any(|name| value.contains(name));
         self.env.iter().filter(move |(_, value)| is_known(value))
     }
@@ -203,6 +218,9 @@ impl Settings {
         if is_postgres && !(settings.app.uses("{db_port}") && settings.app.uses("{db_name}")) {
             // The app would connect to its usual database, and the requests would change it.
             bail!("`start` or `env` has to pass {{db_port}} and {{db_name}} to the app");
+        }
+        if settings.redis.is_some() && !settings.app.uses("{redis_port}") {
+            bail!("`start` or `env` has to pass {{redis_port}} to the app");
         }
         for request in &settings.requests {
             if let Some(user) = &request.user

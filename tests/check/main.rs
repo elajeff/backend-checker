@@ -7,6 +7,7 @@ mod init;
 mod lines;
 mod outside;
 mod record;
+mod redis;
 mod routes;
 mod sqlite;
 
