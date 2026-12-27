@@ -79,6 +79,9 @@ pub struct App {
     /// Allows requests to change a database that isn't copied.
     #[serde(default)]
     pub change_data: bool,
+    /// Hosts that are asked once. Every version gets the same answer after that.
+    #[serde(default)]
+    pub save_answers: Vec<String>,
     #[serde(default)]
     windows: System,
     #[serde(default)]

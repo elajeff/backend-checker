@@ -110,7 +110,7 @@ impl<'a> Version<'a> {
         let database = copy.as_ref().zip(proxy.as_ref());
         let database = database.map(|(copy, proxy)| (copy, proxy.port));
         let app = &settings.app;
-        let outside = Outside::start(&app.let_through, &log)?;
+        let outside = Outside::start(app, checkout::answers_folder(folder)?, &log)?;
         let follower = Follower::start(app, folder, name, edited, database, &outside)?;
         let app = RunningApp::start(&settings.app, folder, &places, &follower.env);
         let is_sent_to_copy = settings.app.uses("{db_file}") || follower.noted("copy");

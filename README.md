@@ -271,6 +271,8 @@ I asked Claude for a default of 5 articles instead of 10 in the Express RealWorl
 >
 > As you asked: the `orderBy` block is gone, and the default is now 5 instead of 10.
 
+If the backend asks an AI service such as OpenAI, your AI asks you once if a check may do that too. The answer is [kept on your computer](docs/settings.md#calls-to-other-services) and given to both versions, so you pay for each different prompt once.
+
 If there are no requests yet, the AI writes the first ones, and the edit is checked with them. If no request ran an edited line, the AI gets those lines too. It adds requests for them to `backend-checker.toml`, runs the check again and tells you what came out. I asked Claude to lower the oldest age of a pet in Petclinic from 50 years to 30. None of my requests had an old pet, so it added two:
 
 > The run shows the new limit working: a pet born 1996-12-22, one day past 30 years, was accepted (201) before the edit and is now rejected (400) with "Birth date cannot be older than 30 years".

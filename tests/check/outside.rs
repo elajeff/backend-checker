@@ -1,3 +1,4 @@
+use crate::automatic::{auto, auto_check};
 use crate::lines::python;
 use crate::*;
 
@@ -58,7 +59,7 @@ GET /pay
 These calls to other services were held back:
   POST https://chat.example/messages
   POST https://pay.example/v1/payments/*
-Each got an empty answer, as if it had worked. If the app needs the real one, add the host to `let_through`.
+Each got an empty answer, as if it had worked. If the app needs a real one, add the host to `save_answers` to ask once and keep the answer, or to `let_through` to ask every time.
 ";
     assert!(text.starts_with(expected), "{text}");
 }
@@ -277,4 +278,24 @@ These calls to other services were held back:
   an email
 ";
     assert!(text.starts_with(expected), "{text}");
+}
+
+#[test]
+#[ignore = "needs Node"]
+fn asks_once_if_a_check_can_ask_an_ai_service() {
+    let app = "\
+const url = 'https://api.openai.com/v1/responses';
+require('http').createServer(async (request, response) => {
+  if (request.url === '/pay') await fetch(url, { method: 'POST', body: '{}' });
+  response.end();
+}).listen(process.env.PORT);
+";
+    let project = project("outside-ai", "node app.js", "app.js", app);
+    auto(&project, "on");
+    let question = "save_answers = [\"api.openai.com\"]";
+    for asks in [true, false] {
+        project.write("app.js", &format!("{app}// {asks}\n"));
+        let (_, text) = auto_check(&project);
+        assert_eq!(text.contains(question), asks, "{text}");
+    }
 }

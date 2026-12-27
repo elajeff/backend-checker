@@ -12,6 +12,7 @@ use crate::checkout::{self, git};
 use crate::compare::cut_at;
 use crate::edits::{Edits, can_matter};
 use crate::notes;
+use crate::outside::ai_service;
 use crate::settings::{App, Settings};
 use crate::status;
 use crate::switch;
@@ -257,7 +258,9 @@ fn check(folder: &Path) -> Result<Option<Found>> {
     let not_checked = say_what_is_not_checked(&results, &data.join("not_checked.json"))?;
     let notes = say_what_is_worth_knowing(&results, &data)?;
     let messages = changes.into_iter().chain(not_checked).chain(failures);
-    let messages: Vec<_> = messages.chain(without_requests).chain(notes).collect();
+    let ai_services = ask_about_ai_services(&results, &data.join("ai_services.json"))?;
+    let messages = messages.chain(without_requests).chain(notes);
+    let messages: Vec<_> = messages.chain(ai_services).collect();
     // Nobody expects a check after a new test.
     if messages.is_empty() && !edited.lines().any(can_matter) {
         return Ok(None);
@@ -406,6 +409,35 @@ untested."
     )
 }
 
+/// Asks once for each service.
+fn ask_about_ai_services(results: &[(PathBuf, Comparison)], file: &Path) -> Result<Option<String>> {
+    let mut messages = Vec::new();
+    for (config, result) in results {
+        let services = result.held.iter().filter_map(|call| ai_service(call));
+        let mut services: Vec<_> = services.map(String::from).collect();
+        services.sort();
+        services.dedup();
+        let before = status::remember(file, config, &services)?;
+        services.retain(|host| !before.contains(host));
+        if services.is_empty() {
+            continue;
+        }
+        messages.push(format!(
+            "\
+The backend asks an AI service, {}. In the check it only got an empty answer, so what it does with a \
+real one isn't tested. At the end of your answer, ask the user if a check may really ask it. Tell \
+them that it uses their key and costs one call for each different text the backend sends, and that \
+the answer is kept on this computer and given to both versions. If they say yes, add this to [app] in \
+{}, together with the hosts that are there already, and run the check again:
+
+  save_answers = {services:?}",
+            services.join(" and "),
+            config.display()
+        ));
+    }
+    Ok((!messages.is_empty()).then(|| messages.join("\n\n")))
+}
+
 /// Problems in the code as it is now, once each.
 fn say_what_is_worth_knowing(
     results: &[(PathBuf, Comparison)],
@@ -506,8 +538,8 @@ fn ask_about_failures(
                 "
 - If it only fails because the app needs the real answer of one of these calls to other services, \
 leave the request as it is and tell the user which call. The check holds them back and gives the \
-app an empty answer. If the user adds the host to `let_through` in `[app]`, they're really sent, at \
-least three times in every check:
+app an empty answer. If the user adds the host to `save_answers` in `[app]`, it's asked once and the \
+answer is kept:
   {}",
                 first_lines(&result.held)
             ),

@@ -249,6 +249,14 @@ pub fn data_folder(project: &Path) -> Result<PathBuf> {
     Ok(folder)
 }
 
+/// Where the answers of other services are kept. `folder` can be a checkout of the project.
+pub fn answers_folder(folder: &Path) -> Result<PathBuf> {
+    let git_folder = PathBuf::from(git(folder, &["rev-parse", "--absolute-git-dir"])?);
+    let project = fs::read_to_string(git_folder.join(PROJECT));
+    let project = project.map_or(folder.to_path_buf(), PathBuf::from);
+    Ok(data_folder(&project)?.join("answers"))
+}
+
 /// Two runs at the same time would use the same folders and database copies. The lock is gone
 /// when the file is dropped.
 pub fn lock(project: &Path) -> Result<File> {
