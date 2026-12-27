@@ -1,0 +1,25 @@
+name: Backend
+
+on: pull_request
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env: { POSTGRES_PASSWORD: test, POSTGRES_DB: notes }
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.14" }
+      - run: pip install flask psycopg2-binary
+      - run: psql postgresql://postgres:test@127.0.0.1:5432/notes -f example/schema.sql
+      - uses: ./
+        with: { config: example/backend-checker.toml }
