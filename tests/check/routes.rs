@@ -61,7 +61,7 @@ fn writes_requests_for_two_users() {
     project.write("app.js", APP);
 
     let output = project.run(&["requests"]);
-    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    let text = printed(&output);
     assert!(output.status.success(), "{text}");
     let left_out = "\n  POST /reports: 422 {\"error\":\"no such month\"}\n";
     assert!(text.ends_with(left_out), "{text}");
@@ -99,8 +99,7 @@ send = "DELETE /notes/{note}"
 as = "ria""#;
     assert_eq!(lines.join("\n"), expected);
 
-    project.git("add .");
-    project.git("-c user.name=test -c user.email=test@example.com commit --quiet -m app");
+    project.commit("app");
     let without_owner = APP.replace("note.owner === owner", "true");
     project.write("app.js", &without_owner);
     let text = String::from_utf8(project.check().stdout).unwrap();

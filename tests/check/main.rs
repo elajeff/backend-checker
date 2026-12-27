@@ -18,6 +18,9 @@ use std::time::{Duration, Instant};
 /// For tests that need any request.
 const HEALTH: &str = "[[request]]\nsend = \"GET /health\"\n";
 
+/// For the routes of `item_routes`.
+const ITEMS: &str = "[[request]]\nsend = \"GET /items\"\n";
+
 /// A Git repository with a settings file and the test app's routes, all committed.
 struct Project(PathBuf);
 
@@ -34,8 +37,7 @@ impl Project {
         fs::write(folder.join("routes.json"), routes).unwrap();
         let project = Self(folder);
         project.git("init --quiet");
-        project.git("add .");
-        project.git("-c user.name=test -c user.email=test@example.com commit --quiet -m first");
+        project.commit("first");
         project
     }
 
@@ -43,6 +45,20 @@ impl Project {
         let mut git = Command::new("git");
         git.args(args.split(' ')).current_dir(&self.0);
         assert!(git.status().unwrap().success(), "git {args}");
+    }
+
+    fn commit(&self, message: &str) {
+        self.git("add .");
+        self.git(&format!(
+            "-c user.name=test -c user.email=test@example.com commit --quiet -m {message}"
+        ));
+    }
+
+    /// Replaces the line in the settings that starts the test app.
+    fn start_with(&self, lines: &str) {
+        let settings = fs::read_to_string(self.0.join("backend-checker.toml")).unwrap();
+        let start = format!("start = '\"{}\"'", test_app().display());
+        self.write("backend-checker.toml", &settings.replace(&start, lines));
     }
 
     fn write(&self, file: &str, text: &str) {
@@ -75,6 +91,11 @@ impl Project {
         eprint!("{}", String::from_utf8_lossy(&output.stderr));
         output
     }
+}
+
+/// Both streams of a check, since errors and progress go to the other one.
+fn printed(output: &Output) -> String {
+    String::from_utf8([&output.stdout[..], &output.stderr].concat()).unwrap()
 }
 
 /// The report without the edits its changes come from, for tests about something else.
@@ -167,7 +188,7 @@ fn signs_in_and_reuses_what_the_answers_gave() {
             .replace("status\": 0", "status\": 500"),
     );
     let output = project.check();
-    let text = without_causes(&[output.stdout, output.stderr].concat());
+    let text = without_causes(printed(&output).as_bytes());
     let lines: Vec<_> = text
         .lines()
         .filter(|line| !line.is_empty() && !line.starts_with("  answer:"))
@@ -198,12 +219,11 @@ fn compares_with_the_last_commit() {
         "GET /health": { "status": 200 },
         "GET /items": { "status": 200 }
     }"#;
-    let request = "[[request]]\nsend = \"GET /items\"\n";
-    let project = Project::new("last-commit", request, routes);
+    let project = Project::new("last-commit", ITEMS, routes);
     let edited = routes.replace(r#"items": { "status": 200"#, r#"items": { "status": 500"#);
     project.write("routes.json", &edited);
     let output = project.check();
-    let text = without_causes(&[output.stdout, output.stderr].concat());
+    let text = without_causes(printed(&output).as_bytes());
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         text,
@@ -248,8 +268,7 @@ Add --full to see every change.
 
 #[test]
 fn lists_requests_that_got_slower() {
-    let request = "[[request]]\nsend = \"GET /items\"\n";
-    let project = Project::new("slower", request, &item_routes(200));
+    let project = Project::new("slower", ITEMS, &item_routes(200));
     let slow =
         item_routes(200).replace("\"status\": 200 } }", "\"status\": 200, \"wait\": 1000 } }");
     project.write("routes.json", &slow);
@@ -294,8 +313,7 @@ If one is meant to fail, add the status to it, such as `status = 404`.
 
 #[test]
 fn stops_when_a_version_keeps_hanging() {
-    let request = "[[request]]\nsend = \"GET /items\"\n";
-    let requests = format!("answer_seconds = 1\n{request}repeat = 5\n");
+    let requests = format!("answer_seconds = 1\n{ITEMS}repeat = 5\n");
     let project = Project::new("hanging", &requests, &item_routes(200));
     let hanging = item_routes(200).replace("\"status\": 200 } }", "\"hang\": true } }");
     project.write("routes.json", &hanging);
@@ -406,8 +424,7 @@ fn ignores_the_folder_a_version_runs_in() {
 /// Such as in an error from a package, since both versions use the project's own `node_modules`.
 #[test]
 fn ignores_the_folder_of_the_project_in_a_worktree() {
-    let request = "[[request]]\nsend = \"GET /items\"\n";
-    let project = Project::new("worktree", request, "{}");
+    let project = Project::new("worktree", ITEMS, "{}");
     project.git("worktree add --quiet --detach .git/linked");
     let linked = Project(project.0.join(".git/linked"));
     let path = linked.0.display().to_string().replace('\\', "/");
@@ -515,8 +532,7 @@ fn needs_no_ready_path_but_a_request() {
         assert!(text.contains("has no requests yet"), "{text}");
     }
 
-    let request = "[[request]]\nsend = \"GET /items\"\n";
-    project.write("backend-checker.toml", &(settings + request));
+    project.write("backend-checker.toml", &(settings + ITEMS));
     let output = project.check();
     let text = String::from_utf8(output.stdout).unwrap();
     assert_eq!(text, "0 of 1 requests changed\n");

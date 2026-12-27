@@ -1,5 +1,3 @@
-use std::fs;
-
 use crate::lines::python;
 use crate::*;
 
@@ -33,12 +31,9 @@ require('http').createServer((request, response) => {
 
 fn project(name: &str, start: &str, file: &str, app: &str) -> Project {
     let project = Project::new(name, "[[request]]\nsend = 'GET /pay'\n", "{}");
-    let settings = fs::read_to_string(project.0.join("backend-checker.toml")).unwrap();
-    let test_app = format!("\"{}\"", test_app().display());
-    project.write("backend-checker.toml", &settings.replace(&test_app, start));
+    project.start_with(&format!("start = '{start}'"));
     project.write(file, app);
-    project.git("add .");
-    project.git("-c user.name=test -c user.email=test@example.com commit --quiet -m app");
+    project.commit("app");
     project
 }
 

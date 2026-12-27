@@ -11,14 +11,7 @@ pub fn python() -> &'static str {
 fn python_project(name: &str, notes: &str) -> Project {
     let requests = "[[request]]\nsend = \"GET /notes/1\"\n";
     let project = Project::new(name, requests, "{}");
-    let settings = fs::read_to_string(project.0.join("backend-checker.toml")).unwrap();
-    let start = settings
-        .lines()
-        .find(|line| line.starts_with("start"))
-        .unwrap();
-    let command = format!("start = '{} app.py'", python());
-    let settings = settings.replace(start, &command);
-    project.write("backend-checker.toml", &settings);
+    project.start_with(&format!("start = '{} app.py'", python()));
     project.write(
         "app.py",
         "\
@@ -39,8 +32,7 @@ HTTPServer(('127.0.0.1', int(os.environ['PORT'])), Handler).serve_forever()
     );
     project.write("notes.py", notes);
     project.write(".git/info/exclude", "__pycache__");
-    project.git("add .");
-    project.git("-c user.name=test -c user.email=test@example.com commit --quiet -m python");
+    project.commit("python");
     project
 }
 
@@ -97,13 +89,7 @@ def drop(id):
 fn lists_edited_node_lines_that_no_request_ran() {
     let requests = "[[request]]\nsend = \"GET /notes/1\"\n";
     let project = Project::new("node", requests, "{}");
-    let settings = fs::read_to_string(project.0.join("backend-checker.toml")).unwrap();
-    let start = settings
-        .lines()
-        .find(|line| line.starts_with("start"))
-        .unwrap();
-    let settings = settings.replace(start, "build = 'node build.js'\nstart = 'node app.js'");
-    project.write("backend-checker.toml", &settings);
+    project.start_with("build = 'node build.js'\nstart = 'node app.js'");
     project.write(".gitignore", "built.js*");
     project.write(
         "build.js",
@@ -153,8 +139,7 @@ function save(note) {
 ";
     project.write("app.js", &app);
     project.write("notes.ts", notes);
-    project.git("add .");
-    project.git("-c user.name=test -c user.email=test@example.com commit --quiet -m node");
+    project.commit("node");
     project.write(
         "app.js",
         &app.replace(
@@ -170,7 +155,7 @@ function save(note) {
         ),
     );
     let output = project.check();
-    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    let text = printed(&output);
     assert_eq!(
         text,
         "0 of 1 requests changed\n\nNo request ran these edited lines:\n  app.js:1206 (part of it): if (request.url === '/notes/2') response.statusCode = 500;\n  notes.ts:9-10: note.id = '4';\n"
@@ -183,16 +168,9 @@ function save(note) {
 fn lists_edited_java_lines_that_no_request_ran() {
     let requests = "[[request]]\nsend = \"GET /notes/1\"\n";
     let project = Project::new("java", requests, "{}");
-    let settings = fs::read_to_string(project.0.join("backend-checker.toml")).unwrap();
-    let start = settings
-        .lines()
-        .find(|line| line.starts_with("start"))
-        .unwrap();
-    let settings = settings.replace(
-        start,
+    project.start_with(
         "build = 'javac -d classes src/app/*.java'\nstart = 'java -cp classes app.Main'",
     );
-    project.write("backend-checker.toml", &settings);
     fs::create_dir_all(project.0.join("src/app")).unwrap();
     project.write(".gitignore", "classes");
     project.write(
@@ -233,8 +211,7 @@ class Notes {
 }
 ";
     project.write("src/app/Notes.java", notes);
-    project.git("add .");
-    project.git("-c user.name=test -c user.email=test@example.com commit --quiet -m java");
+    project.commit("java");
     project.write(
         "src/app/Notes.java",
         &notes
@@ -245,7 +222,7 @@ class Notes {
             .replace("four", "vier"),
     );
     let output = project.check();
-    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    let text = printed(&output);
     assert_eq!(
         text,
         "0 of 1 requests changed\n\nNo request ran these edited lines:\n  src/app/Notes.java:7-8: id = \"two\";\n  src/app/Notes.java:12: \"vier\");\n"

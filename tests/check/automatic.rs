@@ -67,8 +67,7 @@ fn run_hook(project: &Project, args: &[&str], input: &serde_json::Value) -> Outp
 
 #[test]
 fn automatic_checks_report_every_edit_once() {
-    let request = "[[request]]\nsend = \"GET /items\"\n";
-    let project = Project::new("automatic", request, &item_routes(200));
+    let project = Project::new("automatic", ITEMS, &item_routes(200));
     // The file is in Git, so it counts even if it's ignored.
     project.write(".git/info/exclude", "routes.json");
     auto(&project, "on");
@@ -82,8 +81,7 @@ fn automatic_checks_report_every_edit_once() {
 
     // Edits that are committed right away count too, and only the new one is reported.
     project.write("routes.json", &item_routes(404));
-    project.git("add .");
-    project.git("-c user.name=test -c user.email=test@example.com commit --quiet -m second");
+    project.commit("second");
     let (code, text) = auto_check(&project);
     assert_eq!(code, Some(2));
     assert!(text.contains("GET /items\n  status 500 -> 404"), "{text}");
@@ -108,8 +106,7 @@ fn automatic_checks_ask_for_the_first_requests() {
     let commit = command.unwrap().rsplit(' ').next().unwrap();
     let config = project.0.join("backend-checker.toml");
     let settings = fs::read_to_string(&config).unwrap();
-    let request = "[[request]]\nsend = \"GET /items\"\n";
-    fs::write(config, settings + request).unwrap();
+    fs::write(config, settings + ITEMS).unwrap();
     let output = project.run(&["--against", commit]);
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(text.contains("status 200 -> 500"), "{text}");
@@ -117,8 +114,7 @@ fn automatic_checks_ask_for_the_first_requests() {
 
 #[test]
 fn automatic_checks_quote_what_the_user_asked_for() {
-    let request = "[[request]]\nsend = \"GET /items\"\n";
-    let project = Project::new("asked", request, &item_routes(200));
+    let project = Project::new("asked", ITEMS, &item_routes(200));
     auto(&project, "on");
     let ask = |prompt: &str| {
         let input = serde_json::json!({ "cwd": project.0, "prompt": prompt });
@@ -143,8 +139,7 @@ fn automatic_checks_quote_what_the_user_asked_for() {
 
 #[test]
 fn the_plugin_checks_unless_it_is_turned_off() {
-    let request = "[[request]]\nsend = \"GET /items\"\n";
-    let project = Project::new("plugin", request, &item_routes(200));
+    let project = Project::new("plugin", ITEMS, &item_routes(200));
     // As Antigravity sends it.
     let input = serde_json::json!({
         "cwd": project.0, "terminationReason": "DONE", "lastUserInput": "Hide the items",
@@ -202,8 +197,7 @@ fn automatic_checks_ask_once_for_each_settings_file() {
         }
     }
     fs::remove_file(project.0.join("backend-checker.toml")).unwrap();
-    project.git("add .");
-    project.git("-c user.name=test -c user.email=test@example.com commit --quiet -m folders");
+    project.commit("folders");
     auto(&project, "on");
     for (folder, edit, is_asked) in [("one", "b", true), ("two", "b", true), ("one", "c", false)] {
         project.write(&format!("{folder}/routes.json"), &routes(edit));
@@ -214,8 +208,7 @@ fn automatic_checks_ask_once_for_each_settings_file() {
 
 #[test]
 fn automatic_checks_say_when_they_cannot_follow_an_edit() {
-    let request = "[[request]]\nsend = \"GET /items\"\n";
-    let project = Project::new("not-followed", request, &item_routes(200));
+    let project = Project::new("not-followed", ITEMS, &item_routes(200));
     auto(&project, "on");
     project.write("notes.test.ts", "test()\n");
     assert_eq!(auto_check(&project), (Some(0), String::new()));
@@ -240,8 +233,7 @@ fn automatic_checks_say_when_they_cannot_follow_an_edit() {
 
 #[test]
 fn automatic_checks_see_edits_committed_in_the_same_answer() {
-    let request = "[[request]]\nsend = \"GET /items\"\n";
-    let project = Project::new("committed", request, &item_routes(200));
+    let project = Project::new("committed", ITEMS, &item_routes(200));
     auto(&project, "on");
     assert_eq!(auto_check(&project), (Some(0), String::new()));
     project.write("routes.json", &item_routes(500));
@@ -280,8 +272,7 @@ fn automatic_checks_skip_edits_outside_the_watched_paths() {
 
 #[test]
 fn automatic_checks_answer_each_tool_in_its_format() {
-    let request = "[[request]]\nsend = \"GET /items\"\n";
-    let project = Project::new("formats", request, &item_routes(200));
+    let project = Project::new("formats", ITEMS, &item_routes(200));
     auto(&project, "on");
     let answer = |args: &[&str], input: serde_json::Value| -> serde_json::Value {
         let output = run_hook(&project, args, &input);

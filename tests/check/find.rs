@@ -103,8 +103,7 @@ fn finds_new_commits_in_a_shallow_clone() {
     assert!(project.check().status.success());
 
     project.write("new.txt", "");
-    project.git("add .");
-    project.git("-c user.name=test -c user.email=test@example.com commit --quiet -m second");
+    project.commit("second");
     let output = project.check();
     let text = String::from_utf8(output.stderr).unwrap();
     assert!(output.status.success(), "{text}");
