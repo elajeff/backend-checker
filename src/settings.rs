@@ -66,6 +66,23 @@ pub struct App {
     /// Hosts of other services that really get what the app sends them.
     #[serde(default)]
     pub let_through: Vec<String>,
+    #[serde(default)]
+    windows: System,
+    #[serde(default)]
+    linux: System,
+    #[serde(default)]
+    macos: System,
+}
+
+/// What one system needs in place of the usual values, since commands and paths can be different.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct System {
+    share: Option<Vec<PathBuf>>,
+    build: Option<String>,
+    start: Option<String>,
+    #[serde(default)]
+    env: BTreeMap<String, String>,
 }
 
 /// Headers sent with every request that has this user in `as`.
@@ -121,6 +138,22 @@ fn default_answer_seconds() -> u64 {
 }
 
 impl App {
+    fn adapt_to(&mut self, system: &str) {
+        let system = std::mem::take(match system {
+            "windows" => &mut self.windows,
+            "macos" => &mut self.macos,
+            _ => &mut self.linux,
+        });
+        if let Some(share) = system.share {
+            self.share = share;
+        }
+        if let Some(start) = system.start {
+            self.start = start;
+        }
+        self.build = system.build.or(self.build.take());
+        self.env.extend(system.env);
+    }
+
     pub fn ready_path(&self) -> &str {
         self.ready.as_deref().unwrap_or("/")
     }
@@ -162,8 +195,9 @@ impl Settings {
         }
         let text =
             fs::read_to_string(path).with_context(|| format!("can't read {}", path.display()))?;
-        let settings: Self =
+        let mut settings: Self =
             toml::from_str(&text).with_context(|| format!("can't use {}", path.display()))?;
+        settings.app.adapt_to(std::env::consts::OS);
         let database = settings.database.as_ref();
         let is_postgres = database.is_some_and(|database| database.url.is_some());
         if is_postgres && !(settings.app.uses("{db_port}") && settings.app.uses("{db_name}")) {
@@ -192,5 +226,38 @@ impl Settings {
             .parent()
             .context("the settings file has no folder")?
             .join(&self.app.folder))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replaces_what_is_different_on_a_system() {
+        let app = |system| {
+            let text = r#"
+                share = [".env"]
+                build = "build"
+                start = 'app.exe {port}'
+                env = { PORT = "{port}", MODE = "test" }
+                [linux]
+                share = []
+                start = "./app {port}"
+                env = { MODE = "ci" }
+            "#;
+            let mut app: App = toml::from_str(text).unwrap();
+            app.adapt_to(system);
+            (
+                app.share.len(),
+                app.build,
+                app.start,
+                app.env["MODE"].clone(),
+            )
+        };
+        let build = Some("build".to_string());
+        let windows = (1, build.clone(), "app.exe {port}".into(), "test".into());
+        assert_eq!(app("windows"), windows);
+        assert_eq!(app("linux"), (0, build, "./app {port}".into(), "ci".into()));
     }
 }
