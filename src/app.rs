@@ -50,6 +50,8 @@ impl RunningApp {
         command
             .current_dir(folder)
             .envs(NO_INSTALL)
+            // If `node_modules` is a link, Nx takes the old output from its cache after an edit.
+            .env("NX_SKIP_NX_CACHE", "true")
             .envs(app.build_env())
             .stdin(Stdio::null())
             .stdout(output.try_clone()?)

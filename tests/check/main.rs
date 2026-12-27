@@ -385,6 +385,7 @@ fn shares_files_that_are_not_in_git() {
     let root = Path::new(root).canonicalize().unwrap();
     assert_eq!(root, project.0.canonicalize().unwrap());
     assert_eq!((value("KEY="), value("PORT=")), (Some("test"), None));
+    assert_eq!(value("NX_SKIP_NX_CACHE="), Some("true"));
     // pnpm would write through the link into the project's own packages.
     let pnpm = value("pnpm_config_verify_deps_before_run=");
     assert_eq!(pnpm, Some("false"));

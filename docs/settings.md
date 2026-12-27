@@ -59,7 +59,7 @@ What isn't in there stays the same.
 
 ### If an edit doesn't show
 
-Once the file is complete, change something a request returns and run a check. If it says 0 changed, the edit doesn't get into the build. In the RealWorld API, `nx build` took the old output from its cache, and `nx build --skip-nx-cache` fixed that.
+Once the file is complete, change something a request returns and run a check. If it says 0 changed, the edit doesn't get into the build, such as when a build tool takes the old output from a cache. Nx did that, so a check turns its cache off.
 
 ## `[database]`
 
