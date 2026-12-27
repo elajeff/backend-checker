@@ -25,7 +25,8 @@ If the app doesn't start, it says why and leaves the file for you to correct. A 
 | `share` | Files and folders that aren't in Git but are needed to run, such as `node_modules`, `.venv` or `.env`. Relative to `folder` |
 | `watch` | Automatic checks only run after an edit to one of these files or folders, such as `["src/main", "pom.xml"]`. Relative to `folder`. Without it, any edit counts. `find` uses it too |
 | `env` | Environment variables for the app, on top of the ones you already have set. The build gets them too, except the ones with a `{...}` value from below |
-| `let_through` | Hosts of other services that really get what the app sends them, such as `["api.openai.com"]`. A name counts for its subdomains too |
+| `save_answers` | Hosts of [other services](#calls-to-other-services) that are really asked, but only once, such as `["api.openai.com"]` |
+| `let_through` | Hosts of other services that really get everything the app sends them, such as `["login.example.com"]`. A name counts for its subdomains too |
 | `openapi` | Path where the app serves its OpenAPI description as JSON |
 | `ready_seconds` | How long to wait for `ready`. 60 by default |
 | `change_data` | `true` lets a check change a database that isn't copied. Without it, a check stops if `.env` or the settings of Spring or Django name one, such as MySQL |
@@ -156,7 +157,16 @@ A check sends every request at least three times. In Java, Node and Python, the 
 
 In an email, the subject, the sender, everyone it goes to and each line of the text are compared, and the name and size of the files. A line with a random link isn't, since it's different every time. The other lines still are.
 
-If the app needs the real answer, such as from a login service or a language model, add the host to `let_through`. Then its calls go through each time, and encrypted ones aren't compared.
+If the app needs a real answer, such as from a language model, add the host to `save_answers`:
+
+```toml
+[app]
+save_answers = ["api.openai.com"]
+```
+
+The service is asked once for everything the app sends to it, with your own key. The answer is kept in `.git/backend-checker/answers`, so it isn't in Git, and both versions get the same one in every check. What the app sends is compared too. If an edit changes the prompt, that's a new question, and the service is asked again. Ids and times in it don't count. Errors aren't kept. Delete the folder to ask for everything again.
+
+With `let_through`, the calls to a host go through each time, at least three times in every check, and encrypted ones aren't compared. That's for a service whose answers can't be used twice, such as a login.
 
 A certificate that's made for each check lets it read encrypted calls. Only the app in the check trusts it, through `NODE_EXTRA_CA_CERTS` in Node, the script from `PYTHONPATH` in Python, and a file named in `JAVA_TOOL_OPTIONS` in Java. HTTP/2 and WebSockets aren't supported, so an app that insists on one of them gets an error unless the host is in `let_through`.
 

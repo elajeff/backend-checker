@@ -1,9 +1,12 @@
 //! Stands in for the services an app calls, such as Stripe, so a check doesn't pay or send anything.
 
 use std::collections::BTreeMap;
+use std::fs;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, TcpStream};
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::thread::sleep;
 use std::time::Duration;
 
@@ -23,13 +26,35 @@ use crate::log::{Kind, Log, Statement, Transaction};
 use crate::mail::{self, End};
 use crate::proxy::Proxy;
 use crate::requests::passing_on;
+use crate::settings::App;
 use crate::{record, recording, values};
 
 /// Methods that only read, so these calls go through.
 const READS: [&str; 3] = ["GET", "HEAD", "OPTIONS"];
 
 /// How long a service can take to answer.
-const LONGEST_CALL: Duration = Duration::from_secs(30);
+const LONGEST_CALL: Duration = Duration::from_secs(120);
+
+/// The parts of a call's address that belong to a language model or something like it.
+const AI_SERVICES: [&str; 17] = [
+    "ai-gateway.vercel.sh",
+    "api.anthropic.com",
+    "api.cohere.com",
+    "api.deepseek.com",
+    "api.fireworks.ai",
+    "api.groq.com",
+    "api.mistral.ai",
+    "api.openai.com",
+    "api.perplexity.ai",
+    "api.replicate.com",
+    "api.together.xyz",
+    "api.voyageai.com",
+    "api.x.ai",
+    "generativelanguage.googleapis.com",
+    "openai.azure.com",
+    "openrouter.ai",
+    "router.huggingface.co",
+];
 
 /// Where web calls go. On other ports there can be anything, such as a database.
 const WEB_PORTS: [u16; 2] = [80, 443];
@@ -61,6 +86,9 @@ pub struct Outside {
 
 struct Services {
     let_through: Vec<String>,
+    save_answers: Vec<String>,
+    /// Has a file for each saved one, as the service sent it.
+    answers: PathBuf,
     log: Log,
     agent: ureq::Agent,
     encryption: Arc<ServerConfig>,
@@ -73,15 +101,10 @@ struct Call {
     body: Vec<u8>,
 }
 
-struct Reply {
-    status: u16,
-    headers: Vec<(String, String)>,
-    body: Vec<u8>,
-}
-
 impl Outside {
-    /// Calls to the hosts in `let_through` reach them, and so do the ones that only read.
-    pub fn start(let_through: &[String], log: &Log) -> Result<Self> {
+    /// Calls to the hosts in `let_through` reach them, and so do the ones that only read. `answers` is
+    /// the folder for the ones to save.
+    pub fn start(app: &App, answers: PathBuf, log: &Log) -> Result<Self> {
         let issuer = Issuer::new()?;
         let certificate = issuer.0.pem();
         let trust_store = trust_store(issuer.0.der());
@@ -92,7 +115,9 @@ impl Outside {
             .with_cert_resolver(Arc::new(issuer));
         encryption.alpn_protocols = vec![b"http/1.1".to_vec()];
         let services = Arc::new(Services {
-            let_through: let_through.to_vec(),
+            let_through: app.let_through.clone(),
+            save_answers: app.save_answers.clone(),
+            answers,
             log: log.clone(),
             agent: passing_on(LONGEST_CALL)
                 .tls_config(
@@ -182,7 +207,7 @@ impl Services {
             return self.answer("http", client);
         }
         let name = server_name(&client)?;
-        if self.is_let_through(&name) {
+        if has_host(&self.let_through, &name) {
             // As it is, since it could be something else than HTTP/1.1 in there.
             return tunnel(client, TcpStream::connect((name, 443))?);
         }
@@ -216,13 +241,6 @@ impl Services {
         mail::receive(self.encrypt(client)?, offers, greets, &self.log).map(drop)
     }
 
-    fn is_let_through(&self, host: &str) -> bool {
-        self.let_through.iter().any(|name| {
-            let before = host.strip_suffix(name.as_str());
-            before.is_some_and(|before| before.is_empty() || before.ends_with('.'))
-        })
-    }
-
     /// Answers the calls of one connection.
     fn answer(&self, scheme: &str, client: impl Read + Write) -> io::Result<()> {
         let mut client = BufReader::new(client);
@@ -230,7 +248,10 @@ impl Services {
             let host = call.header("host").to_string();
             let url = format!("{scheme}://{host}");
             let name = host.split(':').next().unwrap_or_default();
-            let is_held = !READS.contains(&call.method.as_str()) && !self.is_let_through(name);
+            let is_passed =
+                READS.contains(&call.method.as_str()) || has_host(&self.let_through, name);
+            let is_saved = !is_passed && has_host(&self.save_answers, name);
+            let is_held = !is_passed && !is_saved;
             let moment = self.log.sent();
             self.log.add([Transaction {
                 moment,
@@ -238,15 +259,41 @@ impl Services {
             }]);
             let reply = match is_held {
                 true => call.empty_reply(),
+                false if is_saved => self.saved_reply(&call, &url)?,
                 false => self.pass_on(&call, &url),
             };
             self.log.answered();
-            reply.write(client.get_mut(), call.method == "HEAD")?;
+            client.get_mut().write_all(&reply)?;
+            client.get_mut().flush()?;
         }
         Ok(())
     }
 
-    fn pass_on(&self, call: &Call, url: &str) -> Reply {
+    /// Asks the service only if no version has sent the same before.
+    fn saved_reply(&self, call: &Call, url: &str) -> io::Result<Vec<u8>> {
+        // The versions run at the same time, and the others have to wait for the first one's answer.
+        static ASKING: Mutex<()> = Mutex::new(());
+        let _asking = ASKING.lock().unwrap();
+        let sent = call.statement(url, false);
+        let mut name = DefaultHasher::new();
+        // The time or an id in the text would make it another one in every run.
+        (sent.sql, values::masked(&sent.parameters[0])).hash(&mut name);
+        let file = self.answers.join(format!("{:x}", name.finish()));
+        if let Ok(reply) = fs::read(&file) {
+            return Ok(reply);
+        }
+        let reply = self.pass_on(call, url);
+        // An error can be gone the next time.
+        if reply.starts_with(b"HTTP/1.1 2") {
+            fs::create_dir_all(&self.answers)?;
+            let unfinished = file.with_extension("part");
+            fs::write(&unfinished, &reply)?;
+            fs::rename(unfinished, file)?;
+        }
+        Ok(reply)
+    }
+
+    fn pass_on(&self, call: &Call, url: &str) -> Vec<u8> {
         let Call {
             method,
             path,
@@ -265,19 +312,30 @@ impl Services {
                 {
                     headers.push(("content-length".into(), text(length.as_bytes())));
                 }
-                Reply {
-                    status: parts.status.as_u16(),
-                    headers,
-                    body,
-                }
+                let length = (method != "HEAD").then_some(body.len());
+                reply(parts.status.as_u16(), headers, length, &body)
             }
-            Err(error) => Reply {
-                status: 502,
-                headers: Vec::new(),
-                body: format!("backend-checker: {error:#}").into(),
-            },
+            Err(error) => {
+                let body = format!("backend-checker: {error:#}");
+                reply(502, Vec::new(), Some(body.len()), body.as_bytes())
+            }
         }
     }
+}
+
+/// The host of an AI service in a call such as `POST https://api.openai.com/v1/responses`.
+pub fn ai_service(call: &str) -> Option<&str> {
+    let host = call.split("://").nth(1)?.split(['/', ' ']).next()?;
+    let names = AI_SERVICES.map(String::from);
+    has_host(&names, host).then_some(host)
+}
+
+/// Whether the host or a domain it belongs to is one of these.
+fn has_host(names: &[String], host: &str) -> bool {
+    names.iter().any(|name| {
+        let before = host.strip_suffix(name.as_str());
+        before.is_some_and(|before| before.is_empty() || before.ends_with('.'))
+    })
 }
 
 /// Where a SOCKS 5 client wants to go: https://www.rfc-editor.org/rfc/rfc1928
@@ -449,41 +507,37 @@ impl Call {
 
     /// An empty object if the service speaks JSON. Most apps can go on with that, and none of them
     /// takes it for an error and tries again.
-    fn empty_reply(&self) -> Reply {
+    fn empty_reply(&self) -> Vec<u8> {
         let kinds = [self.header("accept"), self.header("content-type")];
         let is_json = kinds
             .iter()
             .any(|kind| kind.contains("json") || kind.contains("form"));
         let (headers, body) = match is_json {
-            true => (vec![("content-type", "application/json")], "{}"),
+            true => {
+                let kind = ("content-type".into(), "application/json".into());
+                (vec![kind], "{}")
+            }
             false => (Vec::new(), ""),
         };
-        Reply {
-            status: 200,
-            headers: headers
-                .into_iter()
-                .map(|(name, value)| (name.into(), value.into()))
-                .collect(),
-            body: body.into(),
-        }
+        reply(200, headers, Some(body.len()), body.as_bytes())
     }
 }
 
-impl Reply {
-    fn write(&self, client: &mut impl Write, is_head: bool) -> io::Result<()> {
-        let mut text = format!("HTTP/1.1 {} \r\n", self.status);
-        for (name, value) in &self.headers {
-            text += &format!("{name}: {value}\r\n");
-        }
-        if !is_head {
-            text += &format!("content-length: {}\r\n", self.body.len());
-        }
-        client.write_all((text + "\r\n").as_bytes())?;
-        if !is_head {
-            client.write_all(&self.body)?;
-        }
-        client.flush()
+/// As it's sent. Without a `length` for HEAD, where `headers` can have the one of the service.
+fn reply(
+    status: u16,
+    headers: Vec<(String, String)>,
+    length: Option<usize>,
+    body: &[u8],
+) -> Vec<u8> {
+    let mut text = format!("HTTP/1.1 {status} \r\n");
+    for (name, value) in headers {
+        text += &format!("{name}: {value}\r\n");
     }
+    if let Some(length) = length {
+        text += &format!("content-length: {length}\r\n");
+    }
+    [(text + "\r\n").as_bytes(), body].concat()
 }
 
 /// Without its end. Empty if there's nothing more to read.
@@ -558,8 +612,17 @@ impl ResolvesServerCert for Issuer {
 #[cfg(test)]
 mod tests {
     use std::net::TcpListener;
+    use std::path::Path;
 
     use super::*;
+
+    /// An app that sends its calls to the check.
+    fn app(settings: &str, answers: &Path) -> (Outside, BufReader<TcpStream>) {
+        let settings = toml::from_str(&format!("start = ''\n{settings}")).unwrap();
+        let outside = Outside::start(&settings, answers.into(), &Log::default()).unwrap();
+        let app = TcpStream::connect(("127.0.0.1", outside.elsewhere[&80])).unwrap();
+        (outside, BufReader::new(app))
+    }
 
     #[test]
     fn passes_on_the_length_that_was_asked_for() {
@@ -571,12 +634,44 @@ mod tests {
             let answer = b"HTTP/1.1 200 OK\r\ncontent-length: 1234\r\n\r\n";
             call.get_mut().write_all(answer).unwrap();
         });
-        let outside = Outside::start(&[], &Log::default()).unwrap();
-        let app = TcpStream::connect(("127.0.0.1", outside.elsewhere[&80])).unwrap();
-        let mut app = BufReader::new(app);
+        let (_outside, mut app) = app("", Path::new(""));
         let call = format!("HEAD /file HTTP/1.1\r\nhost: {host}\r\n\r\n");
         app.get_mut().write_all(call.as_bytes()).unwrap();
         let lines = std::iter::from_fn(|| line(&mut app).ok().filter(|line| !line.is_empty()));
         assert!(lines.skip(1).eq(["content-length: 1234"]));
+    }
+
+    #[test]
+    fn asks_once_for_an_answer_to_save() {
+        let service = TcpListener::bind("127.0.0.1:0").unwrap();
+        let host = service.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for (count, status) in [500, 200, 200].into_iter().enumerate() {
+                let mut call = BufReader::new(service.accept().unwrap().0);
+                Call::read(&mut call).unwrap();
+                let answer = format!("HTTP/1.1 {status} OK\r\ncontent-length: 1\r\n\r\n{count}");
+                call.get_mut().write_all(answer.as_bytes()).unwrap();
+            }
+        });
+        let folder = std::env::temp_dir().join(format!("answers-{}", std::process::id()));
+        let (outside, mut app) = app("save_answers = ['127.0.0.1']", &folder);
+        let mut ask = |text: &str| {
+            let length = text.len();
+            let call = format!(
+                "POST /ask HTTP/1.1\r\nhost: {host}\r\ncontent-length: {length}\r\n\r\n{text}"
+            );
+            app.get_mut().write_all(call.as_bytes()).unwrap();
+            while !line(&mut app).unwrap().is_empty() {}
+            let mut answer = [0];
+            app.read_exact(&mut answer).unwrap();
+            char::from(answer[0])
+        };
+        // An error isn't kept, and the time doesn't make it another question.
+        assert_eq!(ask("Hello, it's 2026-12-27T10:00:00Z"), '0');
+        assert_eq!(ask("Hello, it's 2026-12-27T10:00:00Z"), '1');
+        assert_eq!(ask("Hello, it's 2026-12-27T10:00:05Z"), '1');
+        assert_eq!(ask("Bye, it's 2026-12-27T10:00:05Z"), '2');
+        drop(outside);
+        fs::remove_dir_all(folder).unwrap();
     }
 }

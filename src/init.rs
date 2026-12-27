@@ -252,12 +252,12 @@ The app's own is on another machine, and this one needs its own for the check. S
         println!(
             "\
 Found {}. A check holds back emails and calls that change something at another service. The app \
-gets an empty answer, as if it had worked. If it needs the real one, such as to sign in, add this \
-to backend-checker.toml with the name of the service. Then its calls are really sent, at least \
-three times in every check, so use a test account:
+gets an empty answer, as if it had worked. If it needs a real one, such as from a language model, \
+add this to backend-checker.toml with the name of the service. Then it's asked once, and both \
+versions get that answer from then on:
 
   [app]
-  let_through = [\"api.example.com\"]
+  save_answers = [\"api.example.com\"]
 ",
             services.join(", ")
         );
