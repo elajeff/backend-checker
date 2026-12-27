@@ -107,7 +107,7 @@ PORT = "{port}"
 url = "postgresql://app:app@localhost:5432/app"
 ```
 
-`{port}`, `{db_port}` and `{db_name}` are filled in for each version. `init` knows Spring Boot, Django, FastAPI, Flask and Node projects with a start script. For anything else, or if your project does it another way, write the file yourself. Every setting is in [docs/settings.md](docs/settings.md).
+`{port}`, `{db_port}` and `{db_name}` are filled in for each version. `init` knows Spring Boot, Django, FastAPI, Flask and Node projects with a start script. For anything else, or if your project does it another way, write the file yourself. If it finds Redis, each version also gets [its own](docs/settings.md#redis). Every setting is in [docs/settings.md](docs/settings.md).
 
 Then it needs some requests. If the app has an OpenAPI description and a database that was found, `init` writes the first ones itself, from the routes. FastAPI has one from the start, and Spring Boot, NestJS and Flask have packages for it. On a copy it signs up two users, creates something as the first one, reads and changes it, and tries the same as the second one. It only keeps requests that work, or that the second user isn't allowed to send. The other routes are listed with the answer they gave. This is how far that got in four projects:
 

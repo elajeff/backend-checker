@@ -90,3 +90,52 @@ send = 'GET /empty'
         "{text}"
     );
 }
+
+#[test]
+#[ignore = "needs TEST_REDIS_URL and Node"]
+fn init_finds_redis_and_a_check_says_if_it_is_shared() {
+    let url = std::env::var("TEST_REDIS_URL").expect("TEST_REDIS_URL is not set");
+    let project = Project::new("init-redis", "", "{}");
+    fs::remove_file(project.0.join("backend-checker.toml")).unwrap();
+    project.write(".env", &format!("QUEUE_URL={url}/2\n"));
+    project.write("package.json", r#"{ "main": "app.js" }"#);
+    // Stops if it's the app's own Redis.
+    project.write(
+        "app.js",
+        &format!(
+            "\
+const address = new URL(process.env.QUEUE_URL);
+if (address.href === '{url}/2') process.exit(1);
+require('net').connect(address.port, address.hostname);
+require('http').createServer((request, answer) => answer.end('{{}}')).listen(process.env.PORT);
+"
+        ),
+    );
+
+    let output = project.run(&["init"]);
+    assert!(output.status.success(), "{}", printed(&output));
+    let settings = fs::read_to_string(project.0.join("backend-checker.toml")).unwrap();
+    let variable = "QUEUE_URL = \"redis://127.0.0.1:{redis_port}/2\"\n";
+    assert!(settings.contains(variable), "{settings}");
+    let redis = format!(
+        "\n[redis]\nurl = \"{}\"\n",
+        url.replace("127.0.0.1", "localhost")
+    );
+    assert!(settings.ends_with(&redis), "{settings}");
+
+    let shared = settings.replace(variable, "").replace(&redis, "") + "\n" + HEALTH;
+    project.write("backend-checker.toml", &shared);
+    project.write(
+        "app.js",
+        "require('http').createServer((_, answer) => answer.end()).listen(process.env.PORT);",
+    );
+    project.commit("shared");
+    let output = project.check();
+    let text = printed(&output);
+    assert!(
+        text.contains("Every version uses the app's own Redis"),
+        "{text}"
+    );
+    assert!(text.contains(variable), "{text}");
+    assert_eq!(output.status.code(), Some(2));
+}

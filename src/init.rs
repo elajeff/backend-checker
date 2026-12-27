@@ -1,4 +1,5 @@
 mod database;
+mod redis;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -10,6 +11,7 @@ use anyhow::{Context, Result, bail};
 use regex::Regex;
 use serde_json::Value;
 
+use crate::app::is_used;
 use crate::check::ONLY_ONE_STARTED;
 use crate::checkout::{self, git};
 use crate::database::Source;
@@ -17,6 +19,8 @@ use crate::edits::{Lines, is_test};
 use crate::routes;
 use crate::run::Version;
 use crate::settings::{Database, Settings};
+
+pub use redis::warn_if_shared;
 
 /// Dependencies and settings that are usually not in Git.
 const SHARED: [&str; 6] = [
@@ -95,6 +99,8 @@ struct Found {
     openapi: Option<&'static str>,
     env: BTreeMap<String, String>,
     database: Option<Database>,
+    /// The address of a Redis.
+    redis: Option<String>,
 }
 
 /// Writes a settings file for the backend in the folder of `config`, and starts it once to see if
@@ -108,12 +114,7 @@ pub fn init(config: &Path) -> Result<()> {
     if git(folder, &["rev-parse", "HEAD"]).is_err() {
         bail!("backend-checker compares with the last commit in Git, so the project needs one");
     }
-    // The folder itself and the ones above it in the repository, as `""`, `"../"` and so on.
-    let to_top = git(folder, &["rev-parse", "--show-cdup"])?;
-    let above: Vec<_> = (0..=to_top.matches("../").count())
-        .map(|count| "../".repeat(count))
-        .collect();
-
+    let above = above(folder)?;
     let mut found = find_backend(folder, &above)?;
     found.share = above
         .iter()
@@ -200,6 +201,24 @@ It isn't the one in {}. That one isn't copied, so if the app uses it, requests c
 doesn't, `backend-checker requests` can write the first ones.",
             others.join(", ")
         );
+    }
+    if let Some(redis) = redis::find(folder, &above)? {
+        println!(
+            "Found Redis. Each version gets empty numbered databases on port {}.",
+            redis.port
+        );
+        if !is_used(redis.port) {
+            println!(
+                "\
+The app's own is on another machine, and this one needs its own for the check. Start it with this:
+
+  docker run -d -p 127.0.0.1:{}:6379 redis:8
+",
+                redis.port
+            );
+        }
+        found.env.extend(redis.env);
+        found.redis = Some(redis.url);
     }
     let services = find_services(folder)?;
     if !services.is_empty() {
@@ -338,6 +357,13 @@ fn built_since(time: SystemTime, copy: &Path) -> Option<String> {
         }
     }
     found.into_iter().min().map(|(_, _, path)| path)
+}
+
+/// The folder itself and the ones above it in the repository, as `""`, `"../"` and so on.
+fn above(folder: &Path) -> Result<Vec<String>> {
+    let to_top = git(folder, &["rev-parse", "--show-cdup"])?;
+    let count = to_top.matches("../").count();
+    Ok((0..=count).map(|count| "../".repeat(count)).collect())
 }
 
 fn find_services(folder: &Path) -> Result<Vec<&'static str>> {
@@ -588,6 +614,9 @@ impl Found {
                     text += &format!("{name} = {}\n", quoted(value));
                 }
             }
+        }
+        if let Some(url) = &self.redis {
+            text += &format!("\n[redis]\nurl = {}\n", quoted(url));
         }
         text
     }
