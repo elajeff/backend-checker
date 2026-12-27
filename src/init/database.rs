@@ -50,6 +50,51 @@ pub fn variables(folder: &Path, above: &[String]) -> Variables {
     variables
 }
 
+/// Where the project names a database that the requests of a check would change, since there's no copy
+/// of it. `set` are the variables the settings already point somewhere else.
+pub fn without_copy(
+    folder: &Path,
+    above: &[String],
+    has_copy: bool,
+    set: &Variables,
+) -> Result<Option<String>> {
+    let mut kinds = String::from("mysql2?|mariadb|mongodb|sqlserver|mssql|oracle|libsql");
+    if !has_copy {
+        kinds += "|postgres(ql)?";
+    }
+    let url = Regex::new(&format!(r"^(jdbc:)?({kinds})[+:]")).unwrap();
+    let part = Regex::new(r"^(DB|DATABASE|MYSQL|MARIADB|MONGO(DB)?)_").unwrap();
+    let value = Regex::new(r"^(mysql2?|mariadb|mongodb|3306|27017)$").unwrap();
+    // Such as `TEST_DATABASE_URL`, or the one Prisma needs for migrations.
+    let is_other = |name: &str| name.contains("TEST") || name.contains("SHADOW");
+    let variables = variables(folder, above)
+        .into_iter()
+        .filter(|(name, _)| !set.contains_key(name) && !is_other(name));
+    let variables: Variables = variables.collect();
+    let named = variables
+        .iter()
+        .find(|(name, text)| url.is_match(text) || part.is_match(name) && value.is_match(text));
+    if let Some((name, _)) = named {
+        return Ok(Some(name.clone()));
+    }
+    let in_spring = Regex::new(&format!(
+        r"(?m)^[^#\n]*(jdbc:({kinds}):|mongodb(\+srv)?://)"
+    ))
+    .unwrap();
+    let is_set = set.keys().any(|name| name.starts_with("SPRING_"));
+    if !is_set
+        && spring_settings(folder)?
+            .iter()
+            .any(|text| in_spring.is_match(text))
+    {
+        return Ok(Some("Spring's settings".into()));
+    }
+    Ok(match has_copy {
+        true => None,
+        false => in_django_settings(folder, "(mysql|oracle)"),
+    })
+}
+
 /// Looks in the files the app reads the address from.
 pub fn find(folder: &Path, above: &[String]) -> Result<Option<Database>> {
     let variables = variables(folder, above);

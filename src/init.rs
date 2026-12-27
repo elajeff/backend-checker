@@ -18,9 +18,36 @@ use crate::database::Source;
 use crate::edits::{Lines, is_test};
 use crate::routes;
 use crate::run::Version;
-use crate::settings::{Database, Settings};
+use crate::settings::{App, Database, Settings};
 
 pub use redis::warn_if_shared;
+
+/// Stops before the requests change a database that isn't copied, unless the settings allow it.
+pub fn refuse_without_copy(settings: &Settings, folder: &Path) -> Result<()> {
+    let App {
+        env, change_data, ..
+    } = &settings.app;
+    if *change_data {
+        return Ok(());
+    }
+    let has_copy = settings.database.is_some();
+    let found = database::without_copy(folder, &above(folder)?, has_copy, env)?;
+    let Some(place) = found else {
+        return Ok(());
+    };
+    bail!(
+        "\
+the requests of a check would change your real data, since the database in {place} isn't copied. \
+backend-checker can only copy PostgreSQL and SQLite so far, and for those the settings need \
+[database]. For another one, start a second database with test data and put its address into \
+[app.env]. If the requests may change the usual one, allow it with this line. Only the user can \
+decide that:
+
+  [app]
+  change_data = true
+"
+    )
+}
 
 /// Dependencies and settings that are usually not in Git.
 const SHARED: [&str; 6] = [
@@ -238,12 +265,7 @@ three times in every check, so use a test account:
     println!("Building and starting a copy, to see if that works.");
     let result = try_out(folder, &mut found);
     fs::write(&config, found.to_toml())?;
-    result.with_context(|| {
-        format!(
-            "wrote {}, but the app doesn't start with it yet",
-            config.display()
-        )
-    })?;
+    result.with_context(|| format!("wrote {}, but it doesn't work yet", config.display()))?;
     println!("It does. The settings are in {}.\n", config.display());
     let mut has_requests = false;
     // Without a copy of the database they'd change the one the app uses.

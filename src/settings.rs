@@ -7,6 +7,7 @@ use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
 use crate::database::{Server, Source};
+use crate::init::refuse_without_copy;
 use crate::sqlite;
 
 #[derive(Debug, Deserialize)]
@@ -75,6 +76,9 @@ pub struct App {
     /// Hosts of other services that really get what the app sends them.
     #[serde(default)]
     pub let_through: Vec<String>,
+    /// Allows requests to change a database that isn't copied.
+    #[serde(default)]
+    pub change_data: bool,
     #[serde(default)]
     windows: System,
     #[serde(default)]
@@ -188,6 +192,7 @@ impl App {
 impl Settings {
     /// Has to live longer than the copies made from it.
     pub fn open_database(&self, project: &Path) -> Result<Option<Source>> {
+        refuse_without_copy(self, project)?;
         let Some(database) = &self.database else {
             return Ok(None);
         };
