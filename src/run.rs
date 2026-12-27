@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -9,6 +9,7 @@ use crate::app::RunningApp;
 use crate::checkout;
 use crate::database::Source;
 use crate::edits::{Followed, Lines};
+use crate::files;
 use crate::follow::Follower;
 use crate::log::{self, Log, Moment, Transaction};
 use crate::outside::Outside;
@@ -62,6 +63,8 @@ pub struct Version<'a> {
     redis: Option<Redis>,
     log: Log,
     follower: Follower,
+    /// Where the app runs, as it writes that itself.
+    folder: PathBuf,
     _copy: Option<Copy>,
     pub session: Session,
     /// To stop after this one.
@@ -147,6 +150,7 @@ impl<'a> Version<'a> {
             redis,
             log,
             follower,
+            folder: std::path::absolute(folder)?,
             _copy: copy,
             session,
             most_requests: settings.sent().count(),
@@ -194,6 +198,7 @@ impl<'a> Version<'a> {
         let openapi = self.settings.app.openapi.as_ref();
         self.run.openapi = openapi.map(|path| self.session.get(path)).transpose()?;
         let started = SystemTime::now().duration_since(UNIX_EPOCH)?;
+        self.follower.new_notes();
         let total = self.settings.sent().count();
         let requests = self.settings.sent().take(self.most_requests);
         for (index, request) in requests.enumerate() {
@@ -206,6 +211,7 @@ impl<'a> Version<'a> {
                 true => sleep(LONG_WAIT),
                 false => self.wait_until_quiet(request),
             }
+            self.log_files(Moment::Request(index));
             if self.session.unanswered == MOST_UNANSWERED {
                 break;
             }
@@ -214,11 +220,21 @@ impl<'a> Version<'a> {
         sleep(LONG_WAIT);
         self.idle_since = Instant::now();
         self.log.set_moment(Moment::After(self.idle_since));
+        self.log_files(Moment::After(self.idle_since));
         progress::show(self.name, "done");
         let ended = SystemTime::now().duration_since(UNIX_EPOCH)?;
         self.run.started = started.as_secs_f64();
         self.run.seconds = (ended - started).as_secs_f64();
         Ok(())
+    }
+
+    /// Reads what the app has written by now, since the next request could change it again.
+    fn log_files(&mut self, moment: Moment) {
+        let done = files::statements(&self.follower.new_notes(), &self.folder);
+        self.log.add(done.into_iter().map(|done| Transaction {
+            moment,
+            statements: vec![done],
+        }));
     }
 
     fn wait_until_quiet(&self, request: &Request) {
