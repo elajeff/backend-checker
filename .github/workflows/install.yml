@@ -1,0 +1,43 @@
+name: Install
+
+on:
+  pull_request:
+    paths: ["install.*", .github/workflows/install.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: Install (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - run: cat install.sh | sh
+      - run: PATH="$HOME/.local/bin:$PATH" backend-checker --version
+      # Again with the first one in place.
+      - run: cat install.sh | PATH="$HOME/.local/bin:$PATH" sh
+
+  windows:
+    name: Install (${{ matrix.shell }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Windows comes with the first one.
+        shell: [powershell, pwsh]
+    defaults:
+      run:
+        shell: ${{ matrix.shell }} -Command ". '{0}'"
+    steps:
+      - uses: actions/checkout@v7
+      - run: Get-Content -Raw install.ps1 | Invoke-Expression
+      # A new program only has what's in the registry.
+      - run: |
+          $env:Path = [Environment]::GetEnvironmentVariable('Path', 'User')
+          backend-checker --version
+          Get-Content -Raw install.ps1 | Invoke-Expression
