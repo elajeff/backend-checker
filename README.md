@@ -65,7 +65,19 @@ Ria and Ola can now delete each other's comments. None of that project's own tes
 
 ## Running it
 
-Download the file for Windows, Linux or macOS (Apple silicon) from [GitHub Releases](../../releases/latest) and extract it to a folder in your `PATH`. The files aren't signed, so your system may warn you the first time. You also need Git.
+You need Git. On Windows, run this in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/elajeff/backend-checker/main/install.ps1 | iex
+```
+
+On Linux, or macOS with Apple silicon:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/elajeff/backend-checker/main/install.sh | sh
+```
+
+The same command updates it later. You can also download the file from [GitHub Releases](../../releases/latest) and extract it to a folder in your `PATH`. The files aren't signed, so your system may warn you the first time.
 
 Or build it yourself with [Rust](https://rustup.rs):
 

@@ -38,9 +38,10 @@ backend-checker status --plugin
 
 ## Install
 
-It needs a version that has `backend-checker status`, whatever `--version` says. Ask the user before you install anything. Two ways:
+It needs a version that has `backend-checker status`, whatever `--version` says. Ask the user before you install anything. The first two also update it:
 
-- Download the file for their system from https://github.com/elajeff/backend-checker/releases/latest and extract it to a folder in their `PATH`
+- In PowerShell on Windows: `irm https://raw.githubusercontent.com/elajeff/backend-checker/main/install.ps1 | iex`
+- On Linux, or macOS with Apple silicon: `curl -fsSL https://raw.githubusercontent.com/elajeff/backend-checker/main/install.sh | sh`
 - With Rust: `cargo install --git https://github.com/elajeff/backend-checker`
 
 ## Set up
