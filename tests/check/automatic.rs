@@ -94,6 +94,28 @@ fn automatic_checks_report_every_edit_once() {
 }
 
 #[test]
+fn automatic_checks_ask_for_the_first_requests() {
+    let project = Project::new("first-requests", "", &item_routes(200));
+    auto(&project, "on");
+    project.write("notes.md", "Nothing the app reads.");
+    assert_eq!(auto_check(&project), (Some(0), String::new()));
+
+    project.write("routes.json", &item_routes(500));
+    let (code, text) = auto_check(&project);
+    assert_eq!(code, Some(2));
+    assert!(text.contains("\n\n  routes.json\n\n"), "{text}");
+    let command = text.lines().find(|line| line.contains("--against"));
+    let commit = command.unwrap().rsplit(' ').next().unwrap();
+    let config = project.0.join("backend-checker.toml");
+    let settings = fs::read_to_string(&config).unwrap();
+    let request = "[[request]]\nsend = \"GET /items\"\n";
+    fs::write(config, settings + request).unwrap();
+    let output = project.run(&["--against", commit]);
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("status 200 -> 500"), "{text}");
+}
+
+#[test]
 fn automatic_checks_quote_what_the_user_asked_for() {
     let request = "[[request]]\nsend = \"GET /items\"\n";
     let project = Project::new("asked", request, &item_routes(200));
