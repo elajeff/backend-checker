@@ -1,7 +1,7 @@
 {
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "backend-checker",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Shows what your backend does differently after an AI edit, and which lines did it",
   "author": { "name": "elajeff" },
   "homepage": "https://github.com/elajeff/backend-checker",
