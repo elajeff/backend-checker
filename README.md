@@ -273,7 +273,7 @@ That took 45 seconds on top of the edit. The new requests stay in the file for t
 
 It also gets the requests that already failed before the edit, once each. It marks the ones that are meant to fail, corrects the ones that are written wrong, and tells you if the backend has the bug. It doesn't change the backend.
 
-In languages where it can't follow the lines, such as Go, the AI compares the edit with your requests itself. It tells you what they don't seem to reach and offers to add some.
+In languages where it can't follow the lines, such as Go, the line says that it can't tell if the edit was tried.
 
 It only runs in projects with a `backend-checker.toml`. If much of the repository isn't the backend, list the backend's paths in `watch` and edits elsewhere are skipped:
 
