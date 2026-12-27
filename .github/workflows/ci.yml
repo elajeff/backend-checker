@@ -38,6 +38,7 @@ jobs:
           - { name: Supabase, image: "supabase/postgres:17.11.0.018", user: supabase_admin }
           - { name: PgBouncer by session, image: "postgres:17", pooler: session }
           - { name: PgBouncer by transaction, image: "postgres:17", pooler: transaction }
+          - { name: Valkey, image: "postgres:18", redis: "valkey/valkey:9" }
     services:
       postgres:
         image: ${{ matrix.image }}
@@ -47,8 +48,12 @@ jobs:
         options: >-
           --health-cmd "pg_isready -h 127.0.0.1" --health-interval 2s --health-retries 30
           --add-host host.docker.internal:host-gateway
+      redis:
+        image: ${{ matrix.redis || 'redis:8' }}
+        ports: ["6379:6379"]
     env:
       TEST_DATABASE_URL: postgresql://${{ matrix.user || 'postgres' }}:test@127.0.0.1:5432
+      TEST_REDIS_URL: redis://127.0.0.1:6379
     steps:
       - uses: actions/checkout@v7
       # Stands in front of the database that a check treats as an online one.

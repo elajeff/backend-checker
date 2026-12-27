@@ -21,6 +21,7 @@ mod progress;
 mod proxy;
 mod record;
 mod recording;
+mod redis;
 mod report;
 mod requests;
 mod routes;

@@ -393,7 +393,7 @@ cargo test                       # without a database
 cargo test -- --include-ignored  # also the ones that need a database, Python, Java or Node
 ```
 
-The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test@127.0.0.1:5432`. They create and drop databases there, so use a throwaway server. GitHub Actions runs the tests on Linux and Windows, and the database tests on Linux with PostgreSQL 14 to 18, with Supabase's image, and with PgBouncer in front of the original.
+The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test@127.0.0.1:5432`. They create and drop databases there, so use a throwaway server. The Redis test reads `TEST_REDIS_URL`, such as `redis://127.0.0.1:6379`. GitHub Actions runs the tests on Linux and Windows, and the database tests on Linux with PostgreSQL 14 to 18, with Supabase's image, and with PgBouncer in front of the original. They run with Redis 8 and once with Valkey 9.
 
 ## Project layout
 
