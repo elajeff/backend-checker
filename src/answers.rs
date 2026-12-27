@@ -35,16 +35,11 @@ pub fn bodies(old: &str, new: &str, values: &mut Values) -> Vec<Difference> {
             body
         })
     };
-    match (parsed(old), parsed(new)) {
-        (Ok(old), Ok(new)) => json("", &old, &new, values, &mut found),
-        _ => json(
-            "",
-            &Value::String(old.into()),
-            &Value::String(new.into()),
-            values,
-            &mut found,
-        ),
-    }
+    let (old, new) = match (parsed(old), parsed(new)) {
+        (Ok(old), Ok(new)) => (old, new),
+        _ => (old.into(), new.into()),
+    };
+    json("", &old, &new, values, &mut found);
     found
 }
 

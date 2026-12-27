@@ -115,19 +115,15 @@ fn commits(project: &Path, since: &str, watch: &[String]) -> Result<Vec<Commit>>
 }
 
 impl Search<'_> {
-    fn changed(&self, old: &Run, new: &Run) -> Vec<Changed> {
-        self.repeated([old; 2], [new; 2])
-    }
-
-    /// With a second run of both.
-    fn repeated(&self, old: Runs, new: Runs) -> Vec<Changed> {
+    /// Takes a second run of both, or the same one twice.
+    fn changed(&self, old: Runs, new: Runs) -> Vec<Changed> {
         compare::changed(self.settings, self.unchanged.each_ref(), old, new)
     }
 
     /// `old` is a run of `since`, the commit just before `commits`, and `new` is a run of the last
     /// of them. Returns whether any of them changed something.
     fn between(&mut self, since: &str, old: &Run, commits: &[Commit], new: &Run) -> Result<bool> {
-        let mut changed = self.changed(old, new);
+        let mut changed = self.changed([old; 2], [new; 2]);
         if changed.is_empty() {
             return Ok(false);
         }
@@ -155,7 +151,7 @@ impl Search<'_> {
                 &new_folder,
                 &unsure,
             )?;
-            changed = self.repeated([old, &third], [new, &second]);
+            changed = self.changed([old, &third], [new, &second]);
         }
         if changed.is_empty() {
             return Ok(false);

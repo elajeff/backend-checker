@@ -8,7 +8,6 @@ use serde_json::{Value, json};
 use crate::log::{Kind, Log, Statement, Transaction};
 
 /// How a connection ended.
-#[derive(PartialEq)]
 pub enum End {
     Closed,
     /// The app goes on with an encrypted one.
@@ -52,13 +51,10 @@ pub fn receive(
             // Any login will do. What isn't in the first line is asked for.
             ("AUTH", kind) => {
                 let given = text.split_whitespace().skip(2).count();
-                let needed = if kind == "LOGIN" { 2 } else { 1 };
-                // `Username:` and `Password:`
-                let questions = ["334 VXNlcm5hbWU6", "334 UGFzc3dvcmQ6"];
-                let questions = if needed == 1 {
-                    &["334 "]
-                } else {
-                    &questions[..]
+                let questions: &[_] = match kind {
+                    // `Username:` and `Password:`
+                    "LOGIN" => &["334 VXNlcm5hbWU6", "334 UGFzc3dvcmQ6"],
+                    _ => &["334 "],
                 };
                 for question in questions.iter().skip(given) {
                     reply(&mut client, question)?;

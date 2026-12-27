@@ -61,9 +61,8 @@ pub fn record(config: &Path, port: u16) -> Result<()> {
     let users = recording::find_users(&mut requests, &exchanges, &settings);
 
     println!("Sending them again to a new copy, to find tokens and ids that change.");
-    let mut version = Version::start(&settings, database, &folder, "new", &Lines::new())?;
     // The recording goes after the requests that are already there, so it needs what they create.
-    version.send_requests()?;
+    let mut version = Version::run(&settings, database, &folder, "new", &Lines::new())?;
     let session = &mut version.session;
     session.users.extend(users.clone());
     let different = recording::save_changing(&mut requests, &exchanges, session)?;
@@ -99,8 +98,7 @@ fn listen(
     server: &Server,
     port: u16,
 ) -> Result<Vec<Exchange>> {
-    let mut version = Version::start(settings, database, folder, "new", &Lines::new())?;
-    version.send_requests()?;
+    let version = Version::run(settings, database, folder, "new", &Lines::new())?;
 
     println!("Recording on http://localhost:{port}. Press Enter to stop.");
     println!("If you're signed in, sign out first, so the recording has the login.");
