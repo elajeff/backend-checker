@@ -1,7 +1,8 @@
 //! What the last check found, for whoever asks later.
 
+use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf, absolute};
 
 use anyhow::Result;
 
@@ -41,6 +42,16 @@ pub fn line<'a>(results: impl Iterator<Item = &'a Comparison> + Clone) -> String
         text += ", but not all of it could be compared";
     }
     text + "."
+}
+
+/// Writes down what this check found for a settings file, and returns what the last one did. Other
+/// settings files keep theirs.
+pub fn remember(file: &Path, config: &Path, found: &[String]) -> Result<Vec<String>> {
+    let text = fs::read_to_string(file).unwrap_or_default();
+    let mut all: BTreeMap<PathBuf, Vec<String>> = serde_json::from_str(&text).unwrap_or_default();
+    let before = all.insert(absolute(config)?, found.to_vec());
+    fs::write(file, serde_json::to_string(&all)?)?;
+    Ok(before.unwrap_or_default())
 }
 
 pub fn save<'a>(

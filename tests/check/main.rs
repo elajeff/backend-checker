@@ -5,6 +5,7 @@ mod database;
 mod find;
 mod init;
 mod lines;
+mod notes;
 mod outside;
 mod record;
 mod redis;
@@ -86,6 +87,8 @@ impl Project {
         let output = Command::new(env!("CARGO_BIN_EXE_backend-checker"))
             .args(args)
             .current_dir(&self.0)
+            // GitHub sets it for the tests too.
+            .env_remove("CI")
             .output()
             .unwrap();
         // Only shown if the test fails.

@@ -51,5 +51,6 @@ It needs a version that has `backend-checker status`, whatever `--version` says.
 3. If there are no requests, or some routes were left out, write them from the code of the routes, as `backend-checker settings` says under "What to send". Use two users, so that a missing check on who's asking shows.
 4. Run `backend-checker`. Without an edit it has to say that 0 requests changed. Correct requests that fail but shouldn't.
 5. Tell the user how many requests there are and which routes have none.
+6. If it lists something under "Worth knowing", look it up in the code. Tell the user what each one means for the people who use the app, the file and line, and a short fix. Only fix it if they say yes. It's listed once, and again with `--full`.
 
 Leave the backend's code as it is while you set this up.
