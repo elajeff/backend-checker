@@ -107,6 +107,19 @@ fn finds_the_variable_with_the_port() {
 }
 
 #[test]
+fn finds_an_app_in_a_folder_with_an_accent() {
+    let project = Project::new("init-accent", "", "{}");
+    fs::remove_file(project.0.join("backend-checker.toml")).unwrap();
+    fs::create_dir(project.0.join("café")).unwrap();
+    project.write("café/main.py", "app = FastAPI()\n");
+
+    // The app doesn't start, but it writes the file before it says so.
+    project.run(&["init"]);
+    let settings = fs::read_to_string(project.0.join("backend-checker.toml")).unwrap();
+    assert!(settings.contains(" café.main:app "), "{settings}");
+}
+
+#[test]
 fn builds_next_js_so_that_lines_can_be_followed() {
     let project = Project::new("init-next", "", "{}");
     fs::remove_file(project.0.join("backend-checker.toml")).unwrap();

@@ -43,8 +43,6 @@ pub struct Followed {
 impl Edits {
     pub fn between(project: &Path, old: &str, new: &str, watch: &[String]) -> Result<Self> {
         let mut args = vec![
-            "-c",
-            "core.quotePath=false",
             "diff",
             "--unified=0",
             "--relative",

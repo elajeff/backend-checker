@@ -94,13 +94,7 @@ impl Parts {
     pub fn between(project: &Path, old: &str, new: &str, watch: &[String]) -> Result<Self> {
         let prefix = git(project, &["rev-parse", "--show-prefix"])?;
         // Editors change line endings.
-        let common = [
-            "-c",
-            "core.quotePath=false",
-            "diff",
-            "--no-renames",
-            "--ignore-space-at-eol",
-        ];
+        let common = ["diff", "--no-renames", "--ignore-space-at-eol"];
         let mut files = BTreeMap::new();
         let mut is_all = true;
         let watch: Vec<_> = watch.iter().map(String::as_str).collect();
