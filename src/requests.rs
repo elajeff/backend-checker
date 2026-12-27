@@ -116,7 +116,9 @@ impl Session {
             Ok(mut response) => {
                 self.keep_cookies(request, response.headers());
                 let headers = compared(response.headers());
-                match response.body_mut().read_to_vec() {
+                // Without a limit of its own ureq stops after 10 MB.
+                let body = response.body_mut().with_config().limit(u64::MAX);
+                match body.read_to_vec() {
                     Ok(body) => Answer {
                         status: Some(response.status().as_u16()),
                         headers,
@@ -330,6 +332,9 @@ fn form_encode(fields: &[(&String, String)]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
     use super::*;
 
     #[test]
@@ -367,5 +372,25 @@ mod tests {
             r#"{"id":{"a":"7"}}"#
         );
         assert!(session.fill("/items/{other}").is_err());
+    }
+
+    #[test]
+    fn reads_an_answer_of_more_than_10_mb() {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", server.local_addr().unwrap());
+        let length = 11 * 1024 * 1024;
+        std::thread::spawn(move || {
+            let mut client = server.accept().unwrap().0;
+            let _ = client.read(&mut [0; 1024]).unwrap();
+            write!(
+                client,
+                "HTTP/1.1 200 OK\r\ncontent-length: {length}\r\n\r\n"
+            )
+            .unwrap();
+            client.write_all(&vec![b'a'; length]).unwrap();
+        });
+        let mut session = Session::new(url, BTreeMap::new(), 30);
+        let request = toml::from_str("send = 'GET /'").unwrap();
+        assert_eq!(session.send(&request).unwrap().body.len(), length);
     }
 }
