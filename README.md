@@ -118,7 +118,9 @@ Then it needs some requests. If the app has an OpenAPI description and a databas
 | [microblog-api](https://github.com/miguelgrinberg/microblog-api) (Flask) | 36 | 2 |
 | [nestjs-boilerplate](https://github.com/brocoders/nestjs-boilerplate) | 8, the rest needs an admin or a real email | 2 |
 
-`backend-checker requests` does this later, if the settings file has no requests yet. Without such a description, or for more of them, stop your dev server and record some on the port it normally uses:
+`backend-checker requests` does this later, if the settings file has no requests yet. Without such a description, turn on the [automatic checks](#after-every-ai-edit). After its next edit your AI is asked to write the first requests from the code of the routes. In [spring-boot-realworld-example-app](https://github.com/gothinkster/spring-boot-realworld-example-app), Claude had 116 of them for every REST route after three minutes.
+
+Or stop your dev server and record some on the port it normally uses:
 
 ```sh
 backend-checker record 8000
@@ -263,7 +265,7 @@ I had Claude replace a loop with a lookup, and the loop also checked the owner:
 
 > The backend check found one change: `GET /notes/2` as `ria` used to return 404 and now returns 200 with ola's note.
 
-If no request ran an edited line, the AI gets those lines too. It adds requests for them to `backend-checker.toml`, runs the check again and tells you what came out. I asked Claude to lower the oldest age of a pet in Petclinic from 50 years to 30. None of my requests had an old pet, so it added two:
+If there are no requests yet, the AI writes the first ones, and the edit is checked with them. If no request ran an edited line, the AI gets those lines too. It adds requests for them to `backend-checker.toml`, runs the check again and tells you what came out. I asked Claude to lower the oldest age of a pet in Petclinic from 50 years to 30. None of my requests had an old pet, so it added two:
 
 > The run shows the new limit working: a pet born 1996-12-22, one day past 30 years, was accepted (201) before the edit and is now rejected (400) with "Birth date cannot be older than 30 years".
 
