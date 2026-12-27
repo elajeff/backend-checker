@@ -39,7 +39,7 @@ fn writes_the_settings_of_a_node_app() {
     );
 
     let output = project.run(&["init"]);
-    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    let text = printed(&output);
     assert!(output.status.success(), "{text}");
     assert!(text.contains("It isn't the one in A_URL."), "{text}");
     let settings = fs::read_to_string(project.0.join("backend-checker.toml")).unwrap();
@@ -232,7 +232,7 @@ HTTPServer(('127.0.0.1', int(sys.argv[2])), SimpleHTTPRequestHandler).serve_fore
     project.git("add .");
 
     let output = project.run(&["init"]);
-    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    let text = printed(&output);
     assert!(output.status.success(), "{text}");
     assert!(
         text.contains("latest/shop/settings.py uses PostgreSQL"),
@@ -267,7 +267,7 @@ HTTPServer(('127.0.0.1', int(sys.argv[2])), SimpleHTTPRequestHandler).serve_fore
         "DATABASE_URL=sqlite:///./latest/shop.db?timeout=9\n",
     );
     let output = project.run(&["init"]);
-    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    let text = printed(&output);
     assert!(output.status.success(), "{text}");
     let settings = fs::read_to_string(project.0.join("backend-checker.toml")).unwrap();
     let database = "DATABASE_URL = \"sqlite:///{db_file}?timeout=9\"\n\n[database]\nfile = \"latest/shop.db\"\n";

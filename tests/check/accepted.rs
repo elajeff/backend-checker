@@ -14,8 +14,7 @@ fn lists_an_accepted_change_only_if_it_changes_further() {
     let routes = ROUTES.replace("TEXT", &text);
     let project = Project::new("accept", requests, &routes);
     let commit = || {
-        project.git("add .");
-        project.git("-c user.name=test -c user.email=test@example.com commit --quiet -m next");
+        project.commit("next");
     };
     let answers = |end: &str| routes.replace("-a", end);
     let check = || {

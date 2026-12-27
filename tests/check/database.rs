@@ -51,7 +51,7 @@ fn gives_each_version_its_own_copy_of_the_database() {
     );
 
     let output = project.check();
-    let text = without_causes(&[output.stdout, output.stderr].concat());
+    let text = without_causes(printed(&output).as_bytes());
     // Both versions got the ids 1 and 2, so only the changed query shows up.
     assert_eq!(
         text,
@@ -72,7 +72,7 @@ Add --full to see every change.
     let add = "INSERT INTO notes (title) VALUES ('b')";
     connected.batch_execute(add).unwrap();
     let output = project.check();
-    let text = without_causes(&[output.stdout, output.stderr].concat());
+    let text = without_causes(printed(&output).as_bytes());
     assert!(text.contains("0.0: \"b\" -> \"1\""), "{text}");
 
     let copies = "SELECT 1 FROM pg_database WHERE datname LIKE 'bc_copies_%_backend_checker_%'";
@@ -112,7 +112,7 @@ fn only_reads_the_original() {
     for settings in [&settings, &settings.replace(&local, &online)] {
         project.write("backend-checker.toml", settings);
         let output = project.check();
-        let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+        let text = printed(&output);
         assert_eq!(text, "0 of 2 requests changed\n");
         assert_eq!(content(&mut original), before);
     }
@@ -149,7 +149,7 @@ fn copies_the_database_before_a_dev_server_is_back() {
         dev_server.batch_execute(add).unwrap();
         check.join().unwrap()
     });
-    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    let text = printed(&output);
     assert_eq!(text, "0 of 1 requests changed\n");
 }
 
@@ -174,7 +174,7 @@ fn checks_two_folders_with_the_same_database() {
         checks.map(|check| check.join().unwrap())
     });
     for output in outputs {
-        let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+        let text = printed(&output);
         assert_eq!(text, "0 of 21 requests changed\n");
     }
 }
@@ -204,7 +204,7 @@ fn keeps_every_copy_until_all_versions_are_done() {
     project.write("routes.json", &slow);
 
     let output = project.check();
-    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    let text = printed(&output);
     assert!(text.contains("0 of 2 requests changed"), "{text}");
 }
 
@@ -224,7 +224,7 @@ fn shows_queries_that_changed_behind_the_same_answer() {
     project.write("routes.json", &edited);
 
     let output = project.check();
-    let text = without_causes(&[output.stdout, output.stderr].concat());
+    let text = without_causes(printed(&output).as_bytes());
     assert_eq!(
         text,
         "POST /notes\n  -1x BEGIN\n  -1x COMMIT\n\n1 of 1 requests changed\n"
@@ -245,7 +245,7 @@ fn counts_queries_that_come_after_the_answer() {
     project.write("routes.json", &edited);
 
     let output = project.check();
-    let text = without_causes(&[output.stdout, output.stderr].concat());
+    let text = without_causes(printed(&output).as_bytes());
     // On a busy machine, the query can come after the next request has started. It can also be late
     // in every run, and then it's listed under `In the background`.
     let change = "\n  -1x SELECT title FROM notes\n\n";
@@ -266,7 +266,7 @@ fn shows_a_removed_query_that_came_late_before() {
     project.write("routes.json", &edited);
 
     let output = project.check();
-    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    let text = printed(&output);
     // On a busy computer it's late in both old runs sometimes, and then it's at the next request.
     assert!(text.contains("-1x SELECT title FROM notes"), "{text}");
 }
@@ -284,7 +284,7 @@ fn waits_for_queries_after_the_last_answer() {
     project.write("routes.json", &edited);
 
     let output = project.check();
-    let text = without_causes(&[output.stdout, output.stderr].concat());
+    let text = without_causes(printed(&output).as_bytes());
     assert_eq!(
         text,
         "POST /notes\n  -1x SELECT title FROM notes\n\n1 of 1 requests changed\n"
@@ -308,7 +308,7 @@ fn shows_a_removed_query_that_came_after_the_last_request() {
     project.write("routes.json", &routes.replace(later, ""));
 
     let output = project.check();
-    let text = without_causes(&[output.stdout, output.stderr].concat());
+    let text = without_causes(printed(&output).as_bytes());
     assert_eq!(
         text,
         "In the background\n  -1x INSERT INTO notes (title) VALUES (?)\n\n0 of 1 requests changed\n"
@@ -328,7 +328,7 @@ fn finds_no_changes_in_unchanged_code() {
     add_database(&project, "bc_noise");
 
     let output = project.check();
-    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    let text = printed(&output);
     assert_eq!(text, "0 of 20 requests changed\n");
     assert_eq!(output.status.code(), Some(0));
 }
@@ -349,6 +349,6 @@ fn watches_longer_if_something_changed() {
     project.write("routes.json", &routes.replace(r#", "wait": 1800"#, ""));
 
     let output = project.check();
-    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    let text = printed(&output);
     assert_eq!(text, "0 of 1 requests changed\n");
 }

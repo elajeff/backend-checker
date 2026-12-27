@@ -44,12 +44,8 @@ fn gives_each_version_a_copy_of_an_sqlite_file() {
     fs::create_dir(project.0.join("data")).unwrap();
     project.write("app.py", APP);
     project.write(".gitignore", "data");
-    let app = format!("'\"{}\"'", test_app().display());
-    let settings = fs::read_to_string(project.0.join("backend-checker.toml")).unwrap();
-    let start = format!("'{} app.py'", python());
-    project.write("backend-checker.toml", &settings.replace(&app, &start));
-    project.git("add .");
-    project.git("-c user.name=test -c user.email=test@example.com commit --quiet -m app");
+    project.start_with(&format!("start = '{} app.py'", python()));
+    project.commit("app");
     // Its data is only in the -wal file, since the connection is never closed.
     let create = "import os, sqlite3; db = sqlite3.connect('data/notes.db'); \
                   db.execute('PRAGMA journal_mode = WAL'); db.execute('CREATE TABLE notes (text)'); \
