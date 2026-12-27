@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, absolute};
 use std::thread;
+use std::time::SystemTime;
 
 use anyhow::{Context, Result, bail};
 use regex::Regex;
@@ -11,6 +12,7 @@ use serde_json::Value;
 
 use crate::check::ONLY_ONE_STARTED;
 use crate::checkout::{self, git};
+use crate::database::Source;
 use crate::edits::{Lines, is_test};
 use crate::routes;
 use crate::run::Version;
@@ -80,6 +82,8 @@ const SERVICES: [&str; 32] = [
     "twilio",
     "web-push",
 ];
+
+const NODE: &str = "a Node app";
 
 /// What goes into the settings file.
 #[derive(Default)]
@@ -248,31 +252,87 @@ AI edit."
 
 /// Runs a copy of the project and not the project itself, to see if something is missing in `share`.
 fn try_out(folder: &Path, found: &mut Found) -> Result<()> {
-    let settings: Settings = toml::from_str(&found.to_toml())?;
+    let mut settings: Settings = toml::from_str(&found.to_toml())?;
     let _lock = checkout::lock(folder)?;
     let files = checkout::snapshot(folder)?;
     let copy = checkout::check_out(folder, &files, &settings.app.share, &[])?;
     checkout::build(&settings.app, &copy)?;
     let database = settings.open_database(folder)?;
-    let nothing = Lines::new();
-    let start = |name| Version::start(&settings, database.as_ref(), &copy, name, &nothing);
-    // A check starts the old version twice at once.
-    let (first, second) = thread::scope(|scope| {
-        let second = scope.spawn(|| start("again"));
-        (start("old"), second.join().unwrap())
-    });
-    let version = match (first, second) {
-        (Ok(version), Ok(_)) => version,
-        (Err(error), Err(_)) => return Err(error),
-        (Err(error), Ok(_)) | (Ok(_), Err(error)) => {
-            return Err(error.context(ONLY_ONE_STARTED));
+    let database = database.as_ref();
+    let before = SystemTime::now();
+    let mut version = start_twice(&settings, database, &copy);
+    if found.kind == NODE
+        && let Some(file) = built_since(before, &copy)
+    {
+        drop(version);
+        // The scripts that build and start mostly read `.env` too.
+        let env = found.share.iter().find(|path| path.ends_with(".env"));
+        let env = env.map_or(String::new(), |path| format!("--env-file={path} "));
+        settings.app.start = format!("node {env}{file}");
+        version = start_twice(&settings, database, &copy).with_context(|| {
+            format!(
+                "`{}` also builds the app, and a check starts the old version twice in the same \
+                 folder. `start` has to be a command that only runs it, but `{}` doesn't work",
+                found.start, settings.app.start
+            )
+        });
+        if version.is_ok() {
+            println!(
+                "`{}` also builds the app, so `start` is `{}`.",
+                found.start, settings.app.start
+            );
+            found.start = settings.app.start.clone();
         }
-    };
+    }
+    let version = version?;
     found.openapi = OPENAPI.into_iter().find(|path| {
         let text = version.session.get(path).unwrap_or_default();
         serde_json::from_str::<Value>(&text).is_ok_and(|value| value["paths"].is_object())
     });
     Ok(())
+}
+
+/// As a check does with the old version.
+fn start_twice<'a>(
+    settings: &'a Settings,
+    database: Option<&Source>,
+    copy: &Path,
+) -> Result<Version<'a>> {
+    let nothing = Lines::new();
+    let start = |name| Version::start(settings, database, copy, name, &nothing);
+    let (first, second) = thread::scope(|scope| {
+        let second = scope.spawn(|| start("again"));
+        (start("old"), second.join().unwrap())
+    });
+    match (first, second) {
+        (Ok(version), Ok(_)) => Ok(version),
+        (Err(error), Err(_)) => Err(error),
+        (Err(error), Ok(_)) | (Ok(_), Err(error)) => Err(error.context(ONLY_ONE_STARTED)),
+    }
+}
+
+/// The JavaScript file that starts the app, if the code was built after `time`.
+fn built_since(time: SystemTime, copy: &Path) -> Option<String> {
+    let mut found = Vec::new();
+    let mut folders = vec![String::new()];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(copy.join(&folder)).ok()?.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            // Caches start with a dot.
+            if name == "node_modules" || name.starts_with('.') {
+                continue;
+            }
+            let path = format!("{folder}{name}");
+            let is_new = || Some(entry.metadata().ok()?.modified().ok()? >= time);
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                folders.push(path + "/");
+            } else if name.ends_with(".js") && is_new() == Some(true) {
+                let is_main = ["main.js", "index.js", "server.js", "app.js"].contains(&&*name);
+                found.push((!is_main, path.matches('/').count(), path));
+            }
+        }
+    }
+    found.into_iter().min().map(|(_, _, path)| path)
 }
 
 fn find_services(folder: &Path) -> Result<Vec<&'static str>> {
@@ -424,7 +484,7 @@ fn find_backend(folder: &Path, above: &[String]) -> Result<Found> {
         let port_name = PORTS.into_iter().find(is_set).unwrap_or("PORT");
         if let Some(start) = start {
             return Ok(Found {
-                kind: "a Node app",
+                kind: NODE,
                 build,
                 start,
                 env: port(port_name),
