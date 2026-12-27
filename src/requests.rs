@@ -171,7 +171,11 @@ impl Session {
         if !cookies.is_empty() {
             headers.push(("cookie".into(), cookies.join("; ")));
         }
+        let has_kind = headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("content-type"));
         let kind = match (&request.body, &request.form) {
+            _ if has_kind => None,
             (Some(_), _) => Some("application/json"),
             (None, Some(_)) => Some("application/x-www-form-urlencoded"),
             (None, None) => None,
@@ -392,5 +396,19 @@ mod tests {
         let mut session = Session::new(url, BTreeMap::new(), 30);
         let request = toml::from_str("send = 'GET /'").unwrap();
         assert_eq!(session.send(&request).unwrap().body.len(), length);
+    }
+
+    #[test]
+    fn sends_the_type_from_the_settings() {
+        let session = Session::new(String::new(), BTreeMap::new(), 30);
+        let types = |headers: &str| {
+            let request = format!("send = 'PATCH /a'\nbody = {{}}\nheaders = {{ {headers} }}");
+            let headers = session.headers(&toml::from_str(&request).unwrap());
+            let headers = headers.unwrap().into_iter();
+            headers.map(|(_, value)| value).collect::<Vec<_>>()
+        };
+        assert_eq!(types(""), ["application/json"]);
+        let own = "application/merge-patch+json";
+        assert_eq!(types(&format!("Content-Type = '{own}'")), [own]);
     }
 }

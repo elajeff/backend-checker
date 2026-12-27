@@ -69,7 +69,11 @@ pub fn request(exchange: &Exchange) -> Result<Request, &'static str> {
         headers: exchange
             .headers
             .iter()
-            .filter(|(name, _)| name == "authorization" || name.starts_with("x-"))
+            .filter(|(name, value)| {
+                // Such as `application/vnd.api+json`. The plain one is sent anyway.
+                let is_own_json = name == "content-type" && value.contains("+json");
+                name == "authorization" || name.starts_with("x-") || is_own_json
+            })
             .cloned()
             .collect(),
         body: None,
@@ -411,5 +415,7 @@ mod tests {
         assert!(request(&exchange("application/json", r#"{"text":"Hi {name}"}"#)).is_err());
         let form = exchange("application/x-www-form-urlencoded", "text=Hi+%7Bname%7D");
         assert!(request(&form).is_err());
+        let own_json = request(&exchange("application/vnd.api+json", "{}")).unwrap();
+        assert_eq!(own_json.headers["content-type"], "application/vnd.api+json");
     }
 }
