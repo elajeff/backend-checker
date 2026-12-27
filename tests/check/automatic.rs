@@ -371,4 +371,14 @@ fn automatic_checks_can_be_turned_off() {
     assert!(!home.join(".codex/hooks.json").exists());
     assert!(!home.join(".gemini/config/hooks.json").exists());
     assert!(!home.join(".copilot/hooks/backend-checker.json").exists());
+
+    // A file that can't be read keeps only that hook.
+    assert_eq!(auto(&project, "on"), on);
+    fs::write(home.join(".claude/settings.json"), "{").unwrap();
+    let mut off = Command::new(env!("CARGO_BIN_EXE_backend-checker"));
+    let off = off.args(["auto", "off"]).current_dir(&project.0);
+    let output = off.envs(own_settings(&project)).output().unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(!home.join(".codex/hooks.json").exists());
+    assert_eq!(read("global-config").matches("auto = false").count(), 1);
 }

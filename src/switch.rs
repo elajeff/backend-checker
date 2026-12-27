@@ -133,12 +133,12 @@ pub fn turn(on: bool, only_here: bool) -> Result<()> {
             println!("Codex runs new hooks only after you allow them. Type /hooks in Codex.");
         }
     } else {
-        if !only_here {
-            for tool in &TOOLS {
-                tool.change_hook(false)?;
-            }
-        }
         git(&folder, &["config", scope, SETTING, "false"])?;
+        if !only_here {
+            // One that can't be read doesn't keep the others on.
+            let changed: Vec<_> = TOOLS.iter().map(|tool| tool.change_hook(false)).collect();
+            changed.into_iter().collect::<Result<()>>()?;
+        }
         println!("Automatic checks are off {place}.");
     }
     Ok(())
