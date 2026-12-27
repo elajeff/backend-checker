@@ -305,6 +305,8 @@ fn run_git(folder: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<String>
 
 fn output(folder: &Path, args: &[&str], env: &[(&str, &str)], input: &[u8]) -> Result<Vec<u8>> {
     let mut git = Command::new("git")
+        // Names with letters such as `é` would come with quotes and numbers.
+        .args(["-c", "core.quotePath=false"])
         .args(args)
         .current_dir(folder)
         // Set inside Git hooks, where they'd point the copy's checkout at the project's own index.
