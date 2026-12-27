@@ -356,10 +356,13 @@ fn shares_files_that_are_not_in_git() {
     project.write("routes.json", r#"{ "GET /health": { "status": 200 } }"#);
     fs::create_dir(project.0.join("packages")).unwrap();
     project.write("packages/one.txt", "1");
+    fs::create_dir(project.0.join("instance")).unwrap();
+    project.write("instance/config.py", "");
     let settings = fs::read_to_string(project.0.join("backend-checker.toml")).unwrap();
     let list = if cfg!(windows) { "set" } else { "env" };
-    let share =
-        format!("[app]\nshare = [\"routes.json\", \"packages\"]\nbuild = \"{list} > built.txt\"");
+    let share = format!(
+        "[app]\nshare = [\"routes.json\", \"packages\", \"instance/config.py\"]\nbuild = \"{list} > built.txt\""
+    );
     let settings = settings.replace("[app]", &share);
 
     // The second run finds the copy and the link from the first one, and builds with the new key.
