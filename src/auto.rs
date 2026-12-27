@@ -436,17 +436,27 @@ fn ask_about_failures(
         return Ok(None);
     }
     let asked = fs::read_to_string(file).unwrap_or_default();
+    let entry = |config: &Path, request: &str| format!("{}\t{request}\n", config.display());
     let mut messages = Vec::new();
-    // Without the ones that work by now, so it asks again if they break.
-    let mut still_failing = String::new();
+    // Without the ones that work by now, so it asks again if they break. The settings files that
+    // weren't compared this time keep theirs.
+    let is_compared = |line: &&str| {
+        results
+            .iter()
+            .any(|(config, _)| line.starts_with(&entry(config, "")[..]))
+    };
+    let others = asked
+        .split_inclusive('\n')
+        .filter(|line| !is_compared(line));
+    let mut still_failing: String = others.collect();
     for (config, result) in results {
         let (known, new): (Vec<_>, Vec<_>) = result
             .already_failed
             .iter()
-            .partition(|failed| asked.lines().any(|line| line == failed.request));
+            .partition(|failed| asked.contains(&entry(config, &failed.request)));
         let new = &new[..new.len().min(MOST_LINES)];
         for Failed { request, .. } in known.iter().chain(new) {
-            still_failing += &format!("{request}\n");
+            still_failing += &entry(config, request);
         }
         if new.is_empty() {
             continue;
