@@ -146,25 +146,43 @@ fn builds_with_gradle() {
         "id 'org.springframework.boot' version '3.5.0'",
     );
     // Without a name in `settings.gradle`, Gradle takes the folder's for the jar.
-    project.write(
-        "gradlew.bat",
-        "@mkdir build\\libs\r\n@echo %*> build\\libs\\a-0.0.1.jar\r\n",
-    );
-    project.write(
-        "gradlew",
-        "#!/bin/sh\nmkdir -p build/libs\necho \"$@\" > build/libs/a-0.0.1.jar\n",
-    );
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let can_run = fs::Permissions::from_mode(0o755);
-        fs::set_permissions(project.0.join("gradlew"), can_run).unwrap();
-    }
+    write_wrapper(&project, ["gradlew.bat", "gradlew"], "build/libs");
 
     // The jar isn't a real one, so the app doesn't start.
     project.run(&["init"]);
     let jar = project.0.join(".git/backend-checker/a/build/libs/app.jar");
     assert_eq!(fs::read_to_string(jar).unwrap().trim(), "-q bootJar");
+}
+
+/// Stands in for a build tool, and writes what it's called with into a jar in `folder`.
+fn write_wrapper(project: &Project, [windows, other]: [&str; 2], folder: &str) {
+    let to = folder.replace('/', "\\");
+    let script = format!("@mkdir {to}\r\n@echo %*> {to}\\a-0.0.1.jar\r\n");
+    project.write(windows, &script);
+    let script = format!("#!/bin/sh\nmkdir -p {folder}\necho \"$@\" > {folder}/a-0.0.1.jar\n");
+    project.write(other, &script);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let can_run = fs::Permissions::from_mode(0o755);
+        fs::set_permissions(project.0.join(other), can_run).unwrap();
+    }
+}
+
+#[test]
+fn builds_with_the_maven_wrapper_of_the_folder_above() {
+    let project = Project::new("init-maven", "", "{}");
+    write_wrapper(&project, ["mvnw.cmd", "mvnw"], "target");
+    fs::create_dir(project.0.join("api")).unwrap();
+    project.write(
+        "api/pom.xml",
+        "<artifactId>spring-boot-starter-parent</artifactId>",
+    );
+
+    Project(project.0.join("api")).run(&["init"]);
+    let target = project.0.join(".git/backend-checker/a/api/target");
+    let options = fs::read_to_string(target.join("a-0.0.1.jar")).unwrap();
+    assert_eq!(options.trim(), "-q -DskipTests package");
 }
 
 #[test]
