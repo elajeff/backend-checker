@@ -456,6 +456,7 @@ impl<'a> Writer<'a> {
             headers: BTreeMap::new(),
             body: body.filter(|_| form.is_none()),
             form,
+            files: BTreeMap::new(),
             save: BTreeMap::new(),
             status: None,
             repeat: 1,

@@ -187,6 +187,7 @@ Requests are sent in the order they're written.
 | `as` | A name from `[users]` |
 | `body` | JSON to send. A string is sent as it is, for JSON that TOML can't write, such as `'{"title": null}'` |
 | `form` | Form fields to send instead of `body` |
+| `files` | Files to upload, by field, such as `files = { avatar = "tests/cat.png" }`. The path starts at the settings file. `form` has the fields that go with them |
 | `headers` | Extra headers |
 | `save` | Values to keep from the JSON answer. `save = { note = "items.0.id" }` keeps the `id` of the first item as `{note}` |
 | `status` | The status it gets if it's meant to fail, such as `404` for someone else's note |
@@ -286,4 +287,4 @@ Grok Build was called Cursor and still uses that folder. Its terminal version, `
 
 ## What to send
 
-Good requests to have: every endpoint as every kind of user, someone else's data, an update that leaves some fields out, a list with a limit, a search for part of a word, and a value right at a limit and one just past it. Take ids and page cursors from earlier answers with `save`: ones you make up can fit in one run and not in the next.
+Good requests to have: every endpoint as every kind of user, an upload with a small file from the project, someone else's data, an update that leaves some fields out, a list with a limit, a search for part of a word, and a value right at a limit and one just past it. Take ids and page cursors from earlier answers with `save`: ones you make up can fit in one run and not in the next.
