@@ -1,4 +1,5 @@
-"""Sends connections to other computers to the check, which holds emails, payments and so on back."""
+"""Sends connections to other computers to the check, which holds emails, payments and so on back.
+Also writes down which files the app changes."""
 
 import asyncio
 import functools
@@ -92,3 +93,28 @@ if sys.platform == "win32":
     redirect(asyncio.IocpProactor, "connect")
 else:
     redirect_uvloop()
+
+
+def note_files():
+    notes = open(os.path.join(FOLDER, "notes"), "a", encoding="utf-8", buffering=1)
+
+    def note(what, path):
+        # It can also be one that's open already.
+        if not isinstance(path, int):
+            notes.write(f"{what}\t\t{os.path.abspath(os.fsdecode(path))}\n")
+
+    def on_event(event, args):
+        if event == "open":
+            path, _, flags = args
+            if flags & (os.O_WRONLY | os.O_RDWR):
+                note("wrote", path)
+        elif event == "os.rename":
+            note("removed", args[0])
+            note("wrote", args[1])
+        elif event == "os.remove":
+            note("removed", args[0])
+
+    sys.addaudithook(on_event)
+
+
+note_files()

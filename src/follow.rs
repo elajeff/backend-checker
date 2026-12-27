@@ -21,6 +21,8 @@ const JAVA_OPTIONS: &str = "JAVA_TOOL_OPTIONS";
 pub struct Follower {
     /// For the scripts and what they write down.
     folder: PathBuf,
+    /// How much of the notes was read so far.
+    read: usize,
     jvm: Option<Listener>,
     pub env: BTreeMap<String, OsString>,
 }
@@ -43,6 +45,7 @@ impl Follower {
         let mut follower = Self {
             folder: env::temp_dir().join(folder),
             jvm: None,
+            read: 0,
             env: BTreeMap::new(),
         };
         fs::create_dir(&follower.folder)?;
@@ -156,6 +159,16 @@ impl Follower {
         ));
         self.jvm = Some(listener);
         Ok(())
+    }
+
+    /// What the scripts have written down since the last call.
+    pub fn new_notes(&mut self) -> String {
+        let notes = fs::read_to_string(self.folder.join("notes")).unwrap_or_default();
+        // The last line can still be on its way.
+        let end = notes.rfind('\n').map_or(0, |end| end + 1);
+        let new = notes[self.read.min(end)..end].to_string();
+        self.read = end;
+        new
     }
 
     /// Whether the Python script has written this down. `copy` means it's there to give the app its

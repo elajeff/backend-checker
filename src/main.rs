@@ -10,6 +10,7 @@ mod compare;
 mod database;
 mod edits;
 mod endpoints;
+mod files;
 mod find;
 mod follow;
 mod init;

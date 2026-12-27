@@ -43,7 +43,7 @@ pub struct Statement {
 pub enum Kind {
     #[default]
     Query,
-    /// A call that went through.
+    /// A call that went through, or something that was done to a file.
     Passed,
     /// A call that was answered here.
     Held,

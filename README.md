@@ -54,6 +54,7 @@ Ria and Ola can now delete each other's comments. None of that project's own tes
 - Sends the requests from your settings file, as different users if you want. It can record them while you use the app.
 - Compares the status, the headers, every JSON field and the SQL each request ran, with the values in it. A small proxy in front of PostgreSQL notes the statements, and Python tells which ones SQLite gets, so the app needs no plugin.
 - Holds back emails and calls that change something at another service, and compares them like the rest. The app gets an empty answer, as if it had worked. This works in Java, Node and Python.
+- Compares the files a request writes or deletes, in Node and Python. A request can also [upload one](docs/settings.md#request).
 - Runs the old version twice. Whatever differs between those two runs, such as a random value or a scheduled job, isn't reported.
 - Counts queries that come long after their answer, such as the ones of a worker, over the whole run. If an edit adds or removes one, it's listed under `In the background`.
 - Lists requests that take much longer than before, at least three times as long and 100 ms more. Both versions run again to be sure.
@@ -413,6 +414,7 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 | `src/main.rs` | Options |
 | `src/check.rs` | Running the versions side by side, and printing what came out |
 | `src/settings.rs` | The settings file |
+| `src/files.rs` | Comparing the files an app writes |
 | `src/find.rs` | Going through the commits to find a change |
 | `src/auto.rs`, `src/switch.rs` | Checking after an AI edit, and turning that on and off |
 | `src/init.rs`, `src/init/database.rs` | Writing the first settings file, and finding the database for it |
@@ -440,7 +442,7 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 - It only sees what your requests touch. If an edit breaks an endpoint you don't send anything to, the output doesn't change. The same goes for input you never send, such as a text that's too long.
 - A request that already fails in the old version can't show what an edit does to the code after that point. It's listed, unless its `status` says that it's meant to fail.
 - A query that's only slow with a lot of data stays fast on a small development database.
-- Files aren't compared, and emails and calls to other services only in Java, Node and Python.
+- Written files are only compared in Node and Python, and only if the app writes them itself and not with a native library such as Sharp. Emails and calls to other services are compared in Java, Node and Python.
 - Queries that come long after their answer are only compared by how often they're sent, not by the values in them. If a scheduled job sends the same query, it's only listed when it's new or gone.
 - If an edit removes a query that only came more than a second after the last request, the check can miss that. If another query changed too, it watches for 5 seconds.
 - After three requests that never get an answer, the rest aren't sent. The report says how many are missing.

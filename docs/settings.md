@@ -177,6 +177,15 @@ These aren't held back:
 - In Python, packages that connect with a C library, such as `pycurl` and `grpcio`, and sockets that `gevent` has replaced.
 - In Java, clients built on Netty, such as Spring's `WebClient`. The JVM is told to use a proxy, and Netty doesn't look at that. Java's own clients, Apache HttpClient and Jakarta Mail do.
 
+## Files
+
+In Node and Python, the files that a request writes, moves or deletes are compared like the calls to other services. They're listed by folder and ending, such as `write uploads/*.png`, since the name is often another one every time. The name itself is compared too if it isn't random. In a text, every line is compared, and every field in JSON. For anything else, or texts of more than 100 kB, it's the size and a short number made from the content.
+
+- Logs, databases, temporary files and what's in `node_modules`, `__pycache__`, `.next` or `.cache` are left out.
+- Files written by a native library, such as Sharp, or by another program aren't seen.
+- The files are really written, in the folder that the version runs in. If you run a check yourself, the new version runs in your project. In automatic checks, it's a copy.
+- Uploads to a service such as S3 are [calls to it](#calls-to-other-services).
+
 ## `[users]`
 
 ```toml
