@@ -226,26 +226,31 @@ three times in every check, so use a test account:
         )
     })?;
     println!("It does. The settings are in {}.\n", config.display());
-    let mut next = "Next, add some requests.";
+    let mut has_requests = false;
     // Without a copy of the database they'd change the one the app uses.
     if found.openapi.is_some() && found.database.is_some() && others.is_empty() {
         println!("Trying the routes the app describes, to write the first requests.");
         match routes::add_requests(&config) {
-            Ok(0) => {}
-            Ok(_) => next = "\nLook through them, and add what's missing.",
+            Ok(count) => has_requests = count > 0,
             Err(error) => println!("That didn't work: {error:#}\n"),
         }
     }
+    let next = match has_requests {
+        true => "\nLook through them. To have a check run after every AI edit",
+        false => "Now it needs requests to send. To have your AI write them after its next edit",
+    };
     println!(
         "\
-{next} Stop your dev server, run this with the port it uses, click through your app and press Enter:
+{next}, turn that on:
+
+  backend-checker auto on
+
+Or record some yourself. Stop your dev server, run this with the port it uses, click through your \
+app and press Enter:
 
   backend-checker record <port>
 
-Or ask your AI to write them. `backend-checker settings` tells it how.
-
-Then run `backend-checker` after an edit, or `backend-checker auto on` to have it run after every \
-AI edit."
+After an edit, `backend-checker` runs a check."
     );
     Ok(())
 }
