@@ -22,6 +22,7 @@ use ureq::tls::{RootCerts, TlsConfig};
 use crate::log::{Kind, Log, Statement, Transaction};
 use crate::mail::{self, End};
 use crate::proxy::Proxy;
+use crate::requests::passing_on;
 use crate::{record, recording, values};
 
 /// Methods that only read, so these calls go through.
@@ -93,11 +94,7 @@ impl Outside {
         let services = Arc::new(Services {
             let_through: let_through.to_vec(),
             log: log.clone(),
-            agent: ureq::Agent::config_builder()
-                .http_status_as_error(false)
-                .max_redirects(0)
-                .timeout_global(Some(LONGEST_CALL))
-                .allow_non_standard_methods(true)
+            agent: passing_on(LONGEST_CALL)
                 .tls_config(
                     // A company can have its own on every computer.
                     TlsConfig::builder()

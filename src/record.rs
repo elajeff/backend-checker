@@ -15,6 +15,7 @@ use crate::checkout;
 use crate::database::Source;
 use crate::edits::Lines;
 use crate::recording::{self, Exchange};
+use crate::requests::passing_on;
 use crate::run::Version;
 use crate::settings::Settings;
 
@@ -102,13 +103,7 @@ fn listen(
 
     println!("Recording on http://localhost:{port}. Press Enter to stop.");
     println!("If you're signed in, sign out first, so the recording has the login.");
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .max_redirects(0)
-        .timeout_global(Some(Duration::from_secs(30)))
-        .allow_non_standard_methods(true)
-        .build()
-        .into();
+    let agent: ureq::Agent = passing_on(Duration::from_secs(30)).build().into();
     // Pages send requests at the same time. The list is in the order they came in.
     let exchanges = Mutex::new(Vec::new());
     // Waits for requests that aren't finished when Enter is pressed.
