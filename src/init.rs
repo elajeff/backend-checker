@@ -495,20 +495,25 @@ fn find_backend(folder: &Path, above: &[String]) -> Result<Found> {
             .or_else(|| script("start"))
             .or_else(|| Some(format!("node {}", package["main"].as_str()?)))
             .or_else(|| script("dev"));
-        // Next.js rewrites and joins the code in a normal build, and then nothing can tell which
-        // lines run. Older versions don't have the option.
-        let builds_next = package["scripts"]["build"].as_str().is_some_and(|build| {
-            let last = build.rsplit("&&").next().unwrap_or_default();
-            last.trim().starts_with("next build")
-        });
+        // Without these, nothing can tell which lines of the code run. Next.js also rewrites and joins
+        // it in a normal build. Older versions of it don't have the option.
         let has_option = above.iter().any(|above| {
             let next = folder.join(format!("{above}node_modules/next/dist/bin/next"));
             fs::read_to_string(next).is_ok_and(|text| text.contains("--debug-prerender"))
         });
-        let build = script("build").map(|build| match (builds_next && has_option, manager) {
-            (true, "npm") => build + " -- --debug-prerender",
-            (true, _) => build + " --debug-prerender",
-            (false, _) => build,
+        let last = package["scripts"]["build"].as_str().unwrap_or_default();
+        let last = last.rsplit("&&").next().unwrap_or_default();
+        let mut words = last.split_whitespace();
+        let option = match (words.next(), words.next()) {
+            (Some("next"), Some("build")) if has_option => Some("--debug-prerender"),
+            (Some("tsc"), _) => Some("--sourceMap"),
+            (Some("esbuild" | "tsup"), _) => Some("--sourcemap"),
+            _ => None,
+        };
+        let build = script("build").map(|build| match (option, manager) {
+            (Some(option), "npm") => format!("{build} -- {option}"),
+            (Some(option), _) => format!("{build} {option}"),
+            (None, _) => build,
         });
         let variables = database::variables(folder, above);
         let is_set = |name: &&str| variables.contains_key(*name);

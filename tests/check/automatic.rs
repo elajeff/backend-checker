@@ -216,10 +216,8 @@ fn automatic_checks_say_when_they_cannot_follow_an_edit() {
     project.write("notes.ts", "save('new')\n");
     let (code, text) = auto_check(&project);
     assert_eq!(code, Some(2));
-    assert!(text.contains("found no change"), "{text}");
-    assert!(text.contains("\n\n  notes.ts\n\n"), "{text}");
-    // Later checks compare with this version, so requests added now need the one before.
-    assert!(text.contains(" --against "), "{text}");
+    let line = "\n\nBackend checked: 1 request, nothing changed, but it can't tell if the edit was tried.\n";
+    assert!(text.ends_with(line), "{text}");
     assert_eq!(auto_check(&project), (Some(0), String::new()));
 
     let output = project.check();

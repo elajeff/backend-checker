@@ -231,7 +231,7 @@ After the report comes a list of the edited lines that didn't run while the requ
 
 The app needs no change for this. In Python, a small script is put in `PYTHONPATH`, and Python tells it once about every line that runs. Python doesn't read that variable if it's started with `-I` or `-E`, and then the files are listed as ones where it can't tell.
 
-In Node, a small script is loaded with `--require` in `NODE_OPTIONS`. It uses Node's own debugger to put a breakpoint on each edited line that doesn't stop anything. If the code is built first, such as with `tsc` or esbuild, turn on source maps in the build (`"sourceMap": true`, `--sourcemap`). Without them, or if the build is minified, the files are listed as ones where it can't tell. Next.js needs `next build --debug-prerender` for this, which `init` writes if your version has it. It's a build for finding mistakes, so if you run the check yourself, build again before you deploy `.next`.
+In Node, a small script is loaded with `--require` in `NODE_OPTIONS`. It uses Node's own debugger to put a breakpoint on each edited line that doesn't stop anything. If the code is built first, such as with `tsc` or esbuild, turn on source maps in the build (`"sourceMap": true`, `--sourcemap`). `init` does that if `tsc`, esbuild or tsup is the last command of the `build` script. Without them, or if the build is minified, the files are listed as ones where it can't tell. Next.js needs `next build --debug-prerender` for this, which `init` writes if your version has it. It's a build for finding mistakes, so if you run the check yourself, build again before you deploy `.next`.
 
 It can't tell either if the start command sets `NODE_OPTIONS` itself, or for files the app never loads.
 
@@ -274,7 +274,7 @@ Grok Build was called Cursor and still uses that folder. Its terminal version, `
 - Both versions run from checkouts in `.git/backend-checker`. Whatever they need from outside Git has to be in `share`.
 - If there are no requests yet, the AI is asked to write the first ones, starting with the routes that use the edited files, and to run the check once more.
 - If some edited lines didn't run, the AI is asked to add requests for up to 20 of them and to run the check once more. An edit that only touches `backend-checker.toml` doesn't start another check.
-- If it can't tell which lines ran, the AI is asked to compare the edit with the requests and tell you what they don't seem to reach. It only offers to add requests. If the files aren't part of the backend, it offers to set `watch`.
+- If it can't tell which lines ran, that line says so, and the AI isn't asked to do anything.
 - If requests already failed before the edit, the AI is asked to look at up to 20 of them. It adds `status` to the ones that are meant to fail and corrects wrong requests. If the backend is wrong, it only tells you. It's asked once per request.
 - The AI gets the short report. The one with every change is in `.git/backend-checker/report.txt`.
 - If the check can't run, for example because the database is off, the AI gets the error once per edit.

@@ -32,9 +32,10 @@ pub fn line<'a>(results: impl Iterator<Item = &'a Comparison> + Clone) -> String
     if accepted > 0 {
         text += &format!(", {accepted} accepted before");
     }
-    let not_run = sum(|result| result.not_run.len() + result.not_followed.len());
-    if not_run > 0 {
+    if sum(|result| result.not_run.len()) > 0 {
         text += ", but not every edit was tried";
+    } else if sum(|result| result.not_followed.len()) > 0 {
+        text += ", but it can't tell if the edit was tried";
     }
     if sum(|result| result.not_checked.len()) > 0 {
         text += ", but not all of it could be compared";
