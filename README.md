@@ -302,6 +302,39 @@ The last three are built from their documentation. If you use one of them, tell 
 
 Your dev server can keep running. If something is connected to the database, it's copied with `pg_dump` from PostgreSQL's container, or from your machine if it doesn't run in Docker.
 
+### On GitHub pull requests
+
+The action in this repository compares a pull request with its base and writes the report into a comment. After the next push it updates that comment. Install the project and create a database with some test data as you do for your own tests, for example like this:
+
+```yaml
+name: Backend
+
+on: pull_request
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env: { POSTGRES_PASSWORD: test, POSTGRES_DB: app }
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: npm ci
+      - run: psql postgresql://postgres:test@127.0.0.1:5432/app -f test-data.sql
+      - uses: elajeff/backend-checker@main
+```
+
+It needs `backend-checker.toml` in Git, and `with: { config: api/backend-checker.toml }` if that's in a folder. A change doesn't fail the job, since it can be meant to be there. An app that doesn't start does. If you accept a change and commit `backend-checker.accepted.toml`, it isn't in the comment anymore, as long as the test data is the same as yours.
+
+Files such as `.env` usually aren't there on GitHub. Take them out of `share` for Linux and put the values into `env`, see [docs/settings.md](docs/settings.md#windows-linux-and-macos).
+
 ## How well it works
 
 I made 17 mistakes of the kind an AI edit can contain in three open-source backends, before reading their tests: a missing owner check, rows loaded one by one, a field that gets wiped, and so on. Then I ran backend checker and each project's own tests on every one.
@@ -375,6 +408,8 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 | `src/routes.rs` | Writing the first requests from the app's OpenAPI description |
 | `src/status.rs` | What the last check found |
 | `plugin/` | The plugin for Claude Code, Codex and Antigravity |
+| `install.sh`, `install.ps1` | Installing the latest release |
+| `action.yml`, `action.sh` | The comment on GitHub pull requests |
 | `src/requests.rs`, `src/run.rs` | Sending the requests to one version |
 | `src/proxy.rs`, `src/log.rs`, `src/parameters.rs`, `src/sql.rs` | Noting the SQL statements and the values in them |
 | `src/compare.rs`, `src/answers.rs` | Finding the requests that changed, and what's different in their answers |
@@ -408,7 +443,6 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 
 - [ ] Notice every start command that also builds
 - [ ] Try the automatic checks in Antigravity, Gemini CLI and Grok Build
-- [ ] Post the result on GitHub pull requests
 - [ ] Compare SQLite queries in apps that aren't in Python
 - [ ] MySQL
 - [ ] Downloads for Intel Macs and ARM Linux
