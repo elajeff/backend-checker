@@ -32,15 +32,15 @@ struct Search<'a> {
     full: bool,
 }
 
-/// Prints which commits after `since` changed something, and what. Returns whether any did.
-pub fn find(config: &Path, since: &str, full: bool) -> Result<bool> {
+/// Prints which commits after `since` changed something, and what. Returns the exit code.
+pub fn find(config: &Path, since: &str, full: bool) -> Result<u8> {
     let settings = Settings::load(config)?;
     let project = settings.folder(config)?;
     let _lock = checkout::lock(&project)?;
     let commits = commits(&project, since, &settings.app.watch)?;
     let Some(last) = commits.last() else {
         println!("No edits since {since}.");
-        return Ok(false);
+        return Ok(0);
     };
 
     let share = &settings.app.share;
@@ -57,11 +57,12 @@ pub fn find(config: &Path, since: &str, full: bool) -> Result<bool> {
         &Edits::default(),
     )?;
     drop(progress);
-    for text in check::not_saved(&settings, &old) {
-        eprintln!("{text}");
-    }
+    let mut not_checked = check::not_saved(&settings, &old);
     for (name, run) in [(since, &old), (since, &again), (&last.title, &new)] {
-        print_stopped(&settings, name, run);
+        not_checked.extend(check::stopped_early(&settings, name, run));
+    }
+    for text in &not_checked {
+        eprintln!("{text}");
     }
     let mut search = Search {
         settings: &settings,
@@ -71,11 +72,11 @@ pub fn find(config: &Path, since: &str, full: bool) -> Result<bool> {
         broken: HashSet::new(),
         full,
     };
-    let has_changed = search.between(since, &old, &commits, &new)?;
-    if !has_changed {
-        println!("Nothing changed since {since}.");
+    if search.between(since, &old, &commits, &new)? {
+        return Ok(1);
     }
-    Ok(has_changed)
+    println!("Nothing changed since {since}.");
+    Ok(if not_checked.is_empty() { 0 } else { 2 })
 }
 
 /// The commits after `since`, oldest first, and then the edits that aren't committed.
@@ -197,7 +198,9 @@ impl Search<'_> {
             });
             match run {
                 Ok(run) => {
-                    print_stopped(self.settings, &commit.title, &run);
+                    if let Some(text) = check::stopped_early(self.settings, &commit.title, &run) {
+                        eprintln!("{text}");
+                    }
                     return Ok(Some((index, run)));
                 }
                 Err(error) => {
@@ -207,11 +210,5 @@ impl Search<'_> {
             }
         }
         Ok(None)
-    }
-}
-
-fn print_stopped(settings: &Settings, name: &str, run: &Run) {
-    if let Some(text) = check::stopped_early(settings, name, run) {
-        eprintln!("{text}");
     }
 }
