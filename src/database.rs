@@ -246,8 +246,16 @@ impl DatabaseCopy {
         copy.delete()?;
         let name = quoted(&copy.name);
         let mut client = connect(server)?;
+        // Since version 15 every page of a copy is also written to the log, unless this is set. For a
+        // small one that's faster, since Postgres doesn't have to save everything to disk first.
+        let is_large = "SELECT current_setting('server_version_num')::int >= 150000 \
+                        AND pg_database_size($1::text::name) > 200000000";
+        let strategy = match client.query_one(is_large, &[&template])?.get(0) {
+            true => "STRATEGY FILE_COPY",
+            false => "",
+        };
         client.batch_execute(&format!(
-            "CREATE DATABASE {name} TEMPLATE {}",
+            "CREATE DATABASE {name} TEMPLATE {} {strategy}",
             quoted(template)
         ))?;
         // Or every commit waits for the disk, and on a busy one that can take a second. A copy doesn't
