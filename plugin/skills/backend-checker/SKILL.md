@@ -33,6 +33,7 @@ backend-checker status --plugin
 | To keep a change | `backend-checker accept "<request>" --note "<why>"`, with the request as it's written in the report. Only if the user said that this change is meant to be there |
 | To take that back | Delete the entry in `backend-checker.accepted.toml` |
 | Automatic checks off or on | `backend-checker auto off --here` for this project, `git config --unset backend-checker.auto` to turn them on again there |
+| Checks after their own commits | `backend-checker auto on --commits`, or `off`. Only for commits made in a terminal. The commit is made first, so a check never stops it |
 | To know which commit did it | `backend-checker find <commit before it>` |
 | More requests | Read `backend-checker settings`, then add them to `backend-checker.toml` |
 
@@ -52,5 +53,7 @@ It needs a version that has `backend-checker status`, whatever `--version` says.
 4. Run `backend-checker`. Without an edit it has to say that 0 requests changed. Correct requests that fail but shouldn't.
 5. Tell the user how many requests there are and which routes have none.
 6. If it lists something under "Worth knowing", look it up in the code. Tell the user what each one means for the people who use the app, the file and line, and a short fix. Only fix it if they say yes. It's listed once, and again with `--full`.
+
+7. Ask the user if they also want a check after commits they make themselves in a terminal, without an AI. The commit is made first, so a check never stops it. If yes, run `backend-checker auto on --commits`.
 
 Leave the backend's code as it is while you set this up.

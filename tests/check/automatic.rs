@@ -437,3 +437,21 @@ fn automatic_checks_can_be_turned_off() {
     assert!(!home.join(".codex/hooks.json").exists());
     assert_eq!(read("global-config").matches("auto = false").count(), 1);
 }
+
+#[test]
+fn a_hook_for_commits_leaves_other_hooks_alone() {
+    let project = Project::new("commits", ITEMS, &item_routes(200));
+    let hook = project.0.join(".git/hooks/post-commit");
+    assert!(auto(&project, "on --commits").contains("on here, for commits in a terminal"));
+    assert!(fs::read_to_string(&hook).unwrap().contains(" commit-check"));
+    // Nobody would see a report here, and the commit has to work anyway.
+    project.write("routes.json", &item_routes(500));
+    project.commit("second");
+    assert!(auto(&project, "off --commits").contains("off here"));
+    assert!(!hook.exists());
+
+    fs::write(&hook, "#!/bin/sh\n").unwrap();
+    let output = project.run(&["auto", "on", "--commits"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(fs::read_to_string(&hook).unwrap(), "#!/bin/sh\n");
+}

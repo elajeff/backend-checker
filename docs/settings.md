@@ -282,6 +282,7 @@ Grok Build was called Cursor and still uses that folder. Its terminal version, `
 - The AI gets the short report. The one with every change is in `.git/backend-checker/report.txt`.
 - If the check can't run, for example because the database is off, the AI gets the error once per edit.
 - A check is stopped after 10 minutes.
+- `auto on --commits` adds a `post-commit` hook to the project's own Git folder, so nobody else gets it. It compares with the last automatic check, so what an AI edit already went through isn't checked again. It leaves out rebases and commits that aren't made in a terminal, since nobody would see the report. If the project already has hooks, such as from Husky, it prints the line to add.
 
 ## What to send
 

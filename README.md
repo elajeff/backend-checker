@@ -290,6 +290,7 @@ watch = ["src/main", "pom.xml"]
 | `backend-checker auto off` | Turns it off everywhere |
 | `backend-checker auto off --here` | Turns it off in this project |
 | `backend-checker auto on --here` | Turns it on in this project only |
+| `backend-checker auto on --commits` | Also checks commits you make yourself in a terminal, in this project. `init` asks if you want that. The commit is made first, so a check never stops it |
 | `backend-checker auto` | Says if it's on here, and for which tools |
 
 With it off, run `backend-checker` yourself or ask the AI to.

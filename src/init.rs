@@ -14,6 +14,7 @@ use serde_json::Value;
 use crate::app::is_used;
 use crate::check::ONLY_ONE_STARTED;
 use crate::checkout::{self, git};
+use crate::commits;
 use crate::database::Source;
 use crate::edits::{Lines, is_test};
 use crate::routes;
@@ -293,7 +294,7 @@ app and press Enter:
 
 After an edit, `backend-checker` runs a check."
     );
-    Ok(())
+    commits::offer()
 }
 
 /// Runs a copy of the project and not the project itself, to see if something is missing in `share`.
