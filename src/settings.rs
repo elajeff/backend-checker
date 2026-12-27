@@ -119,6 +119,9 @@ pub struct Request {
     pub headers: BTreeMap<String, String>,
     pub body: Option<serde_json::Value>,
     pub form: Option<BTreeMap<String, String>>,
+    /// Field to file, to send together with `form` as an upload.
+    #[serde(default)]
+    pub files: BTreeMap<String, PathBuf>,
     /// Name to path in the JSON answer, such as `token = "user.token"`.
     #[serde(default)]
     pub save: BTreeMap<String, String>,
@@ -230,7 +233,19 @@ impl Settings {
         if settings.redis.is_some() && !settings.app.uses("{redis_port}") {
             bail!("`start` or `env` has to pass {{redis_port}} to the app");
         }
-        for request in &settings.requests {
+        let folder = std::path::absolute(path)?;
+        let folder = folder.parent().context("the settings file has no folder")?;
+        for request in &mut settings.requests {
+            for file in request.files.values_mut() {
+                *file = folder.join(&*file);
+                if !file.is_file() {
+                    bail!(
+                        "`{}` sends {}, which isn't there",
+                        request.send,
+                        file.display()
+                    );
+                }
+            }
             if let Some(user) = &request.user
                 && !settings.users.contains_key(user)
             {

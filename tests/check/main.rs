@@ -2,6 +2,7 @@ mod accepted;
 mod automatic;
 mod cause;
 mod database;
+mod files;
 mod find;
 mod init;
 mod lines;

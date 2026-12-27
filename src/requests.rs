@@ -1,4 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs;
+use std::path::Path;
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -11,6 +13,10 @@ use ureq::typestate::AgentScope;
 
 use crate::compare;
 use crate::settings::{Request, User};
+
+/// Always the same, so both versions get the same bytes.
+const BOUNDARY: &str = "backend-checker-7d1f0a6c";
+const UPLOAD: &str = "multipart/form-data; boundary=backend-checker-7d1f0a6c";
 
 /// Headers that follow from the body or the connection.
 const NOT_COMPARED: [&str; 6] = [
@@ -181,6 +187,7 @@ impl Session {
             .any(|(name, _)| name.eq_ignore_ascii_case("content-type"));
         let kind = match (&request.body, &request.form) {
             _ if has_kind => None,
+            _ if !request.files.is_empty() => Some(UPLOAD),
             (Some(_), _) => Some("application/json"),
             (None, Some(_)) => Some("application/x-www-form-urlencoded"),
             (None, None) => None,
@@ -189,22 +196,48 @@ impl Session {
         Ok(headers)
     }
 
-    fn body(&self, request: &Request, method: &str) -> Result<Option<String>> {
+    fn body(&self, request: &Request, method: &str) -> Result<Option<Vec<u8>>> {
+        if !request.files.is_empty() {
+            return self.upload(request).map(Some);
+        }
         if let Some(body) = &request.body {
             // A string is sent as it is, for JSON that TOML can't write, such as null.
             let text = body.as_str().map_or_else(|| body.to_string(), String::from);
-            return self.fill(&text).map(Some);
+            return Ok(Some(self.fill(&text)?.into()));
         }
         if let Some(form) = &request.form {
             let fields: Vec<_> = form
                 .iter()
                 .map(|(name, value)| Ok((name, self.fill(value)?)))
                 .collect::<Result<_>>()?;
-            return Ok(Some(form_encode(&fields)));
+            return Ok(Some(form_encode(&fields).into()));
         }
         // Without an empty one ureq sends these chunked, which some servers don't read.
         let needs_body = ["POST", "PUT", "PATCH"].contains(&method);
-        Ok(needs_body.then(String::new))
+        Ok(needs_body.then(Vec::new))
+    }
+
+    /// The files and fields as a browser sends them: https://www.rfc-editor.org/rfc/rfc7578
+    fn upload(&self, request: &Request) -> Result<Vec<u8>> {
+        let mut body = Vec::new();
+        let mut add = |about: String, content: &[u8]| {
+            let head = format!("--{BOUNDARY}\r\ncontent-disposition: form-data; {about}\r\n\r\n");
+            body.extend([head.as_bytes(), content, b"\r\n"].concat());
+        };
+        for (name, value) in request.form.iter().flatten() {
+            add(format!("name=\"{name}\""), self.fill(value)?.as_bytes());
+        }
+        for (name, file) in &request.files {
+            let content =
+                fs::read(file).with_context(|| format!("can't read {}", file.display()))?;
+            let file_name = file.file_name().unwrap_or_default().display();
+            let kind = kind_of_file(file);
+            let about =
+                format!("name=\"{name}\"; filename=\"{file_name}\"\r\ncontent-type: {kind}");
+            add(about, &content);
+        }
+        body.extend(format!("--{BOUNDARY}--\r\n").as_bytes());
+        Ok(body)
     }
 
     /// The names in the request that weren't in the answers so far.
@@ -329,6 +362,27 @@ pub fn percent_encode(text: &str) -> String {
             _ => format!("%{byte:02X}"),
         })
         .collect()
+}
+
+/// Some apps only take certain kinds.
+fn kind_of_file(file: &Path) -> &'static str {
+    let ending = file.extension().unwrap_or_default().to_ascii_lowercase();
+    match ending.to_str().unwrap_or_default() {
+        "csv" => "text/csv",
+        "gif" => "image/gif",
+        "jpeg" | "jpg" => "image/jpeg",
+        "json" => "application/json",
+        "mp3" => "audio/mpeg",
+        "mp4" => "video/mp4",
+        "pdf" => "application/pdf",
+        "png" => "image/png",
+        "svg" => "image/svg+xml",
+        "txt" => "text/plain",
+        "webp" => "image/webp",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "zip" => "application/zip",
+        _ => "application/octet-stream",
+    }
 }
 
 fn form_encode(fields: &[(&String, String)]) -> String {

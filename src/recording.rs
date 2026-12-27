@@ -78,6 +78,7 @@ pub fn request(exchange: &Exchange) -> Result<Request, &'static str> {
             .collect(),
         body: None,
         form: None,
+        files: BTreeMap::new(),
         save: BTreeMap::new(),
         // A server error isn't on purpose.
         status: Some(exchange.status).filter(|status| (400..500).contains(status)),
