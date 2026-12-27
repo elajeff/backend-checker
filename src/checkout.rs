@@ -15,8 +15,9 @@ use crate::settings::App;
 /// build output can contain its own path.
 const COPIES: [&str; 4] = ["a", "b", "c", "d"];
 
-/// In the copy's Git folder: what's checked out, and what was built last.
+/// In the copy's Git folder: what's checked out, the folder it's a copy of, and what was built last.
 const VERSION: &str = "backend-checker-version";
+const PROJECT: &str = "backend-checker-project";
 const BUILT: &str = "backend-checker-built";
 
 /// Checks out `commit` and returns the folder that matches `project` in it. `in_use` are the folders
@@ -67,6 +68,8 @@ pub fn check_out(
     for path in share {
         share_path(&project.join(path), &folder.join(path))?;
     }
+    let root = git(project, &["rev-parse", "--show-toplevel"])?;
+    fs::write(copy.join(".git").join(PROJECT), root)?;
     fs::write(copy.join(".git").join(VERSION), tree)?;
     Ok(folder)
 }
@@ -226,9 +229,9 @@ pub fn commit_with(project: &Path, commit: &str, files: &[(&str, Blob)]) -> Resu
 pub fn own_folders(folder: &Path) -> Result<Vec<String>> {
     let root = git(folder, &["rev-parse", "--show-toplevel"])?;
     let mut folders = vec![root.clone()];
-    if let Some((project, _)) = root.split_once("/.git/backend-checker/") {
-        folders.push(project.into());
-    }
+    folders.extend(fs::read_to_string(
+        Path::new(&root).join(".git").join(PROJECT),
+    ));
     let spellings = |folder: String| {
         let windows = folder.replace('/', "\\");
         let in_json = windows.replace('\\', "\\\\");
