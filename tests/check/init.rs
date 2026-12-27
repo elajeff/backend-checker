@@ -120,21 +120,29 @@ fn finds_an_app_in_a_folder_with_an_accent() {
 }
 
 #[test]
-fn builds_next_js_so_that_lines_can_be_followed() {
-    let project = Project::new("init-next", "", "{}");
-    fs::remove_file(project.0.join("backend-checker.toml")).unwrap();
+fn builds_so_that_lines_can_be_followed() {
+    let project = Project::new("init-build", "", "{}");
     project.write(".gitignore", "node_modules\n");
-    let scripts =
-        r#"{ "scripts": { "build": "node one.js && next build", "start": "next start" } }"#;
-    project.write("package.json", scripts);
     fs::create_dir_all(project.0.join("node_modules/next/dist/bin")).unwrap();
     project.write("node_modules/next/dist/bin/next", "--debug-prerender");
+    let settings = project.0.join("backend-checker.toml");
 
-    // There's no real Next.js to build with, but it writes the file before it says so.
-    project.run(&["init"]);
-    let settings = fs::read_to_string(project.0.join("backend-checker.toml")).unwrap();
-    let build = "\nbuild = \"npm run build -- --debug-prerender\"\n";
-    assert!(settings.contains(build), "{settings}");
+    for (script, option) in [
+        ("node one.js && next build", " -- --debug-prerender"),
+        ("node one.js && tsc -p tsconfig.json", " -- --sourceMap"),
+        ("esbuild app.ts --outfile=app.js", " -- --sourcemap"),
+        ("tsc && node copy.js", ""),
+    ] {
+        fs::remove_file(&settings).unwrap();
+        let package =
+            format!(r#"{{ "scripts": {{ "build": "{script}", "start": "node app.js" }} }}"#);
+        project.write("package.json", &package);
+        // Nothing here can really build, but it writes the file before it says so.
+        project.run(&["init"]);
+        let settings = fs::read_to_string(&settings).unwrap();
+        let build = format!("\nbuild = \"npm run build{option}\"\n");
+        assert!(settings.contains(&build), "{settings}");
+    }
 }
 
 #[test]
