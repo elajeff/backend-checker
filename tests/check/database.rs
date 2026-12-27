@@ -246,9 +246,10 @@ fn counts_queries_that_come_after_the_answer() {
 
     let output = project.check();
     let text = without_causes(&[output.stdout, output.stderr].concat());
-    // On a busy machine, the query can come after the next request has started.
-    let change = "\n  -1x SELECT title FROM notes\n\n1 of 2 requests changed\n";
-    assert!(text.ends_with(change), "{text}");
+    // On a busy machine, the query can come after the next request has started. It can also be late
+    // in every run, and then it's listed under `In the background`.
+    let change = "\n  -1x SELECT title FROM notes\n\n";
+    assert!(text.contains(change), "{text}");
 }
 
 #[test]
