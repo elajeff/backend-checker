@@ -275,6 +275,7 @@ Grok Build was called Cursor and still uses that folder. Its terminal version, `
 - If there are no requests yet, the AI is asked to write the first ones, starting with the routes that use the edited files, and to run the check once more.
 - If some edited lines didn't run, the AI is asked to add requests for up to 20 of them and to run the check once more. An edit that only touches `backend-checker.toml` doesn't start another check.
 - If it can't tell which lines ran, that line says so, and the AI isn't asked to do anything.
+- If something couldn't be compared, such as when a value to `save` isn't in the answer, the AI gets the reason once. After that only the line says it, until it works and breaks again.
 - If requests already failed before the edit, the AI is asked to look at up to 20 of them. It adds `status` to the ones that are meant to fail and corrects wrong requests. If the backend is wrong, it only tells you. It's asked once per request.
 - The AI gets the short report. The one with every change is in `.git/backend-checker/report.txt`.
 - If the check can't run, for example because the database is off, the AI gets the error once per edit.

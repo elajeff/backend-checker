@@ -207,6 +207,24 @@ fn automatic_checks_ask_once_for_each_settings_file() {
 }
 
 #[test]
+fn automatic_checks_say_once_what_cannot_be_compared() {
+    let routes = |edit: &str| {
+        format!(
+            r#"{{ "GET /health": {{ "status": 200 }}, "GET /user": {{ "status": 200 }}, "GET /{edit}": {{}} }}"#
+        )
+    };
+    let request = "[[request]]\nsend = \"GET /user\"\nsave = { id = \"id\" }\n";
+    let project = Project::new("say-once", request, &routes("a"));
+    auto(&project, "on");
+    for (edit, is_said) in [("b", true), ("c", false)] {
+        project.write("routes.json", &routes(edit));
+        let (_, text) = auto_check(&project);
+        assert_eq!(text.contains("No id in the answer"), is_said, "{text}");
+        assert!(text.contains("not all of it could be compared"), "{text}");
+    }
+}
+
+#[test]
 fn automatic_checks_say_when_they_cannot_follow_an_edit() {
     let project = Project::new("not-followed", ITEMS, &item_routes(200));
     auto(&project, "on");

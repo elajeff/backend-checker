@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -231,7 +232,8 @@ fn check(folder: &Path) -> Result<Option<Found>> {
     let data = checkout::data_folder(folder)?;
     let changes = text(&results, &old, &data.join("report.txt"), &prompts)?;
     let failures = ask_about_failures(&results, &old, &data.join("failed.txt"))?;
-    let messages = changes.into_iter().chain(failures);
+    let not_checked = say_what_is_not_checked(&results, &data.join("not_checked.json"))?;
+    let messages = changes.into_iter().chain(not_checked).chain(failures);
     let messages: Vec<_> = messages.chain(without_requests).collect();
     // Nobody expects a check after a new test.
     if messages.is_empty() && !edited.lines().any(can_matter) {
@@ -283,16 +285,6 @@ fn text(
     if !short.is_empty() {
         fs::write(file, full.join("\n"))?;
         messages.push(message(&short.join("\n"), file, prompts));
-    }
-    let not_checked: Vec<_> = results
-        .iter()
-        .flat_map(|(_, result)| result.not_checked.iter().map(String::as_str))
-        .collect();
-    if !not_checked.is_empty() {
-        messages.push(format!(
-            "backend-checker couldn't check all of the last edit. {}",
-            not_checked.join("\n")
-        ));
     }
     for (config, result) in results {
         if !result.not_run.is_empty() {
@@ -389,6 +381,32 @@ If a line is still listed, its request doesn't reach it, so correct that request
 At the end, tell the user in a few plain sentences what the run shows and which lines are still \
 untested."
     )
+}
+
+/// What couldn't be compared. What it said goes into `file`, so the AI hears about something that's
+/// missing in the settings once and not after every edit.
+fn say_what_is_not_checked(
+    results: &[(PathBuf, Comparison)],
+    file: &Path,
+) -> Result<Option<String>> {
+    let said = fs::read_to_string(file).unwrap_or_default();
+    // The settings files that weren't compared this time keep theirs.
+    let mut said: BTreeMap<PathBuf, Vec<String>> = serde_json::from_str(&said).unwrap_or_default();
+    let mut new = Vec::new();
+    for (config, result) in results {
+        let texts = &result.not_checked;
+        let before = said
+            .insert(config.clone(), texts.clone())
+            .unwrap_or_default();
+        new.extend(texts.iter().filter(|text| !before.contains(text)).cloned());
+    }
+    fs::write(file, serde_json::to_string(&said)?)?;
+    Ok((!new.is_empty()).then(|| {
+        format!(
+            "backend-checker couldn't check all of the last edit. {}",
+            new.join("\n")
+        )
+    }))
 }
 
 /// Asks about the requests that failed before the edit too. The ones it asked about go into `file`,
