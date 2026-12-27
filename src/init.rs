@@ -88,8 +88,6 @@ struct Found {
     share: Vec<String>,
     build: Option<String>,
     start: String,
-    /// The jar's name often contains the version, so it's looked up after the build.
-    is_jar: bool,
     openapi: Option<&'static str>,
     env: BTreeMap<String, String>,
     database: Option<Database>,
@@ -250,16 +248,11 @@ AI edit."
 
 /// Runs a copy of the project and not the project itself, to see if something is missing in `share`.
 fn try_out(folder: &Path, found: &mut Found) -> Result<()> {
-    let mut settings: Settings = toml::from_str(&found.to_toml())?;
+    let settings: Settings = toml::from_str(&found.to_toml())?;
     let _lock = checkout::lock(folder)?;
     let files = checkout::snapshot(folder)?;
     let copy = checkout::check_out(folder, &files, &settings.app.share, &[])?;
     checkout::build(&settings.app, &copy)?;
-    if found.is_jar {
-        let jar = find_jar(&copy.join("target")).context("the build left no jar in target")?;
-        found.start = format!("java -jar target/{jar}");
-        settings.app.start = found.start.clone();
-    }
     let database = settings.open_database(folder)?;
     let nothing = Lines::new();
     let start = |name| Version::start(&settings, database.as_ref(), &copy, name, &nothing);
@@ -280,12 +273,6 @@ fn try_out(folder: &Path, found: &mut Found) -> Result<()> {
         serde_json::from_str::<Value>(&text).is_ok_and(|value| value["paths"].is_object())
     });
     Ok(())
-}
-
-fn find_jar(folder: &Path) -> Option<String> {
-    let names = fs::read_dir(folder).ok()?.flatten();
-    let mut names = names.map(|entry| entry.file_name().to_string_lossy().into_owned());
-    names.find(|name| name.ends_with(".jar"))
 }
 
 fn find_services(folder: &Path) -> Result<Vec<&'static str>> {
@@ -338,17 +325,19 @@ fn find_backend(folder: &Path, above: &[String]) -> Result<Found> {
     };
 
     if read("pom.xml").contains("spring-boot") {
-        // The jar of the last version stays there under its own name, and `start` would still run it.
-        let without_jar = match cfg!(windows) {
-            true => "del /q target\\*.jar 2>nul &",
-            false => "rm -f target/*.jar;",
-        };
         let maven = wrapper(["mvnw.cmd", "mvnw"], "mvn");
+        // The jar has the version in its name, and the last commit can have another one. The options
+        // are for projects that make a second jar with their code or its documentation.
+        let maven =
+            format!("{maven} -q -DskipTests -Dmaven.source.skip -Dmaven.javadoc.skip package");
+        let build = match cfg!(windows) {
+            true => format!("del /q target\\*.jar 2>nul & {maven} && ren target\\*.jar app.jar"),
+            false => format!("rm -f target/*.jar; {maven} && mv target/*.jar target/app.jar"),
+        };
         return Ok(Found {
             kind: "a Spring Boot app built with Maven",
-            build: Some(format!("{without_jar} {maven} -q -DskipTests package")),
+            build: Some(build),
             start: "java -jar target/app.jar".into(),
-            is_jar: true,
             env: port("SERVER_PORT"),
             ..Found::default()
         });

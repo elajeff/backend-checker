@@ -180,9 +180,11 @@ fn builds_with_the_maven_wrapper_of_the_folder_above() {
     );
 
     Project(project.0.join("api")).run(&["init"]);
-    let target = project.0.join(".git/backend-checker/a/api/target");
-    let options = fs::read_to_string(target.join("a-0.0.1.jar")).unwrap();
-    assert_eq!(options.trim(), "-q -DskipTests package");
+    let jar = project.0.join(".git/backend-checker/a/api/target/app.jar");
+    let options = fs::read_to_string(jar).unwrap();
+    assert!(options.trim().ends_with(" package"), "{options}");
+    let settings = fs::read_to_string(project.0.join("api/backend-checker.toml")).unwrap();
+    assert!(settings.contains("start = \"java -jar target/app.jar\"\n"));
 }
 
 #[test]
