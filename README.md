@@ -415,6 +415,8 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 | `src/check.rs` | Running the versions side by side, and printing what came out |
 | `src/settings.rs` | The settings file |
 | `src/files.rs` | Comparing the files an app writes |
+| `src/notes.rs` | Passwords in answers, and queries that run for each row |
+| `src/commits.rs` | Checks after commits |
 | `src/find.rs` | Going through the commits to find a change |
 | `src/auto.rs`, `src/switch.rs` | Checking after an AI edit, and turning that on and off |
 | `src/init.rs`, `src/init/database.rs` | Writing the first settings file, and finding the database for it |
