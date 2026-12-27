@@ -138,6 +138,30 @@ fn builds_next_js_so_that_lines_can_be_followed() {
 }
 
 #[test]
+#[ignore = "needs Node"]
+fn starts_a_node_app_without_building_it_again() {
+    let project = Project::new("init-serve", "", "{}");
+    fs::remove_file(project.0.join("backend-checker.toml")).unwrap();
+    let scripts = r#"{ "build": "node build.js", "start": "node build.js && node dist/main.js" }"#;
+    project.write("package.json", &format!("{{ \"scripts\": {scripts} }}"));
+    project.write(
+        "build.js",
+        "const fs = require('fs');
+        fs.mkdirSync('dist', { recursive: true });
+        fs.writeFileSync('dist/main.js', fs.readFileSync('main.js'));",
+    );
+    project.write(
+        "main.js",
+        "require('http').createServer((_, answer) => answer.end()).listen(process.env.PORT)",
+    );
+
+    assert!(project.run(&["init"]).status.success());
+    let settings = fs::read_to_string(project.0.join("backend-checker.toml")).unwrap();
+    let start = "start = \"node dist/main.js\"\n";
+    assert!(settings.contains(start), "{settings}");
+}
+
+#[test]
 fn builds_with_gradle() {
     let project = Project::new("init-gradle", "", "{}");
     fs::remove_file(project.0.join("backend-checker.toml")).unwrap();
