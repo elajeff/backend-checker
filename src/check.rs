@@ -159,13 +159,6 @@ pub fn compare_versions(
     parts: &Parts,
     accepted: &Accepted,
 ) -> Result<Comparison> {
-    if settings.requests.is_empty() {
-        bail!(
-            "the settings file has no requests yet. `backend-checker requests` writes some from the \
-             app's OpenAPI description, `backend-checker record <port>` records them, and \
-             `backend-checker settings` says how to write them yourself"
-        );
-    }
     let [old_folder, new_folder] = folders;
     let progress = Progress::new("");
     for name in ["old", "new"] {
@@ -242,6 +235,13 @@ pub fn run_versions(
     new_folder: &Path,
     edits: &Edits,
 ) -> Result<[Run; 3]> {
+    if settings.requests.is_empty() {
+        bail!(
+            "the settings file has no requests yet. `backend-checker requests` writes some from the \
+             app's OpenAPI description, `backend-checker record <port>` records them, and \
+             `backend-checker settings` says how to write them yourself"
+        );
+    }
     let build = |folder, name| {
         progress::show(name, "building");
         checkout::build(&settings.app, folder)

@@ -321,6 +321,8 @@ fn goes_on_when_a_value_is_missing() {
     let text = String::from_utf8(output.stdout).unwrap();
     assert_eq!(text, format!("0 of 3 requests changed\n\n{missing}"));
     assert_eq!(output.status.code(), Some(2));
+    project.write("new.txt", "");
+    assert_eq!(project.run(&["find", "HEAD"]).status.code(), Some(2));
 
     project.write(
         "routes.json",
@@ -464,9 +466,11 @@ fn needs_no_ready_path_but_a_request() {
     let settings = fs::read_to_string(file).unwrap();
     let settings = settings.replace("ready = \"/health\"\n", "");
     project.write("backend-checker.toml", &settings);
-    let output = project.check();
-    let text = String::from_utf8(output.stderr).unwrap();
-    assert!(text.contains("has no requests yet"), "{text}");
+    for args in [&[][..], &["find", "HEAD"]] {
+        let output = project.run(args);
+        let text = String::from_utf8(output.stderr).unwrap();
+        assert!(text.contains("has no requests yet"), "{text}");
+    }
 
     let request = "[[request]]\nsend = \"GET /items\"\n";
     project.write("backend-checker.toml", &(settings + request));

@@ -174,7 +174,7 @@ fn run() -> Result<u8> {
             accepted::accept(&config, &project, &requests, all, note).map(|()| 0)
         }
         Command::Check => check::check(&config, &against, full),
-        Command::Find(since) => Ok(find::find(&config, &since, full)?.into()),
+        Command::Find(since) => find::find(&config, &since, full),
         Command::Init => init::init(&config).map(|()| 0),
         Command::Requests => routes::add_requests(&config).map(|_| 0),
         Command::Status => status::show(&config, plugin).map(|()| 0),
