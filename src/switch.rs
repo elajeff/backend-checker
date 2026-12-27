@@ -5,6 +5,7 @@ use anyhow::{Context, Result, bail};
 use serde_json::{Map, Value, json};
 
 use crate::checkout::git;
+use crate::commits;
 
 /// Read with Git's own rules, so a project's setting goes before the one for everywhere.
 const SETTING: &str = "backend-checker.auto";
@@ -155,7 +156,10 @@ pub fn text(folder: &Path, plugin: bool) -> Result<String> {
     if plugin {
         names.push("the plugin");
     }
-    if names.is_empty() || !is_on(folder, plugin) {
+    if commits::is_on(folder) {
+        names.push("commits in a terminal");
+    }
+    if names.is_empty() || !is_on(folder, plugin || commits::is_on(folder)) {
         return Ok("Automatic checks are off here.".into());
     }
     Ok(format!(
@@ -298,7 +302,7 @@ impl Tool {
 }
 
 /// This program with `args`, for sh, Git Bash and cmd, and for PowerShell.
-fn commands(args: &str) -> Result<(String, String)> {
+pub fn commands(args: &str) -> Result<(String, String)> {
     let program = env::current_exe()?.into_os_string().into_string();
     let program = program
         .map_err(|path| anyhow::anyhow!("the path of this program isn't valid text: {path:?}"))?;

@@ -171,6 +171,28 @@ struct Found {
     message: Option<String>,
 }
 
+/// The settings files whose backend was edited since the last automatic check, and the version from
+/// back then. That's `first` if there was none.
+pub fn edited_since(folder: &Path, first: &str) -> Result<Option<(String, Vec<PathBuf>)>> {
+    let old = git(folder, &["rev-parse", "--verify", CHECKED])
+        .or_else(|_| git(folder, &["rev-parse", "--verify", first]));
+    let Ok(old) = old else {
+        return Ok(None);
+    };
+    let _lock = checkout::lock(folder)?;
+    let new = checkout::snapshot(folder)?;
+    git(folder, &["update-ref", CHECKED, &new])?;
+    let mut edited = Vec::new();
+    for config in find_settings(folder)? {
+        let settings = Settings::load(&config)?;
+        let files = watched(&settings, &config, &old, &new)?;
+        if !settings.requests.is_empty() && files.lines().any(can_matter) {
+            edited.push(config);
+        }
+    }
+    Ok((!edited.is_empty()).then_some((old, edited)))
+}
+
 /// Checks what changed since the last automatic check, if anything did.
 fn check(folder: &Path) -> Result<Option<Found>> {
     let Ok(head) = git(folder, &["rev-parse", "HEAD"]) else {

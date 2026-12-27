@@ -5,6 +5,7 @@ mod auto;
 mod cause;
 mod check;
 mod checkout;
+mod commits;
 mod compare;
 mod database;
 mod edits;
@@ -45,7 +46,7 @@ Usage: backend-checker [options]
        backend-checker find <commit> [options]
        backend-checker accept [<request>...] [--all] [--note <why>] [--config <file>]
        backend-checker status [--config <file>]
-       backend-checker auto [on|off] [--here]
+       backend-checker auto [on|off] [--here|--commits]
        backend-checker init
        backend-checker requests [--config <file>]
        backend-checker settings
@@ -63,6 +64,7 @@ Usage: backend-checker [options]
   auto on             check by itself after an AI tool edits something
   auto off            stop doing that
   --here              turn it on or off in this project only
+  --commits           turn it on or off for commits made in a terminal, in this project
   --against <commit>  what to compare your files with (default: HEAD)
   --config <file>     settings file (default: backend-checker.toml)
   --full              print every change of every request
@@ -126,16 +128,20 @@ fn run() -> Result<u8> {
             "find" => command = Command::Find(args.next().context("find needs a commit")?),
             "auto" => {
                 let (word, place) = (args.next(), args.next());
-                let only_here = match place.as_deref() {
-                    None => false,
-                    Some("--here") => true,
-                    Some(other) => bail!("unknown option {other}\n\n{USAGE}"),
-                };
-                match word.as_deref() {
-                    None => println!("{}", switch::text(&std::env::current_dir()?, false)?),
-                    Some("on") => switch::turn(true, only_here)?,
-                    Some("off") => switch::turn(false, only_here)?,
+                let on = match word.as_deref() {
+                    None => {
+                        println!("{}", switch::text(&std::env::current_dir()?, false)?);
+                        return Ok(0);
+                    }
+                    Some("on") => true,
+                    Some("off") => false,
                     Some(other) => bail!("auto is `on` or `off`, not {other}"),
+                };
+                match place.as_deref() {
+                    None => switch::turn(on, false)?,
+                    Some("--here") => switch::turn(on, true)?,
+                    Some("--commits") => commits::turn(on)?,
+                    Some(other) => bail!("unknown option {other}\n\n{USAGE}"),
                 }
                 return Ok(0);
             }
@@ -151,6 +157,7 @@ fn run() -> Result<u8> {
                 let has = |name| options.iter().any(|option| option == name);
                 return auto::run(has("--json"), has("--plugin"));
             }
+            "commit-check" => return commits::run(),
             "status" => command = Command::Status,
             "--plugin" => plugin = true,
             "--against" => against = args.next().context("--against needs a commit")?,
