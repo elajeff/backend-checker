@@ -148,9 +148,14 @@ fn contents(email: &[u8], to: &[String]) -> Value {
             }
             None => {
                 let name = part.ctype.mimetype.trim_start_matches("text/");
+                let name = name.replace("plain", "text");
                 // In lines, so a random link in one of them doesn't hide the others.
                 let text = part.get_body().unwrap_or_default();
-                found[name.replace("plain", "text")] = text.lines().collect();
+                let lines = text.lines().map(Value::from);
+                match found[&name].as_array_mut() {
+                    Some(before) => before.extend(lines),
+                    None => found[name] = lines.collect(),
+                }
             }
         }
     }
@@ -166,4 +171,16 @@ fn file_name(part: &ParsedMail) -> Option<String> {
     let name = name.or(part.ctype.params.get("name")).cloned();
     let is_file = disposition.disposition == DispositionType::Attachment;
     name.or(is_file.then(|| "a file".into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_every_part_of_the_text() {
+        let email = "Content-Type: multipart/mixed; boundary=x\r\n\r\n--x\r\n\r\nHi Ria\r\n--x\r\n\r\nBye\r\n--x--\r\n";
+        let found = contents(email.as_bytes(), &[]);
+        assert_eq!(found["text"], json!(["Hi Ria", "Bye"]));
+    }
 }
