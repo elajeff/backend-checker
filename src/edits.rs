@@ -115,7 +115,7 @@ pub fn can_matter(file: &str) -> bool {
     !is_test(file) && !file.ends_with("backend-checker.toml") && !file.ends_with(".md")
 }
 
-fn is_test(file: &str) -> bool {
+pub fn is_test(file: &str) -> bool {
     let (folders, name) = file.rsplit_once('/').unwrap_or(("", file));
     folders
         .split('/')

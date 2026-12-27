@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use crate::check::ONLY_ONE_STARTED;
 use crate::checkout::{self, git};
-use crate::edits::Lines;
+use crate::edits::{Lines, is_test};
 use crate::routes;
 use crate::run::Version;
 use crate::settings::{Database, Settings};
@@ -459,10 +459,7 @@ fn find_python(folder: &Path) -> Result<Option<(&'static str, String)>> {
     let app =
         Regex::new(r"(?m)^(\w+)\s*(?::\s*\w+\s*)?=\s*FastAPI\(|^\s*\w+\s*=\s*Flask\(").unwrap();
     let files = git(folder, &["ls-files", "-co", "--exclude-standard", "*.py"])?;
-    let mut files: Vec<_> = files
-        .lines()
-        .filter(|file| !file.contains("test"))
-        .collect();
+    let mut files: Vec<_> = files.lines().filter(|file| !is_test(file)).collect();
     // Examples and scripts are usually further down than the app.
     files.sort_by_key(|file| (file.matches('/').count(), *file));
     let read = |file: &str| fs::read_to_string(folder.join(file)).unwrap_or_default();

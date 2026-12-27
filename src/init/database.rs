@@ -7,6 +7,7 @@ use anyhow::Result;
 use regex::Regex;
 
 use crate::checkout::git;
+use crate::edits::is_test;
 use crate::requests::percent_encode;
 use crate::settings::Database as Place;
 
@@ -208,7 +209,9 @@ fn in_sqlite_file(folder: &Path, variables: &Variables) -> Result<Option<Databas
         file.and_then(|mut file| file.read_exact(&mut start))
             .is_ok_and(|()| &start == b"SQLite format 3\0")
     };
-    let files = files.lines().filter(|file| !file.contains("test"));
+    let is_for_tests =
+        |file: &str| is_test(file) || file.rsplit('/').next().unwrap().contains("test");
+    let files = files.lines().filter(|file| !is_for_tests(file));
     let Some(file) = files
         .filter(is_sqlite)
         .min_by_key(|file| (file.matches('/').count(), *file))
