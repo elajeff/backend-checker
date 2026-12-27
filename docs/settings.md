@@ -7,6 +7,7 @@ Everything is in `backend-checker.toml`, or the file given with `--config`. A ke
 - The commands come from `pom.xml`, `build.gradle`, `package.json`, or the Python file with the app in it.
 - In a Node app the port goes into `PORT`, or into a name such as `APP_PORT` if `.env` has that instead.
 - The database comes from a PostgreSQL address in `.env`, from variables such as `DB_HOST` and `DB_PORT`, or from Spring's `application` files. If there's none, it's the first SQLite file in the project, and variables in `.env` that name it get `{db_file}`.
+- With several PostgreSQL addresses in `.env` it takes `DATABASE_URL`, or else the first by name. The others go to the same copy if they have the same database name. `init` prints the ones that don't, since the app would still use the real database there.
 - Folders and files such as `node_modules`, `.venv` and `.env` go into `share` if they aren't in Git.
 - Packages that send or change something elsewhere, such as Stripe, Nodemailer or Supabase, are named, since a check [holds that back](#calls-to-other-services) and the app gets an empty answer. It only knows common packages.
 

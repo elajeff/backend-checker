@@ -10,7 +10,10 @@ fn writes_the_settings_of_a_node_app() {
     let mut postgres = add_database(&project, "bc_init");
     fs::remove_file(project.0.join("backend-checker.toml")).unwrap();
     let url = std::env::var("TEST_DATABASE_URL").unwrap() + "/bc_init";
-    project.write(".env", &format!("DATABASE_URL=\"{url}?schema=public\"\n"));
+    let addresses = format!(
+        "A_URL=postgresql://a@localhost/other\nDATABASE_URL=\"{url}?schema=public\"\nDIRECT_URL={url}\n"
+    );
+    project.write(".env", &addresses);
     project.write(".gitignore", ".env\n");
     project.write(
         "package.json",
@@ -20,11 +23,13 @@ fn writes_the_settings_of_a_node_app() {
         "build.js",
         "require('fs').copyFileSync('app.js', 'built.js')",
     );
-    // Stops if it wouldn't use its own copy of the database.
+    // Stops if one of the addresses isn't the one of its own copy.
     project.write(
         "app.js",
         r#"
-        if (!process.env.DATABASE_URL.includes('bc_init_backend_checker')) process.exit(1);
+        const { DATABASE_URL, DIRECT_URL } = process.env;
+        const isCopy = (url) => url.includes('bc_init_backend_checker');
+        if (!isCopy(DATABASE_URL) || !isCopy(DIRECT_URL)) process.exit(1);
         require('fs').accessSync('.env');
         require('http').createServer((request, answer) => {
             answer.statusCode = request.url === '/openapi.json' ? 200 : 404;
@@ -36,6 +41,7 @@ fn writes_the_settings_of_a_node_app() {
     let output = project.run(&["init"]);
     let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
     assert!(output.status.success(), "{text}");
+    assert!(text.contains("It isn't the one in A_URL."), "{text}");
     let settings = fs::read_to_string(project.0.join("backend-checker.toml")).unwrap();
     let copy = url.rsplit_once('@').unwrap().0.to_string() + "@127.0.0.1:{db_port}/{db_name}";
     assert_eq!(
@@ -49,6 +55,7 @@ openapi = "/openapi.json"
 
 [app.env]
 DATABASE_URL = "{copy}?schema=public"
+DIRECT_URL = "{copy}"
 PORT = "{{port}}"
 
 [database]

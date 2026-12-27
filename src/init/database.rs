@@ -21,6 +21,16 @@ const COPY_LOGIN: (&str, &str) = ("postgres", "postgres");
 pub struct Database {
     pub place: Place,
     pub env: BTreeMap<String, String>,
+    /// Variables with the address of a database that isn't copied.
+    pub others: Vec<String>,
+}
+
+impl Database {
+    /// Without the server.
+    fn name(&self) -> &str {
+        let url = self.place.url.as_deref().unwrap_or_default();
+        url.rsplit('/').next().unwrap_or_default()
+    }
 }
 
 pub type Variables = BTreeMap<String, String>;
@@ -42,31 +52,51 @@ pub fn variables(folder: &Path, above: &[String]) -> Variables {
 /// Looks in the files the app reads the address from.
 pub fn find(folder: &Path, above: &[String]) -> Result<Option<Database>> {
     let variables = variables(folder, above);
-    let database = in_one_variable(&variables).or_else(|| in_several_variables(&variables));
-    if database.is_some() {
-        return Ok(database);
+    let mut found = in_urls(&variables);
+    found.extend(in_several_variables(&variables));
+    found.extend(in_spring_settings(folder, &variables)?);
+    match join(found) {
+        Some(database) => Ok(Some(database)),
+        None => in_sqlite_file(folder, &variables),
     }
-    if let Some(database) = in_spring_settings(folder, &variables)? {
-        return Ok(Some(database));
-    }
-    in_sqlite_file(folder, &variables)
 }
 
-fn in_one_variable(variables: &Variables) -> Option<Database> {
-    let mut found = variables
-        .iter()
-        .filter_map(|(name, value)| Some((name, Address::from_url(value)?)));
-    let (name, address) = found.next()?;
-    let (scheme, options) = (&address.scheme, address.options_of_copy());
-    let user = match address.is_online() {
-        true => login(COPY_LOGIN.0, COPY_LOGIN.1),
-        false => address.user.clone(),
+/// Takes the first one, and points every variable with the same database to its copy. The host can
+/// be another one, since many online databases have one for a pooler and one without it.
+fn join(found: Vec<Database>) -> Option<Database> {
+    let mut found = found.into_iter();
+    let mut database = found.next()?;
+    for other in found {
+        match other.name() == database.name() {
+            true => database.env.extend(other.env),
+            false => database.others.extend(other.env.into_keys()),
+        }
+    }
+    Some(database)
+}
+
+/// One for each variable, such as `DATABASE_URL` and `DIRECT_URL`.
+fn in_urls(variables: &Variables) -> Vec<Database> {
+    let urls = variables.iter();
+    let urls = urls.filter_map(|(name, value)| Some((name, Address::from_url(value)?)));
+    let mut urls: Vec<_> = urls.collect();
+    // The others are often for tests or for another service.
+    urls.sort_by_key(|(name, _)| *name != "DATABASE_URL");
+    // They all go to the copy of the first one.
+    let user = match urls.first() {
+        Some((_, first)) if !first.is_online() => first.user.clone(),
+        _ => login(COPY_LOGIN.0, COPY_LOGIN.1),
     };
-    let copy = format!("{scheme}{user}127.0.0.1:{{db_port}}/{{db_name}}{options}");
-    Some(Database {
-        env: [(name.clone(), copy)].into(),
-        place: address.place(),
-    })
+    let database = |(name, address): (&String, Address)| {
+        let (scheme, options) = (&address.scheme, address.options_of_copy());
+        let copy = format!("{scheme}{user}127.0.0.1:{{db_port}}/{{db_name}}{options}");
+        Database {
+            place: address.place(),
+            env: [(name.clone(), copy)].into(),
+            others: Vec::new(),
+        }
+    };
+    urls.into_iter().map(database).collect()
 }
 
 /// One for each part, such as `DB_HOST` and `DB_PORT`.
@@ -117,6 +147,7 @@ fn in_several_variables(variables: &Variables) -> Option<Database> {
         return Some(Database {
             place: address.place(),
             env,
+            others: Vec::new(),
         });
     }
     None
@@ -152,6 +183,7 @@ fn in_spring_settings(folder: &Path, variables: &Variables) -> Result<Option<Dat
             return Ok(Some(Database {
                 place: address.place(),
                 env,
+                others: Vec::new(),
             }));
         }
     }
@@ -206,6 +238,7 @@ fn in_sqlite_file(folder: &Path, variables: &Variables) -> Result<Option<Databas
             ..Place::default()
         },
         env,
+        others: Vec::new(),
     }))
 }
 
@@ -392,10 +425,21 @@ mod tests {
         assert_eq!(database.env, read_env(env));
 
         let text = "DATABASE_URL=postgresql://o:x@ep-a.neon.tech/shop?sslmode=require&connect_timeout=5&channel_binding=require\n";
-        let database = in_one_variable(&read_env(text)).unwrap();
+        let database = join(in_urls(&read_env(text))).unwrap();
         assert_eq!(database.place.copy_to.unwrap(), PLAIN);
         let copy = "postgresql://postgres:postgres@127.0.0.1:{db_port}/{db_name}?connect_timeout=5";
         assert_eq!(database.env["DATABASE_URL"], copy);
+    }
+
+    #[test]
+    fn points_every_address_of_the_database_to_the_copy() {
+        let text = "ANALYTICS_URL=postgresql://a:a@localhost/events\nDATABASE_URL=postgresql://o:x@localhost/shop\nDIRECT_URL=postgres://o:x@db.example.com/shop?a=1\n";
+        let database = join(in_urls(&read_env(text))).unwrap();
+        let url = "postgresql://o:x@localhost/shop";
+        assert_eq!(database.place.url.as_deref(), Some(url));
+        let env = "DATABASE_URL=postgresql://o:x@127.0.0.1:{db_port}/{db_name}\nDIRECT_URL=postgres://o:x@127.0.0.1:{db_port}/{db_name}?a=1\n";
+        assert_eq!(database.env, read_env(env));
+        assert_eq!(database.others, ["ANALYTICS_URL"]);
     }
 
     #[test]

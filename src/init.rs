@@ -119,9 +119,11 @@ pub fn init(config: &Path) -> Result<()> {
         .filter(|path| folder.join(path).exists())
         .filter(|path| git(folder, &["ls-files", "--error-unmatch", path]).is_err())
         .collect();
+    let mut others = Vec::new();
     if let Some(database) = database::find(folder, &above)? {
         found.env.extend(database.env);
         found.database = Some(database.place);
+        others = database.others;
     }
 
     println!("Found {}.", found.kind);
@@ -189,6 +191,14 @@ Then add this to backend-checker.toml, with your own login and name in the url:
              before the first check, or the requests change it."
         ),
     }
+    if !others.is_empty() {
+        println!(
+            "\
+It isn't the one in {}. That one isn't copied, so if the app uses it, requests change it. If it \
+doesn't, `backend-checker requests` can write the first ones.",
+            others.join(", ")
+        );
+    }
     let services = find_services(folder)?;
     if !services.is_empty() {
         println!(
@@ -216,7 +226,7 @@ three times in every check, so use a test account:
     println!("It does. The settings are in {}.\n", config.display());
     let mut next = "Next, add some requests.";
     // Without a copy of the database they'd change the one the app uses.
-    if found.openapi.is_some() && found.database.is_some() {
+    if found.openapi.is_some() && found.database.is_some() && others.is_empty() {
         println!("Trying the routes the app describes, to write the first requests.");
         match routes::add_requests(&config) {
             Ok(0) => {}
