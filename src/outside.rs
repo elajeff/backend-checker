@@ -257,16 +257,23 @@ impl Services {
             body,
         } = call;
         match record::forward(&self.agent, url, method, path, headers, body) {
-            Ok((parts, body)) => Reply {
-                status: parts.status.as_u16(),
-                headers: record::headers_to_pass(&parts.headers)
-                    .map(|(name, value)| {
-                        let value = String::from_utf8_lossy(value);
-                        (name.to_string(), value.into())
-                    })
-                    .collect(),
-                body,
-            },
+            Ok((parts, body)) => {
+                let text = |value: &[u8]| String::from_utf8_lossy(value).into_owned();
+                let mut headers: Vec<_> = record::headers_to_pass(&parts.headers)
+                    .map(|(name, value)| (name.to_string(), text(value)))
+                    .collect();
+                // Without a body only the service knows how long it would be.
+                if method == "HEAD"
+                    && let Some(length) = parts.headers.get("content-length")
+                {
+                    headers.push(("content-length".into(), text(length.as_bytes())));
+                }
+                Reply {
+                    status: parts.status.as_u16(),
+                    headers,
+                    body,
+                }
+            }
             Err(error) => Reply {
                 status: 502,
                 headers: Vec::new(),
@@ -471,8 +478,10 @@ impl Reply {
         for (name, value) in &self.headers {
             text += &format!("{name}: {value}\r\n");
         }
-        text += &format!("content-length: {}\r\n\r\n", self.body.len());
-        client.write_all(text.as_bytes())?;
+        if !is_head {
+            text += &format!("content-length: {}\r\n", self.body.len());
+        }
+        client.write_all((text + "\r\n").as_bytes())?;
         if !is_head {
             client.write_all(&self.body)?;
         }
@@ -546,5 +555,31 @@ impl ResolvesServerCert for Issuer {
             None => vec!["127.0.0.1".into(), "::1".into()],
         };
         self.certificate(names).ok().map(Arc::new)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::TcpListener;
+
+    use super::*;
+
+    #[test]
+    fn passes_on_the_length_that_was_asked_for() {
+        let service = TcpListener::bind("127.0.0.1:0").unwrap();
+        let host = service.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let mut call = BufReader::new(service.accept().unwrap().0);
+            while !line(&mut call).unwrap().is_empty() {}
+            let answer = b"HTTP/1.1 200 OK\r\ncontent-length: 1234\r\n\r\n";
+            call.get_mut().write_all(answer).unwrap();
+        });
+        let outside = Outside::start(&[], &Log::default()).unwrap();
+        let app = TcpStream::connect(("127.0.0.1", outside.elsewhere[&80])).unwrap();
+        let mut app = BufReader::new(app);
+        let call = format!("HEAD /file HTTP/1.1\r\nhost: {host}\r\n\r\n");
+        app.get_mut().write_all(call.as_bytes()).unwrap();
+        let lines = std::iter::from_fn(|| line(&mut app).ok().filter(|line| !line.is_empty()));
+        assert!(lines.skip(1).eq(["content-length: 1234"]));
     }
 }
