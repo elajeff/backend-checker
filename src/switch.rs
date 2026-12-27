@@ -1,4 +1,3 @@
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
@@ -301,9 +300,8 @@ impl Tool {
 /// This program with `args`, for sh, Git Bash and cmd, and for PowerShell.
 fn commands(args: &str) -> Result<(String, String)> {
     let program = env::current_exe()?.into_os_string().into_string();
-    let program = program.map_err(|path: OsString| {
-        anyhow::anyhow!("the path of this program isn't valid text: {path:?}")
-    })?;
+    let program = program
+        .map_err(|path| anyhow::anyhow!("the path of this program isn't valid text: {path:?}"))?;
     let program = match cfg!(windows) {
         true => program.replace('\\', "/"),
         false => program,

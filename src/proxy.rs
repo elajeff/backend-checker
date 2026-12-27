@@ -165,9 +165,7 @@ fn read_statements(
             // Query
             b'Q' => {
                 let mut pending = pending.lock().unwrap();
-                let parameters = Vec::new();
-                let sql = text();
-                pending.sending.push((moment, query(sql, parameters)));
+                pending.sending.push((moment, query(text(), Vec::new())));
                 let batch = std::mem::take(&mut pending.sending);
                 pending.batches.push_back(batch);
             }
@@ -238,8 +236,7 @@ fn read_told(mut client: TcpStream, log: &Log) -> io::Result<()> {
             _ => {}
         }
         let moment = log.sent();
-        let parameters = Vec::new();
-        pending.transaction.push((moment, query(sql, parameters)));
+        pending.transaction.push((moment, query(sql, Vec::new())));
         if !is_open {
             log.add(pending.take());
         }
