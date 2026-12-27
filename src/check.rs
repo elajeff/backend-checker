@@ -17,7 +17,7 @@ use crate::requests::Answer;
 use crate::run::{self, Run, Version};
 use crate::settings::Settings;
 use crate::status;
-use crate::{checkout, endpoints, report};
+use crate::{checkout, endpoints, init, report};
 
 /// Returns the exit code.
 pub fn check(config: &Path, against: &str, full: bool) -> Result<u8> {
@@ -220,6 +220,7 @@ pub fn compare_versions(
             stopped,
             not_saved(settings, &old),
             ignored_redis(&old, &new),
+            Vec::from_iter(init::warn_if_shared(settings, project)?),
         ]
         .concat(),
         not_run,

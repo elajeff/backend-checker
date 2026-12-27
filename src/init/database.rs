@@ -155,7 +155,7 @@ fn in_several_variables(variables: &Variables) -> Option<Database> {
 }
 
 /// The texts of Spring's settings files.
-fn spring_settings(folder: &Path) -> Result<Vec<String>> {
+pub fn spring_settings(folder: &Path) -> Result<Vec<String>> {
     let files = "src/main/resources/application*";
     let files = git(folder, &["ls-files", "-co", files])?;
     let read = |file| fs::read_to_string(folder.join(file)).unwrap_or_default();
@@ -356,7 +356,7 @@ impl Address {
     }
 }
 
-fn login(user: &str, password: &str) -> String {
+pub fn login(user: &str, password: &str) -> String {
     format!("{}:{}@", percent_encode(user), percent_encode(password))
 }
 

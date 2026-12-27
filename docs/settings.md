@@ -8,6 +8,7 @@ Everything is in `backend-checker.toml`, or the file given with `--config`. A ke
 - In a Node app the port goes into `PORT`, or into a name such as `APP_PORT` if `.env` has that instead.
 - The database comes from a PostgreSQL address in `.env`, from variables such as `DB_HOST` and `DB_PORT`, or from Spring's `application` files. If there's none, it's the first SQLite file in the project, and variables in `.env` that name it get `{db_file}`.
 - With several PostgreSQL addresses in `.env` it takes `DATABASE_URL`, or else the first by name. The others go to the same copy if they have the same database name. `init` prints the ones that don't, since the app would still use the real database there.
+- Redis comes from an address in `.env`, from variables such as `REDIS_HOST`, or from Spring's `application` files. If nothing runs there, it's left out. If it's on another machine, the versions use one on this machine.
 - Folders and files such as `node_modules`, `.venv` and `.env` go into `share` if they aren't in Git.
 - Packages that send or change something elsewhere, such as Stripe, Nodemailer or Supabase, are named, since a check [holds that back](#calls-to-other-services) and the app gets an empty answer. It only knows common packages.
 
@@ -131,6 +132,8 @@ url = "redis://localhost:6379"
 ```
 
 Without this, all versions use the same Redis. Then the new version can answer with what the old one cached, and the change doesn't show. If a worker of yours is running, it also gets the jobs that a check puts in a queue.
+
+`init` writes this. A check says so if it's missing, but only if it finds the address where `init` looks for it.
 
 - Each version gets numbered databases that were empty, from the last one down. They're emptied again after the run, and your own aren't touched.
 - `url` is a Redis or Valkey on this machine. Nothing is copied from it, so the versions start without your sessions and caches. If it needs a password, put it in both addresses.

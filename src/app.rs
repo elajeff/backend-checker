@@ -257,7 +257,7 @@ fn free_port() -> Result<u16> {
 }
 
 /// Whether something listens on it. Without the timeout, Windows only says no after two seconds.
-fn is_used(port: u16) -> bool {
+pub fn is_used(port: u16) -> bool {
     let address = SocketAddr::from(([127, 0, 0, 1], port));
     TcpStream::connect_timeout(&address, Duration::from_millis(50)).is_ok()
 }
