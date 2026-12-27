@@ -15,6 +15,7 @@ mod init;
 mod jvm;
 mod log;
 mod mail;
+mod notes;
 mod outside;
 mod parameters;
 mod progress;

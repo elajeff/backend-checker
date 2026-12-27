@@ -61,6 +61,7 @@ Ria and Ola can now delete each other's comments. None of that project's own tes
 - Tells a new id from a wrong one. Ids that were in your data have to stay the same, and new ones have to turn up in the same places. Times made during a run are compared with its start.
 - Runs by itself after an AI tool edits something, if you turn that on.
 - Lists the edited lines that none of your requests ran, for backends in Java, in Python 3.12 or newer, or in Node. In other languages it says that it can't tell.
+- Points out problems that can be older than the edit: a password or its hash in an answer, and a request that runs the same query five times or more. Each is listed once, and again with `--full`.
 - Lists the endpoints none of your requests go to, if the app has an OpenAPI description.
 
 ## Running it
@@ -270,6 +271,8 @@ If there are no requests yet, the AI writes the first ones, and the edit is chec
 > The run shows the new limit working: a pet born 1996-12-22, one day past 30 years, was accepted (201) before the edit and is now rejected (400) with "Birth date cannot be older than 30 years".
 
 That took 45 seconds on top of the edit. The new requests stay in the file for the next edits.
+
+If it notices [older problems](#what-it-does), such as a password hash in an answer, the AI tells you once what that means, where it is in the code and how to fix it. It asks before it changes anything.
 
 It also gets the requests that already failed before the edit, once each. It marks the ones that are meant to fail, corrects the ones that are written wrong, and tells you if the backend has the bug. It doesn't change the backend.
 

@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -12,6 +11,7 @@ use crate::check::{Comparison, Failed, compare_versions};
 use crate::checkout::{self, git};
 use crate::compare::cut_at;
 use crate::edits::{Edits, can_matter};
+use crate::notes;
 use crate::settings::{App, Settings};
 use crate::status;
 use crate::switch;
@@ -233,8 +233,9 @@ fn check(folder: &Path) -> Result<Option<Found>> {
     let changes = text(&results, &old, &data.join("report.txt"), &prompts)?;
     let failures = ask_about_failures(&results, &old, &data.join("failed.txt"))?;
     let not_checked = say_what_is_not_checked(&results, &data.join("not_checked.json"))?;
+    let notes = say_what_is_worth_knowing(&results, &data)?;
     let messages = changes.into_iter().chain(not_checked).chain(failures);
-    let messages: Vec<_> = messages.chain(without_requests).collect();
+    let messages: Vec<_> = messages.chain(without_requests).chain(notes).collect();
     // Nobody expects a check after a new test.
     if messages.is_empty() && !edited.lines().any(can_matter) {
         return Ok(None);
@@ -383,24 +384,50 @@ untested."
     )
 }
 
+/// Problems in the code as it is now, once each.
+fn say_what_is_worth_knowing(
+    results: &[(PathBuf, Comparison)],
+    data: &Path,
+) -> Result<Option<String>> {
+    let mut notes = Vec::new();
+    for (config, result) in results {
+        notes.extend(notes::unknown(&result.notes, config, data)?);
+    }
+    if notes.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(format!(
+        "\
+backend-checker also noticed this in the answers and queries of the backend. It can be older than \
+the last edit, unless it says that it's new:
+
+{}
+Look each one up in the code, without changing anything. Leave out the ones that are meant to be \
+like that. Tell the user about the others at the end of your answer, each like this:
+
+**What it means for the people who use the app, in one plain sentence.**
+If it was already there before this edit, or if the edit added it.
+Where: the file and line that cause it
+Fix: one short sentence
+
+Then offer to fix them, and only do that after the user says yes. The user hears about each one \
+only this time.",
+        notes::text(&notes)
+    )))
+}
+
 /// What couldn't be compared. What it said goes into `file`, so the AI hears about something that's
 /// missing in the settings once and not after every edit.
 fn say_what_is_not_checked(
     results: &[(PathBuf, Comparison)],
     file: &Path,
 ) -> Result<Option<String>> {
-    let said = fs::read_to_string(file).unwrap_or_default();
-    // The settings files that weren't compared this time keep theirs.
-    let mut said: BTreeMap<PathBuf, Vec<String>> = serde_json::from_str(&said).unwrap_or_default();
     let mut new = Vec::new();
     for (config, result) in results {
         let texts = &result.not_checked;
-        let before = said
-            .insert(config.clone(), texts.clone())
-            .unwrap_or_default();
+        let before = status::remember(file, config, texts)?;
         new.extend(texts.iter().filter(|text| !before.contains(text)).cloned());
     }
-    fs::write(file, serde_json::to_string(&said)?)?;
     Ok((!new.is_empty()).then(|| {
         format!(
             "backend-checker couldn't check all of the last edit. {}",

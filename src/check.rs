@@ -12,6 +12,7 @@ use crate::compare::{self, Changed, Slower};
 use crate::database::Source;
 use crate::edits::{self, Edits, Lines};
 use crate::log::{self, LATEST};
+use crate::notes::{self, Note};
 use crate::progress::{self, Progress};
 use crate::requests::Answer;
 use crate::run::{self, Run, Version};
@@ -79,6 +80,10 @@ pub fn check(config: &Path, against: &str, full: bool) -> Result<u8> {
     for text in &result.not_checked {
         println!("\n{text}");
     }
+    print!(
+        "{}",
+        worth_knowing(&result.notes, config, &new_folder, full)?
+    );
     Ok(
         match (result.is_different(), result.not_checked.is_empty()) {
             (true, _) => 1,
@@ -87,6 +92,32 @@ pub fn check(config: &Path, against: &str, full: bool) -> Result<u8> {
             (false, false) => 2,
         },
     )
+}
+
+/// Each one is listed once, or in every run with `full`.
+fn worth_knowing(notes: &[Note], config: &Path, project: &Path, full: bool) -> Result<String> {
+    let unknown = notes::unknown(notes, config, &checkout::data_folder(project)?)?;
+    let shown = if full { notes } else { &unknown };
+    if shown.is_empty() {
+        return Ok(String::new());
+    }
+    // Everybody can read the log and the comments of a public project.
+    if std::env::var_os("CI").is_some() {
+        return Ok(format!(
+            "\nNoticed {} problems that can be older than the edit. Run `backend-checker --full` on your \
+             own machine to see them.\n",
+            shown.len()
+        ));
+    }
+    let once = if full {
+        ""
+    } else {
+        " Listed once, or with --full."
+    };
+    Ok(format!(
+        "\nWorth knowing, whatever the edit does.{once}\n{}",
+        notes::text(shown)
+    ))
 }
 
 pub const ONLY_ONE_STARTED: &str = "the old version runs twice in the same folder, and only one of the \
@@ -111,6 +142,7 @@ pub struct Comparison {
     /// Calls to other services that were held back, such as
     /// `POST https://api.stripe.com/v1/refunds (2 times)`.
     pub held: Vec<String>,
+    pub notes: Vec<Note>,
     openapi: Option<String>,
     causes: Causes,
 }
@@ -227,6 +259,7 @@ pub fn compare_versions(
         not_followed,
         already_failed: already_failed(settings, &old, &new),
         held: held(&old, &new),
+        notes: notes::find(settings, &old, &new),
         openapi: new.openapi,
         causes,
     })
