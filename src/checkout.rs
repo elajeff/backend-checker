@@ -259,6 +259,10 @@ pub fn lock(project: &Path) -> Result<File> {
 
 /// Files that aren't in Git, such as `node_modules` or `.env`, are missing from the copy.
 fn share_path(from: &Path, to: &Path) -> Result<()> {
+    // The folder around it can be missing from Git too.
+    if let Some(folder) = to.parent() {
+        fs::create_dir_all(folder)?;
+    }
     if from.is_file() {
         fs::copy(from, to).with_context(|| format!("can't copy {}", from.display()))?;
     } else if !from.is_dir() {
