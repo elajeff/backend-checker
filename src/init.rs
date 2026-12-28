@@ -171,16 +171,22 @@ pub fn init(config: &Path) -> Result<()> {
                 url.rsplit('/').next().unwrap_or_default()
             );
             if let Some(copy_to) = copy_to {
-                let start = match copy_to == database::SUPABASE {
-                    true => "supabase start",
-                    false => {
-                        "docker run -d -e POSTGRES_PASSWORD=postgres -p 127.0.0.1:55432:5432 postgres:18"
-                    }
+                let (tool, start) = match copy_to.as_str() {
+                    database::SUPABASE => ("pg_dump", "supabase start"),
+                    database::MYSQL => (
+                        "mysqldump",
+                        "docker run -d --tmpfs /var/lib/mysql -e MYSQL_ROOT_PASSWORD=root -p 127.0.0.1:53306:3306 mysql:8.4",
+                    ),
+                    _ => (
+                        "pg_dump",
+                        "docker run -d -e POSTGRES_PASSWORD=postgres -p 127.0.0.1:55432:5432 postgres:18",
+                    ),
                 };
                 println!(
                     "\
-It's online. A check only reads it, with pg_dump, and puts the copies into a PostgreSQL on this \
-machine. If that isn't running yet, start it with this, or put another one into `copy_to`:
+A check only reads it, with {tool}, and puts the copies on another server on this machine, since it's \
+online or its login can't create databases. If that server isn't running yet, start it with this, or \
+put another one into `copy_to`:
 
   {start}
 "
@@ -199,13 +205,18 @@ change yours. If it's PostgreSQL, add this to backend-checker.toml, with your ow
   url = \"postgresql://user:password@localhost:5432/name\"
 "
         ),
-        None if let Some(file) = database::in_django_settings(folder, "postg") => println!(
-            "\
-{file} uses PostgreSQL, but no .env file has the address. Until the copy gets its own database, \
+        None if let Some((file, [name, scheme, port])) =
+            database::DJANGO.iter().find_map(|[engine, rest @ ..]| {
+                Some((database::in_django_settings(folder, engine)?, rest))
+            }) =>
+        {
+            println!(
+                "\
+{file} uses {name}, but no .env file has the address. Until the copy gets its own database, \
 requests change yours. Let that file read the name and the port from the environment:
 
   'NAME': os.environ.get('DB_NAME', '...'),
-  'PORT': os.environ.get('DB_PORT', '5432'),
+  'PORT': os.environ.get('DB_PORT', '{port}'),
 
 Then add this to backend-checker.toml, with your own login and name in the url:
 
@@ -214,12 +225,13 @@ Then add this to backend-checker.toml, with your own login and name in the url:
   DB_PORT = \"{{db_port}}\"
 
   [database]
-  url = \"postgresql://user:password@localhost:5432/name\"
+  url = \"{scheme}://user:password@localhost:{port}/name\"
 "
-        ),
+            );
+        }
         None => println!(
-            "Found no PostgreSQL or SQLite database. If the app uses one, add it as [database] \
-             before the first check, or the requests change it."
+            "Found no PostgreSQL, MySQL or SQLite database. If the app uses one, add it as \
+             [database] before the first check, or the requests change it."
         ),
     }
     if !others.is_empty() {

@@ -15,8 +15,14 @@ use crate::settings::Database as Place;
 /// has the logins and extensions of an online one from Supabase.
 pub const PLAIN: &str = "postgresql://postgres:postgres@127.0.0.1:55432";
 pub const SUPABASE: &str = "postgresql://supabase_admin:postgres@127.0.0.1:54322";
-/// How the app signs in to both.
-const COPY_LOGIN: (&str, &str) = ("postgres", "postgres");
+/// The same for MySQL and MariaDB. In memory, since they're slow to write a database to disk.
+pub const MYSQL: &str = "mysql://root:root@127.0.0.1:53306";
+
+/// The start of an engine's name in Django, and what goes into the settings for it.
+pub const DJANGO: [[&str; 4]; 2] = [
+    ["postg", "PostgreSQL", "postgresql", "5432"],
+    ["mysql", "MySQL", "mysql", "3306"],
+];
 
 /// The project's database, and the variables that point the app to its copy.
 pub struct Database {
@@ -121,7 +127,9 @@ fn join(found: Vec<Database>) -> Option<Database> {
     let mut found = found.into_iter();
     let mut database = found.next()?;
     for other in found {
-        match other.name() == database.name() {
+        let is_same =
+            other.name() == database.name() && other.place.is_mysql() == database.place.is_mysql();
+        match is_same {
             true => database.env.extend(other.env),
             false => database.others.extend(other.env.into_keys()),
         }
@@ -138,8 +146,8 @@ fn in_urls(variables: &Variables) -> Vec<Database> {
     urls.sort_by_key(|(name, _)| *name != "DATABASE_URL");
     // They all go to the copy of the first one.
     let user = match urls.first() {
-        Some((_, first)) if !first.is_online() => first.user.clone(),
-        _ => login(COPY_LOGIN.0, COPY_LOGIN.1),
+        Some((_, first)) => first.user_of_copy(),
+        None => String::new(),
     };
     let database = |(name, address): (&String, Address)| {
         let (scheme, options) = (&address.scheme, address.options_of_copy());
@@ -155,7 +163,7 @@ fn in_urls(variables: &Variables) -> Vec<Database> {
 
 /// One for each part, such as `DB_HOST` and `DB_PORT`.
 fn in_several_variables(variables: &Variables) -> Option<Database> {
-    for start in ["DB_", "DATABASE_", "POSTGRES_", "PG"] {
+    for start in ["DB_", "DATABASE_", "POSTGRES_", "PG", "MYSQL_", "MARIADB_"] {
         let find = |ends: &[&str]| {
             let mut names = ends.iter().map(|end| format!("{start}{end}"));
             names.find_map(|name| Some((variables.get(&name)?.clone(), name)))
@@ -165,10 +173,14 @@ fn in_several_variables(variables: &Variables) -> Option<Database> {
         else {
             continue;
         };
-        // MySQL's. Its projects use the same names.
-        if port == "3306" {
-            continue;
-        }
+        // Projects with MySQL use the same names.
+        let kind = find(&["CONNECTION", "TYPE", "DIALECT", "DRIVER", "CLIENT"]);
+        let kind = kind.map(|(value, _)| value).unwrap_or(start.to_lowercase());
+        let is_mysql = port == "3306" || kind.contains("mysql") || kind.contains("mariadb");
+        let (scheme, usual_user) = match is_mysql {
+            true => ("mysql://", "root"),
+            false => ("postgresql://", "postgres"),
+        };
         let (host, user) = (find(&["HOST", "SERVER"]), find(&["USER", "USERNAME"]));
         let password = find(&["PASSWORD", "PASS"]);
         let value = |part: &Option<(String, String)>, default: &str| {
@@ -176,8 +188,8 @@ fn in_several_variables(variables: &Variables) -> Option<Database> {
             value.unwrap_or(default.into())
         };
         let address = Address {
-            scheme: "postgresql://".into(),
-            user: login(&value(&user, "postgres"), &value(&password, "")),
+            scheme: scheme.into(),
+            user: login(&value(&user, usual_user), &value(&password, "")),
             host: value(&host, "localhost"),
             port: format!(":{port}"),
             database,
@@ -187,17 +199,17 @@ fn in_several_variables(variables: &Variables) -> Option<Database> {
             (port_name, "{db_port}".into()),
             (database_name, "{db_name}".into()),
         ]);
-        if address.is_online() {
-            let copy = [
-                (host, "127.0.0.1"),
-                (user, COPY_LOGIN.0),
-                (password, COPY_LOGIN.1),
-            ];
-            let named = copy
-                .into_iter()
-                .filter_map(|(part, value)| Some((part?.1, value.into())));
-            env.extend(named);
+        // Many drivers for MySQL take `localhost` for a socket and ignore the port.
+        let host = host.filter(|_| is_mysql || address.is_online());
+        let mut copy = vec![(host, "127.0.0.1")];
+        if address.needs_server() {
+            let (name, secret) = address.copy_login();
+            copy.extend([(user, name), (password, secret)]);
         }
+        let named = copy
+            .into_iter()
+            .filter_map(|(part, value)| Some((part?.1, value.into())));
+        env.extend(named);
         return Some(Database {
             place: address.place(),
             env,
@@ -234,11 +246,15 @@ fn in_spring_settings(folder: &Path, variables: &Variables) -> Result<Option<Dat
     for text in spring_settings(folder)? {
         if let Some(address) = spring_address(&text, variables) {
             let options = address.options_of_copy();
-            let copy = format!("jdbc:postgresql://127.0.0.1:{{db_port}}/{{db_name}}{options}");
+            let copy = format!(
+                "{}127.0.0.1:{{db_port}}/{{db_name}}{options}",
+                address.scheme
+            );
             let mut env = Variables::from([("SPRING_DATASOURCE_URL".into(), copy)]);
-            if address.is_online() {
-                env.insert("SPRING_DATASOURCE_USERNAME".into(), COPY_LOGIN.0.into());
-                env.insert("SPRING_DATASOURCE_PASSWORD".into(), COPY_LOGIN.1.into());
+            if address.needs_server() {
+                let (name, secret) = address.copy_login();
+                env.insert("SPRING_DATASOURCE_USERNAME".into(), name.into());
+                env.insert("SPRING_DATASOURCE_PASSWORD".into(), secret.into());
             }
             return Ok(Some(Database {
                 place: address.place(),
@@ -344,7 +360,7 @@ struct Address {
 impl Address {
     fn from_url(url: &str) -> Option<Self> {
         let parts = Regex::new(
-            r"^(postgres(?:ql)?(?:\+\w+)?://)([^@/]*@)?([^:/?@]*)(:\d+)?/([^?]+)(\?.*)?$",
+            r"^((?:postgres(?:ql)?|mysql2?|mariadb)(?:\+\w+)?://)([^@/]*@)?([^:/?@]*)(:\d+)?/([^?]+)(\?.*)?$",
         );
         let parts = parts.unwrap().captures(url)?;
         let part = |index| {
@@ -367,11 +383,40 @@ impl Address {
         !["localhost", "127.0.0.1", ""].contains(&self.host.as_str())
     }
 
+    fn is_mysql(&self) -> bool {
+        self.scheme.contains("mysql") || self.scheme.contains("mariadb")
+    }
+
+    /// Whether the copies go to another server. The usual login of an app can't create databases in
+    /// MySQL, only `root` can.
+    fn needs_server(&self) -> bool {
+        let is_root = self.user.starts_with("root:") || self.user == "root@";
+        self.is_online() || self.is_mysql() && !is_root
+    }
+
+    /// How the app signs in to that server.
+    fn copy_login(&self) -> (&str, &str) {
+        match self.is_mysql() {
+            true => ("root", "root"),
+            false => ("postgres", "postgres"),
+        }
+    }
+
+    fn user_of_copy(&self) -> String {
+        let (name, secret) = self.copy_login();
+        match self.needs_server() {
+            true => login(name, secret),
+            false => self.user.clone(),
+        }
+    }
+
     /// Without the ones about encryption, which a check can't offer the app.
     fn options_of_copy(&self) -> String {
         let options = self.options.trim_start_matches('?').split('&');
-        let is_encryption =
-            |option: &&str| option.starts_with("ssl") || option.starts_with("channel_binding");
+        let is_encryption = |option: &&str| {
+            let names = ["ssl", "useSSL", "requireSSL", "channel_binding"];
+            names.iter().any(|name| option.starts_with(name))
+        };
         let options: Vec<_> = options.filter(|option| !is_encryption(option)).collect();
         match options.join("&") {
             options if options.is_empty() => options,
@@ -400,10 +445,14 @@ impl Address {
             Some(password) if port == ":54322" => format!("supabase_admin:{password}"),
             _ => user.clone(),
         };
-        let copy_to = if is_supabase { SUPABASE } else { PLAIN };
+        let (scheme, copy_to) = match self.is_mysql() {
+            true => ("mysql", MYSQL),
+            false if is_supabase => ("postgresql", SUPABASE),
+            false => ("postgresql", PLAIN),
+        };
         Place {
-            url: Some(format!("postgresql://{user}{host}{port}/{database}")),
-            copy_to: self.is_online().then(|| copy_to.into()),
+            url: Some(format!("{scheme}://{user}{host}{port}/{database}")),
+            copy_to: self.needs_server().then(|| copy_to.into()),
             file: None,
         }
     }
@@ -416,7 +465,7 @@ pub fn login(user: &str, password: &str) -> String {
 /// Reads `.properties` and YAML, where a value is often `${NAME:default}`.
 fn spring_address(text: &str, variables: &Variables) -> Option<Address> {
     let url = Regex::new(
-        r#"(?m)^[^#\n]*jdbc:postgresql://([^:/?\s]+)(:\d+)?/([^?\s"'}]+)(\?[^\s"'}]*)?"#,
+        r#"(?m)^[^#\n]*(jdbc:(?:postgresql|mysql|mariadb)://)([^:/?\s]+)(:\d+)?/([^?\s"'}]+)(\?[^\s"'}]*)?"#,
     );
     let url = url.unwrap().captures(text)?;
     let after = |name: &str| {
@@ -435,12 +484,12 @@ fn spring_address(text: &str, variables: &Variables) -> Option<Address> {
     };
     let part = |index| url.get(index).map_or("", |part| part.as_str()).to_string();
     Some(Address {
-        scheme: "jdbc:postgresql://".into(),
+        scheme: part(1),
         user: login(&after("username")?, &after("password").unwrap_or_default()),
-        host: part(1),
-        port: part(2),
-        database: part(3),
-        options: part(4),
+        host: part(2),
+        port: part(3),
+        database: part(4),
+        options: part(5),
     })
 }
 
@@ -482,7 +531,26 @@ mod tests {
             "postgresql://app:a#b@localhost/shop"
         );
         assert_eq!(address.options, "?schema=public");
-        assert!(Address::from_url("mysql://app@localhost/shop").is_none());
+        assert!(Address::from_url("mongodb://app@localhost/shop").is_none());
+    }
+
+    #[test]
+    fn finds_mysql() {
+        let text = "DB_CONNECTION=mysql\nDB_HOST=localhost\nDB_PORT=3307\nDB_DATABASE=shop\nDB_USERNAME=root\nDB_PASSWORD=\n";
+        let database = in_several_variables(&read_env(text)).unwrap();
+        let url = "mysql://root:@localhost:3307/shop";
+        assert_eq!(database.place.url.unwrap(), url);
+        assert_eq!(database.place.copy_to, None);
+        let env = "DB_HOST=127.0.0.1\nDB_PORT={db_port}\nDB_DATABASE={db_name}\n";
+        assert_eq!(database.env, read_env(env));
+
+        // Only `root` can create a database for the copy.
+        let text = "DATABASE_URL=mysql+pymysql://app:x@localhost/shop?charset=utf8mb4&ssl_ca=a\n";
+        let database = join(in_urls(&read_env(text))).unwrap();
+        assert_eq!(database.place.url.unwrap(), "mysql://app:x@localhost/shop");
+        assert_eq!(database.place.copy_to.unwrap(), MYSQL);
+        let copy = "mysql+pymysql://root:root@127.0.0.1:{db_port}/{db_name}?charset=utf8mb4";
+        assert_eq!(database.env["DATABASE_URL"], copy);
     }
 
     #[test]
@@ -533,9 +601,12 @@ mod tests {
         let properties = "spring.datasource.url=${DB_URL:jdbc:postgresql://localhost:5433/shop}\nspring.datasource.username=${DB_USER:app}\nspring.datasource.password=p@ss\n";
         let yaml = "spring:\n  datasource:\n    url: \"jdbc:postgresql://localhost:5433/shop\"\n    username: app\n    password: p@ss\n";
         for text in [properties, yaml] {
-            let address = spring_address(text, &Variables::new()).unwrap();
-            let url = address.place().url.unwrap();
-            assert_eq!(url, "postgresql://app:p%40ss@localhost:5433/shop");
+            for kind in ["postgresql", "mysql"] {
+                let text = text.replace("postgresql", kind);
+                let address = spring_address(&text, &Variables::new()).unwrap();
+                let url = address.place().url.unwrap();
+                assert_eq!(url, format!("{kind}://app:p%40ss@localhost:5433/shop"));
+            }
         }
     }
 }
