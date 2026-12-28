@@ -7,6 +7,7 @@ use std::thread::{self, JoinHandle};
 use anyhow::Result;
 use regex::Regex;
 
+use crate::database::Server;
 use crate::log::{Kind, Log, Moment, Statement, Transaction};
 use crate::parameters;
 
@@ -18,9 +19,9 @@ pub struct Proxy {
 }
 
 impl Proxy {
-    pub fn start(database_port: u16, log: &Log) -> Result<Self> {
-        let log = log.clone();
-        Self::listen(move |client| pass_on(client, database_port, &log))
+    pub fn start(server: &Server, log: &Log) -> Result<Self> {
+        let (port, original, log) = (server.port(), server.name.clone(), log.clone());
+        Self::listen(move |client| pass_on(client, port, &original, &log))
     }
 
     pub fn for_sqlite(log: &Log) -> Result<Self> {
@@ -105,11 +106,11 @@ impl Pending {
     }
 }
 
-fn pass_on(mut client: TcpStream, database_port: u16, log: &Log) -> io::Result<()> {
+fn pass_on(mut client: TcpStream, database_port: u16, original: &str, log: &Log) -> io::Result<()> {
     let mut server = TcpStream::connect(("127.0.0.1", database_port))?;
     client.set_nodelay(true)?;
     server.set_nodelay(true)?;
-    pass_startup(&mut client, &mut server)?;
+    pass_startup(&mut client, &mut server, original)?;
 
     let pending = Mutex::new(Pending::default());
     thread::scope(|scope| {
@@ -129,7 +130,7 @@ fn pass_on(mut client: TcpStream, database_port: u16, log: &Log) -> io::Result<(
 }
 
 /// The first message has no type byte. Encryption is refused, or the statements would be hidden.
-fn pass_startup(client: &mut TcpStream, server: &mut TcpStream) -> io::Result<()> {
+fn pass_startup(client: &mut TcpStream, server: &mut TcpStream, original: &str) -> io::Result<()> {
     const SSL_REQUEST: [u8; 4] = 80877103_u32.to_be_bytes();
     const GSS_REQUEST: [u8; 4] = 80877104_u32.to_be_bytes();
     loop {
@@ -140,8 +141,33 @@ fn pass_startup(client: &mut TcpStream, server: &mut TcpStream) -> io::Result<()
             client.write_all(b"N")?;
             continue;
         }
+        if opens(&body, original) {
+            client.write_all(&refused(original))?;
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
         return server.write_all(&[&length[..], &body].concat());
     }
+}
+
+/// After the version of the protocol come names and values, each with a zero at the end.
+fn opens(startup: &[u8], database: &str) -> bool {
+    let texts = startup
+        .get(4..)
+        .unwrap_or_default()
+        .split(|byte| *byte == 0);
+    let texts: Vec<_> = texts.collect();
+    let wanted = [&b"database"[..], database.as_bytes()];
+    texts.as_chunks::<2>().0.contains(&wanted)
+}
+
+/// An error for an app that would use the original instead of its copy.
+fn refused(database: &str) -> Vec<u8> {
+    let text = format!(
+        "SFATAL\0VFATAL\0C3D000\0Mbackend-checker: this opens the original database {database}. Read the name \
+         from the variable that has {{db_name}}\0\0"
+    );
+    let length = text.len() as u32 + 4;
+    [b"E", &length.to_be_bytes()[..], text.as_bytes()].concat()
 }
 
 fn read_statements(
