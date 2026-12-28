@@ -94,7 +94,7 @@ impl<'a> Version<'a> {
         let mut places = match database {
             Some(Source::Postgres(server)) => {
                 let name = server.copy(name)?;
-                let port = proxy.insert(Proxy::start(server.port(), &log)?).port;
+                let port = proxy.insert(Proxy::start(server, &log)?).port;
                 vec![("{db_port}", port.to_string()), ("{db_name}", name)]
             }
             Some(Source::Mysql(server)) => {

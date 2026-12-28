@@ -22,7 +22,8 @@ pub enum Source {
 /// one, so they start with the same data, whatever a dev server does to the original meanwhile.
 pub struct Server {
     server: Config,
-    name: String,
+    /// Of the original.
+    pub name: String,
     /// Different in each project folder, since only checks in the same folder wait for each other.
     id: u64,
     /// The name of that copy.

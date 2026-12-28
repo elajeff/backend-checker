@@ -179,6 +179,25 @@ fn checks_two_folders_with_the_same_database() {
     }
 }
 
+/// The name can be written in the code, and only the port goes to the proxy.
+#[test]
+#[ignore = "needs TEST_DATABASE_URL"]
+fn keeps_an_app_away_from_the_original_database() {
+    let routes = r#"{ "GET /health": { "status": 200 } }"#;
+    let project = Project::new("original-name", HEALTH, routes);
+    add_database(&project, "bc_original_name");
+    let settings = fs::read_to_string(project.0.join("backend-checker.toml")).unwrap();
+    let settings = settings.replace("{db_name}", "bc_original_name?application_name={db_name}");
+    project.write("backend-checker.toml", &settings);
+    let output = project.check();
+    let text = printed(&output);
+    assert!(
+        text.contains("this opens the original database bc_original_name"),
+        "{text}"
+    );
+    assert_eq!(output.status.code(), Some(2));
+}
+
 /// Deleting one holds up the versions that are still running.
 #[test]
 #[ignore = "needs TEST_DATABASE_URL"]
