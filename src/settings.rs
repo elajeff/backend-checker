@@ -125,6 +125,9 @@ pub struct Request {
     /// Name to path in the JSON answer, such as `token = "user.token"`.
     #[serde(default)]
     pub save: BTreeMap<String, String>,
+    /// To send one after the other, once a WebSocket is open.
+    #[serde(default)]
+    pub messages: Vec<serde_json::Value>,
     /// The status it gets if it's meant to fail.
     pub status: Option<u16>,
     #[serde(default = "once")]
@@ -132,6 +135,11 @@ pub struct Request {
 }
 
 impl Request {
+    /// `WS` isn't a method in HTTP.
+    pub fn is_socket(&self) -> bool {
+        self.send.starts_with("WS ")
+    }
+
     pub fn label(&self) -> String {
         match &self.user {
             Some(user) => format!("{} as {user}", self.send),
@@ -245,6 +253,12 @@ impl Settings {
                         file.display()
                     );
                 }
+            }
+            if !request.messages.is_empty() && !request.is_socket() {
+                bail!(
+                    "`{}` has `messages`, which only a WebSocket can send, such as `WS /chat`",
+                    request.send
+                );
             }
             if let Some(user) = &request.user
                 && !settings.users.contains_key(user)

@@ -458,6 +458,7 @@ impl<'a> Writer<'a> {
             form,
             files: BTreeMap::new(),
             save: BTreeMap::new(),
+            messages: Vec::new(),
             status: None,
             repeat: 1,
         })

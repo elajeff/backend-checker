@@ -5,6 +5,7 @@ use crate::answers;
 use crate::log::{self, Moment, Statement, Transaction};
 use crate::run::Run;
 use crate::settings::Settings;
+use crate::socket;
 use crate::values::{self, Values};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -154,7 +155,8 @@ pub fn changed(settings: &Settings, unchanged: Runs, old: Runs, new: Runs) -> Ve
         .collect();
     let moved = &moved(&noise) | &moved(&found);
     let is_unsure = |change: &Difference| match &change.kind {
-        Kind::Statements(_) => moved.contains(&change.place),
+        // An answer over a WebSocket can come too late, and then the next message can prevent it.
+        Kind::Statements(_) => moved.contains(&change.place) || socket::is_message(&change.place),
         Kind::Value { statement, .. } => moved.contains(statement),
         // Two items are in the same random order half of the time.
         Kind::Order => true,

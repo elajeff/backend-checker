@@ -32,6 +32,8 @@ const AFTER_ANSWER: Duration = Duration::from_millis(100);
 /// On a busy computer a statement can come later than that. A check would need a minute more if it
 /// waited this long after every request, so it only does for the last one and where two runs differ.
 const LONG_WAIT: Duration = Duration::from_millis(500);
+/// How long messages can go on after one, since some apps send them all the time.
+const LONGEST_MESSAGES: Duration = Duration::from_secs(2);
 /// Where to stop, since an edit that makes one request hang often does it to all of them.
 pub const MOST_UNANSWERED: usize = 3;
 
@@ -135,6 +137,7 @@ impl<'a> Version<'a> {
             app.url.clone(),
             settings.users.clone(),
             settings.app.answer_seconds,
+            log.clone(),
         );
         session.folders = checkout::own_folders(folder)?;
         // The app was asked this during startup too, and that isn't background work.
@@ -207,6 +210,18 @@ impl<'a> Version<'a> {
             let sent = Instant::now();
             self.run.answers.push(self.session.send(request)?);
             self.run.times.push(sent.elapsed());
+            let least = match self.long_waits.contains(&index) {
+                true => LONG_WAIT,
+                false => Duration::ZERO,
+            };
+            if request.is_socket() {
+                self.wait_for_messages(sent, least);
+            }
+            for message in &request.messages {
+                let sent = Instant::now();
+                self.session.send_message(request, message)?;
+                self.wait_for_messages(sent, least);
+            }
             match self.long_waits.contains(&index) {
                 true => sleep(LONG_WAIT),
                 false => self.wait_until_quiet(request),
@@ -256,6 +271,18 @@ impl<'a> Version<'a> {
             if last.elapsed() >= quiet {
                 break;
             }
+            sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// On a WebSocket nothing says whether an answer comes, or if there's more after it.
+    fn wait_for_messages(&self, sent: Instant, least: Duration) {
+        let is_done = || match self.log.last_message().filter(|last| *last > sent) {
+            _ if sent.elapsed() < least => false,
+            Some(last) => last.elapsed() >= AFTER_ANSWER || sent.elapsed() >= LONGEST_MESSAGES,
+            None => sent.elapsed() >= LONG_WAIT,
+        };
+        while !is_done() {
             sleep(Duration::from_millis(1));
         }
     }

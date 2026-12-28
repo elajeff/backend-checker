@@ -11,6 +11,9 @@
 //! text the request has to contain, or it gets a 401. `cookie` sets a cookie. Status 0 closes the
 //! connection without an answer, and `hang` leaves it open. `wait` is how many milliseconds an answer
 //! takes.
+//!
+//! `socket` makes it a WebSocket and is the first message, and `reply` answers every message to it.
+//! `tell` is a message to every open one.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -18,6 +21,8 @@ use std::time::Duration;
 
 use postgres::{Client, NoTls, SimpleQueryMessage};
 use serde_json::{Value, json};
+use tungstenite::protocol::Role;
+use tungstenite::{Message, WebSocket};
 
 fn main() {
     let port = std::env::var("PORT").unwrap();
@@ -42,9 +47,42 @@ fn main() {
         });
     }
     let listener = TcpListener::bind(format!("127.0.0.1:{port}")).unwrap();
+    let mut sockets = Vec::new();
     for stream in listener.incoming() {
-        answer(stream.unwrap(), &routes, database.as_mut());
+        let stream = stream.unwrap();
+        let mut start = [0; 100];
+        let length = stream.peek(&mut start).unwrap_or(0);
+        let start = String::from_utf8_lossy(&start[..length]);
+        let route = &routes[start.split(" HTTP").next().unwrap()];
+        if !route["socket"].is_null() {
+            sockets.push(open_socket(stream, route.clone()));
+            continue;
+        }
+        if !route["tell"].is_null() {
+            let told = |socket: &mut Socket| socket.send(message(&route["tell"])).is_ok();
+            sockets.retain_mut(told);
+        }
+        answer(stream, &routes, database.as_mut());
     }
+}
+
+type Socket = WebSocket<TcpStream>;
+
+fn message(content: &Value) -> Message {
+    Message::text(content.to_string())
+}
+
+/// Returns another end to send with.
+fn open_socket(stream: TcpStream, route: Value) -> Socket {
+    let other = stream.try_clone().unwrap();
+    let mut socket = tungstenite::accept(stream).unwrap();
+    socket.send(message(&route["socket"])).unwrap();
+    std::thread::spawn(move || {
+        while socket.read().is_ok_and(|message| message.is_text()) {
+            socket.send(message(&route["reply"])).unwrap();
+        }
+    });
+    WebSocket::from_raw_socket(other, Role::Server, None)
 }
 
 fn answer(stream: TcpStream, routes: &Value, mut database: Option<&mut Client>) {

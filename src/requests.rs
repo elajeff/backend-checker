@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
+use std::io::ErrorKind;
 use std::path::Path;
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -7,24 +8,28 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use regex::Regex;
 use serde_json::Value;
+use tungstenite::client::IntoClientRequest;
 use ureq::config::ConfigBuilder;
-use ureq::http::{self, HeaderMap};
+use ureq::http::{self, HeaderMap, HeaderName};
 use ureq::typestate::AgentScope;
 
 use crate::compare;
+use crate::log::Log;
 use crate::settings::{Request, User};
+use crate::socket::{self, Socket};
 
 /// Always the same, so both versions get the same bytes.
 const BOUNDARY: &str = "backend-checker-7d1f0a6c";
 const UPLOAD: &str = "multipart/form-data; boundary=backend-checker-7d1f0a6c";
 
 /// Headers that follow from the body or the connection.
-const NOT_COMPARED: [&str; 6] = [
+const NOT_COMPARED: [&str; 7] = [
     "connection",
     "content-length",
     "date",
     "etag",
     "keep-alive",
+    "sec-websocket-accept",
     "transfer-encoding",
 ];
 
@@ -83,10 +88,13 @@ pub struct Session {
     pub unanswered: usize,
     /// By user. Requests without one share theirs.
     cookies: HashMap<Option<String>, BTreeMap<String, String>>,
+    log: Log,
+    /// By the request that opened them.
+    sockets: HashMap<String, Socket>,
 }
 
 impl Session {
-    pub fn new(url: String, users: BTreeMap<String, User>, seconds: u64) -> Self {
+    pub fn new(url: String, users: BTreeMap<String, User>, seconds: u64, log: Log) -> Self {
         let agent = passing_on(Duration::from_secs(seconds)).build().into();
         Self {
             url,
@@ -98,6 +106,8 @@ impl Session {
             seconds,
             unanswered: 0,
             cookies: HashMap::new(),
+            log,
+            sockets: HashMap::new(),
         }
     }
 
@@ -111,6 +121,9 @@ impl Session {
             .send
             .split_once(' ')
             .with_context(|| format!("`{}` needs a method and a path", request.send))?;
+        if request.is_socket() {
+            return self.open_socket(request, path);
+        }
         let mut builder = http::Request::builder().method(method).uri(format!(
             "{}{}",
             self.url,
@@ -153,18 +166,75 @@ impl Session {
         if answer.body.contains("/_next/static/") {
             answer.body = without_build(&answer.body);
         }
-        // Error messages and links can contain the port and the folder, which differ between the
-        // versions.
-        let port = self.url.rsplit(':').next().unwrap_or_default();
-        let hide = |text: &mut String| {
-            *text = text.replace(&format!(":{port}"), ":{port}");
-            for folder in &self.folders {
-                *text = text.replace(folder, "{folder}");
-            }
-        };
-        hide(&mut answer.body);
-        answer.headers.iter_mut().for_each(|(_, value)| hide(value));
+        let hide = self.hide();
+        answer.body = hide(&answer.body);
+        for (_, value) in &mut answer.headers {
+            *value = hide(value);
+        }
         Ok(answer)
+    }
+
+    /// Error messages and links can contain the port and the folder, which differ between the
+    /// versions.
+    fn hide(&self) -> impl Fn(&str) -> String + Send + 'static {
+        let port = format!(":{}", self.url.rsplit(':').next().unwrap_or_default());
+        let folders = self.folders.clone();
+        move |text| {
+            let text = text.replace(&port, ":{port}");
+            folders
+                .iter()
+                .fold(text, |text, folder| text.replace(folder, "{folder}"))
+        }
+    }
+
+    /// The answer is the one to the request for a connection. If there's one already, it's used
+    /// again.
+    fn open_socket(&mut self, request: &Request, path: &str) -> Result<Answer> {
+        let made_up = self.made_up(request);
+        let label = request.label();
+        let answer = |status, headers| Answer {
+            status: Some(status),
+            headers,
+            made_up: made_up.clone(),
+            ..Answer::default()
+        };
+        if self.sockets.get(&label).is_some_and(Socket::is_open) {
+            return Ok(answer(101, Vec::new()));
+        }
+        let url = self.url.replacen("http", "ws", 1) + &self.fill(path)?;
+        let mut opening = url.as_str().into_client_request()?;
+        // Some apps only take connections from their own pages.
+        opening.headers_mut().insert("origin", self.url.parse()?);
+        for (name, value) in self.headers(request)? {
+            let name = HeaderName::try_from(name)?;
+            opening.headers_mut().insert(name, value.parse()?);
+        }
+        let longest = Duration::from_secs(self.seconds);
+        match socket::open(opening, longest, label.clone(), &self.log, self.hide()) {
+            Ok((socket, response)) => {
+                self.keep_cookies(request, response.headers());
+                self.sockets.insert(label, socket);
+                Ok(answer(101, compared(response.headers())))
+            }
+            Err(tungstenite::Error::Http(response)) => {
+                let status = response.status().as_u16();
+                Ok(answer(status, compared(response.headers())))
+            }
+            Err(tungstenite::Error::Io(error)) if error.kind() == ErrorKind::TimedOut => {
+                self.unanswered += 1;
+                Ok(broken(format!("no answer within {} seconds", self.seconds)))
+            }
+            Err(error) => Ok(broken(error.to_string())),
+        }
+    }
+
+    /// Goes to the connection that this request opened, if the app let it in.
+    pub fn send_message(&mut self, request: &Request, message: &Value) -> Result<()> {
+        let message = self.fill(&as_sent(message))?;
+        if let Some(socket) = self.sockets.get_mut(&request.label()) {
+            socket.send(message);
+        }
+        Ok(())
     }
 
     /// The ones of the user, of the request and what follows from its body, with saved values.
@@ -201,9 +271,7 @@ impl Session {
             return self.upload(request).map(Some);
         }
         if let Some(body) = &request.body {
-            // A string is sent as it is, for JSON that TOML can't write, such as null.
-            let text = body.as_str().map_or_else(|| body.to_string(), String::from);
-            return Ok(Some(self.fill(&text)?.into()));
+            return Ok(Some(self.fill(&as_sent(body))?.into()));
         }
         if let Some(form) = &request.form {
             let fields: Vec<_> = form
@@ -251,7 +319,8 @@ impl Session {
             .cloned()
             .collect();
         texts.push(request.send.clone());
-        texts.extend(request.body.as_ref().map(|body| body.to_string()));
+        let sent = request.body.iter().chain(&request.messages);
+        texts.extend(sent.map(|sent| sent.to_string()));
         let is_used = |name: &&String| {
             texts
                 .iter()
@@ -311,6 +380,13 @@ impl Session {
         filled.push_str(rest);
         Ok(filled)
     }
+}
+
+/// A string is sent as it is, for JSON that TOML can't write, such as null.
+fn as_sent(content: &Value) -> String {
+    content
+        .as_str()
+        .map_or_else(|| content.to_string(), String::from)
 }
 
 /// The name in a text that starts with `{name}`.
@@ -427,7 +503,7 @@ mod tests {
 
     #[test]
     fn fills_saved_values_and_leaves_json_alone() {
-        let mut session = Session::new(String::new(), BTreeMap::new(), 30);
+        let mut session = Session::new(String::new(), BTreeMap::new(), 30, Log::default());
         session.saved.insert("item".into(), "7".into());
         assert_eq!(session.fill("/items/{item}/x").unwrap(), "/items/7/x");
         assert_eq!(
@@ -452,14 +528,14 @@ mod tests {
             .unwrap();
             client.write_all(&vec![b'a'; length]).unwrap();
         });
-        let mut session = Session::new(url, BTreeMap::new(), 30);
+        let mut session = Session::new(url, BTreeMap::new(), 30, Log::default());
         let request = toml::from_str("send = 'GET /'").unwrap();
         assert_eq!(session.send(&request).unwrap().body.len(), length);
     }
 
     #[test]
     fn sends_the_type_from_the_settings() {
-        let session = Session::new(String::new(), BTreeMap::new(), 30);
+        let session = Session::new(String::new(), BTreeMap::new(), 30, Log::default());
         let types = |headers: &str| {
             let request = format!("send = 'PATCH /a'\nbody = {{}}\nheaders = {{ {headers} }}");
             let headers = session.headers(&toml::from_str(&request).unwrap());

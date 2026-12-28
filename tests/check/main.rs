@@ -11,6 +11,7 @@ mod outside;
 mod record;
 mod redis;
 mod routes;
+mod socket;
 mod sqlite;
 
 use std::fs;
