@@ -156,6 +156,7 @@ fn read_commands(
     log: &Log,
 ) -> io::Result<()> {
     let mut told = Told::new(log);
+    let mut is_new = true;
     let (mut from, mut to) = buffered(client, server);
     loop {
         let packet = read_next(&mut from, &mut to)?;
@@ -179,7 +180,14 @@ fn read_commands(
                 continue;
             }
             let mut prepared = prepared.lock().unwrap();
+            is_new = match command {
+                QUERY => is_new && SETUP.is_match(&sql()),
+                EXECUTE => false,
+                RESET | CHANGE_USER => true,
+                _ => is_new,
+            };
             match command {
+                QUERY if is_new => told.set(&sql()),
                 QUERY => told.add(moment, statement(sql(), Vec::new())),
                 PREPARE => prepared.waiting.push_back(sql()),
                 EXECUTE => {
@@ -198,6 +206,13 @@ fn read_commands(
         to.write_all(&packet)?;
     }
 }
+
+/// What drivers send on a new connection. An app can open another one at any request.
+static SETUP: LazyLock<Regex> = LazyLock::new(|| {
+    let value = r"(@@|(VERSION|DATABASE|CONNECTION_ID)\()";
+    let setup = format!(r"(?i)^\s*((SET|SHOW)\s|SELECT\s+{value}|(COMMIT|ROLLBACK)\s*$)");
+    Regex::new(&setup).unwrap()
+});
 
 const USE: u8 = 0x02;
 const QUERY: u8 = 0x03;
@@ -453,6 +468,20 @@ mod tests {
         from[1] = 0;
         assert_eq!(values(&from, 5, &mut types).unwrap(), expected);
         assert_eq!(values(&from[..9], 5, &mut types), None);
+    }
+
+    #[test]
+    fn knows_what_a_driver_sends_first() {
+        for sql in [
+            "SELECT @@socket, @@max_allowed_packet",
+            " SELECT  @@session.auto_increment_increment AS a",
+            "SET NAMES utf8mb4",
+            "SELECT VERSION()",
+            "ROLLBACK",
+        ] {
+            assert!(SETUP.is_match(sql), "{sql}");
+        }
+        assert!(!SETUP.is_match("SELECT id FROM settings"));
     }
 
     #[test]
