@@ -15,7 +15,7 @@ Shows what your backend does differently after an edit. It runs the last commit 
 - "The new sort order is meant to be there, accept it" keeps that change out of the next reports.
 - "Which commit broke `GET /orders`?" finds the commit that changed it.
 
-It only runs when you ask. Checks after every AI edit need hooks, which this plugin doesn't have. [After every AI edit](https://github.com/elajeff/backend-checker#after-every-ai-edit) tells how to get them.
+It only runs when you ask.
 
 ## What it does on your computer
 
