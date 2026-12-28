@@ -239,10 +239,18 @@ impl Told {
         }
     }
 
-    pub fn add(&mut self, moment: Moment, statement: Statement) {
+    /// Reads whether the connection starts transactions by itself.
+    pub fn set(&mut self, sql: &str) {
         static MANUAL: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(r"(?i)^\s*SET\s+(SESSION\s+|@@)?(SESSION\.)?autocommit\s*=\s*(\w+)").unwrap()
         });
+        if let Some(set) = MANUAL.captures(sql) {
+            self.is_manual = ["0", "OFF", "FALSE"].contains(&&*set[3].to_uppercase());
+            self.is_open = false;
+        }
+    }
+
+    pub fn add(&mut self, moment: Moment, statement: Statement) {
         let sql = statement.sql.to_uppercase();
         let mut words = sql.split_whitespace();
         self.is_open = match words.next() {
@@ -251,10 +259,7 @@ impl Told {
             Some("ROLLBACK") if words.all(|word| word != "TO") => false,
             _ => self.is_open || self.is_manual,
         };
-        if let Some(set) = MANUAL.captures(&sql) {
-            self.is_manual = ["0", "OFF", "FALSE"].contains(&&set[3]);
-            self.is_open = false;
-        }
+        self.set(&statement.sql);
         self.pending.transaction.push((moment, statement));
         if !self.is_open {
             self.log.add(self.pending.take());
