@@ -5,8 +5,8 @@
 //!
 //! `sql` is a list of statements to run, and the rows a SELECT returns become the body. The ones in
 //! `after` run after the answer, and with `late` that takes 300 ms every other time. `later` is a
-//! statement to run 700 ms after it. `background` is a statement to run every 130 ms, or every
-//! `background_wait`. The port goes into `port.txt`, and replaces `{port}` in the routes, for values
+//! statement to run 700 ms after it, or 2.5 s in the second run of the old version. `background` is a
+//! statement to run every 130 ms, or every `background_wait`. The port goes into `port.txt`, and replaces `{port}` in the routes, for values
 //! that are different on every start. `{folder}` is replaced by the folder it runs in. `needs` is
 //! text the request has to contain, or it gets a 401. `cookie` sets a cookie. Status 0 closes the
 //! connection without an answer, and `hang` leaves it open. `wait` is how many milliseconds an answer
@@ -143,9 +143,10 @@ fn answer(stream: TcpStream, routes: &Value, mut database: Option<&mut Client>) 
     if let Some(statement) = route["later"].as_str() {
         let statement = statement.to_string();
         std::thread::spawn(move || {
-            // The check looks for a second.
-            std::thread::sleep(Duration::from_millis(700));
             let url = std::env::var("DATABASE_URL").unwrap();
+            // The check looks for a second, or longer if the two runs of the old version differ.
+            let wait = if url.contains("_again_") { 2500 } else { 700 };
+            std::thread::sleep(Duration::from_millis(wait));
             let mut database = Client::connect(&url, NoTls).unwrap();
             database.execute(&statement, &[]).unwrap();
         });

@@ -314,13 +314,17 @@ pub fn run_versions(
         let idle = versions.each_ref().map(Version::idle);
         let [old, again, new] = versions.each_mut().map(|version| version.so_far());
         let changed = compare::changed(settings, [old, again], [old, again], [new; 2]);
-        let is_late = changed.iter().any(|request| request.index == total);
+        let has_late = |changed: &[Changed]| changed.iter().any(|request| request.index == total);
+        let is_late = has_late(&changed);
         let watched = match is_late {
             true => idle.into_iter().min().unwrap(),
             false => idle[0],
         };
-        let is_same = !compare::has_statements(&changed);
-        if is_same && idle.iter().all(|idle| *idle >= LEAST_IDLE) || watched > LATEST {
+        let is_done = !compare::has_statements(&changed)
+            && idle.iter().all(|idle| *idle >= LEAST_IDLE)
+            // One that only came in one run of the old version so far looks like a random one.
+            && !has_late(&compare::changed(settings, [old; 2], [old; 2], [again; 2]));
+        if is_done || watched > LATEST {
             break;
         }
         progress::show("old", "watching for background queries");
