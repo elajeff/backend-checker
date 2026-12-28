@@ -425,6 +425,7 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 | `src/routes.rs` | Writing the first requests from the app's OpenAPI description |
 | `src/status.rs` | What the last check found |
 | `plugin/` | The plugin for Claude Code, Codex and Antigravity |
+| `claude-directory/` | The same for Claude's plugin directory, without hooks |
 | `install.sh`, `install.ps1` | Installing the latest release |
 | `action.yml`, `action.sh` | The comment on GitHub pull requests |
 | `src/requests.rs`, `src/run.rs` | Sending the requests to one version |
