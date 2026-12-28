@@ -244,6 +244,20 @@ messages = [{ type = "read" }, "a text"]
 - After each message it waits half a second for the first answer, and then until nothing came for 0.1 seconds, at most 2 seconds. What comes later counts for the next request.
 - Log in as in the app: with a cookie or a header of the user, a token in the path, or a first message. A browser can't set headers, so apps also use `Sec-WebSocket-Protocol` for it. `Origin` is the app's own address if you don't set another one.
 
+### Socket.IO
+
+For Socket.IO 3 or newer, the path ends in `/socket.io`. `body` is what the client passes as `auth`, and a message is a list with the name of the event and its values.
+
+```toml
+[[request]]
+send = "WS /socket.io"
+as = "ola"
+body = { token = "{ola_token}" }
+messages = [["join", "room 1"], ["typing"]]
+```
+
+If the app calls back after an event, that's compared as `answer to "join"`. Namespaces other than `/` aren't supported.
+
 ## Recording
 
 `backend-checker record <port>` starts your current files on a copy of the database and listens on `<port>`. It sends the requests that are already in the settings first, so the new ones can build on them. Press Enter to stop. Ctrl+C throws the recording away.
