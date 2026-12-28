@@ -142,7 +142,9 @@ Without this, all versions use the same Redis. Then the new version can answer w
 - If the app reads a host and a port, `{redis_port}` goes into the variable for the port.
 - `SELECT` works, and `FLUSHALL` only empties the database that the version is using.
 - Messages sent with `PUBLISH` still reach every version, since Redis doesn't keep them apart by database.
-- What the app writes to Redis isn't compared, only its answers.
+- What the app writes is compared like the calls to other services, such as `options: "EX 3600" -> "EX 60" in Redis SET login:*`. What it only reads or takes out of a queue isn't listed.
+- Jobs of BullMQ, Celery and RQ have their name and data, such as `job emails/welcome`. If a job of BullMQ or Celery fails while a check runs, that's listed with the reason. Other libraries show up as what they write, such as `Redis LPUSH queue:default`.
+- That comes from Redis's `MONITOR`, so a user in `url` needs the right to run it.
 - It doesn't work with Redis Cluster or Upstash.
 
 ## Calls to other services

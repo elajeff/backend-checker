@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::LazyLock;
 
 use regex::{Captures, Match, Regex};
@@ -227,16 +228,23 @@ fn seconds(found: &Captures) -> Option<f64> {
     Some(days * 86400.0 + minutes * 60.0 + number("second").unwrap_or_default())
 }
 
-/// The claims of a signed token are JSON in base64 without padding.
-fn decode(text: &str) -> Option<String> {
+/// Something that isn't a text, by its size and a short number made from the content.
+pub fn summary(bytes: &[u8]) -> String {
+    let mut hash = DefaultHasher::new();
+    bytes.hash(&mut hash);
+    format!("{} bytes, {:08x}", bytes.len(), hash.finish() as u32)
+}
+
+/// Reads a text in base64, such as the claims of a signed token. Those have no padding.
+pub fn decode(text: &str) -> Option<String> {
     let mut bytes = Vec::new();
     let (mut bits, mut count) = (0_u32, 0);
-    for byte in text.bytes() {
+    for byte in text.trim_end_matches('=').bytes() {
         let value = match byte {
             b'A'..=b'Z' => byte - b'A',
             b'a'..=b'z' => byte - b'a' + 26,
             b'0'..=b'9' => byte - b'0' + 52,
-            b'-' => 62,
+            b'-' | b'+' => 62,
             _ => 63,
         };
         bits = bits << 6 | u32::from(value);

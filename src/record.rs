@@ -106,6 +106,7 @@ fn listen(
     let agent: ureq::Agent = passing_on(Duration::from_secs(30)).build().into();
     // Pages send requests at the same time. The list is in the order they came in.
     let exchanges = Mutex::new(Vec::new());
+    let url = version.url();
     // Waits for requests that aren't finished when Enter is pressed.
     thread::scope(|scope| {
         scope.spawn(|| {
@@ -115,7 +116,7 @@ fn listen(
                     exchanges.push(None);
                     exchanges.len() - 1
                 };
-                let (exchanges, agent, url) = (&exchanges, &agent, version.url());
+                let (exchanges, agent) = (&exchanges, &agent);
                 scope.spawn(move || match pass_on(request, agent, url) {
                     Ok(exchange) => exchanges.lock().unwrap()[index] = Some(exchange),
                     Err(error) => eprintln!("not recorded: {error:#}"),
