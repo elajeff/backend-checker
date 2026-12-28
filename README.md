@@ -55,6 +55,7 @@ Ria and Ola can now delete each other's comments. None of that project's own tes
 - Compares the status, the headers, every JSON field and the SQL each request ran, with the values in it. A small proxy in front of PostgreSQL notes the statements, and Python tells which ones SQLite gets, so the app needs no plugin.
 - Holds back emails and calls that change something at another service, and compares them like the rest. The app gets an empty answer, as if it had worked. This works in Java, Node and Python.
 - Compares what the app writes to [its Redis](docs/settings.md#redis), and the jobs it puts into a queue there.
+- Compares the messages it sends over [WebSockets](docs/settings.md#websockets), also the ones that a request of someone else causes.
 - Compares the files a request writes or deletes, in Node and Python. A request can also [upload one](docs/settings.md#request).
 - Runs the old version twice. Whatever differs between those two runs, such as a random value or a scheduled job, isn't reported.
 - Counts queries that come long after their answer, such as the ones of a worker, over the whole run. If an edit adds or removes one, it's listed under `In the background`.
@@ -416,6 +417,7 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 | `src/check.rs` | Running the versions side by side, and printing what came out |
 | `src/settings.rs` | The settings file |
 | `src/files.rs` | Comparing the files an app writes |
+| `src/socket.rs` | WebSockets, and comparing what comes over them |
 | `src/redis.rs`, `src/monitor.rs` | A Redis for each version, and comparing what's written to it |
 | `src/notes.rs` | Passwords in answers, and queries that run for each row |
 | `src/commits.rs` | Checks after commits |

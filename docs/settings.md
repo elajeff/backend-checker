@@ -204,17 +204,45 @@ Requests are sent in the order they're written.
 
 | Key | Meaning |
 | --- | --- |
-| `send` | Method and path, such as `GET /notes/{note}` |
+| `send` | Method and path, such as `GET /notes/{note}`. `WS /chat` opens [a WebSocket](#websockets) |
 | `as` | A name from `[users]` |
 | `body` | JSON to send. A string is sent as it is, for JSON that TOML can't write, such as `'{"title": null}'` |
 | `form` | Form fields to send instead of `body` |
 | `files` | Files to upload, by field, such as `files = { avatar = "tests/cat.png" }`. The path starts at the settings file. `form` has the fields that go with them |
 | `headers` | Extra headers |
 | `save` | Values to keep from the JSON answer. `save = { note = "items.0.id" }` keeps the `id` of the first item as `{note}` |
+| `messages` | What to send over a WebSocket, one after the other |
 | `status` | The status it gets if it's meant to fail, such as `404` for someone else's note |
 | `repeat` | How often to send it. Sending a write twice shows what happens to duplicates |
 
-A saved `{name}` works in `send`, `body`, `form` and headers. If the old version's answer doesn't contain a value to save, the requests that use it are sent with a made-up one. The report says so, and the exit code is 2 if nothing else changed. If only the new version's answer doesn't contain it, those requests are listed at the end of the report without their changes.
+A saved `{name}` works in `send`, `body`, `form`, `messages` and headers. If the old version's answer doesn't contain a value to save, the requests that use it are sent with a made-up one. The report says so, and the exit code is 2 if nothing else changed. If only the new version's answer doesn't contain it, those requests are listed at the end of the report without their changes.
+
+## WebSockets
+
+`WS` and a path opens a connection, and every message the app sends over it is compared.
+
+```toml
+[[request]]
+send = "WS /chat"
+as = "ola"
+
+[[request]]
+send = "POST /messages"
+as = "ria"
+body = { text = "hi" }
+
+[[request]]
+send = "WS /chat"
+as = "ola"
+messages = [{ type = "read" }, "a text"]
+```
+
+- A connection stays open until the app closes it or the check ends. A message belongs to the request that ran when it came. So if `POST /messages` doesn't reach Ola anymore, that request has `-1x message "chat" on WS /chat as ola`.
+- A second request with the same `send` and `as` uses the open connection again. If the app has closed it, there's a new one.
+- Messages in JSON are compared by field, and named after their `type`, `event` or `action`. Other texts are compared as a whole, and binary ones by size and content.
+- If the app closes a connection, the code and the reason are compared too.
+- After each message it waits half a second for the first answer, and then until nothing came for 0.1 seconds, at most 2 seconds. What comes later counts for the next request.
+- Log in as in the app: with a cookie or a header of the user, a token in the path, or a first message. A browser can't set headers, so apps also use `Sec-WebSocket-Protocol` for it. `Origin` is the app's own address if you don't set another one.
 
 ## Recording
 

@@ -80,6 +80,7 @@ pub fn request(exchange: &Exchange) -> Result<Request, &'static str> {
         form: None,
         files: BTreeMap::new(),
         save: BTreeMap::new(),
+        messages: Vec::new(),
         // A server error isn't on purpose.
         status: Some(exchange.status).filter(|status| (400..500).contains(status)),
         repeat: 1,

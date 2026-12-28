@@ -31,6 +31,7 @@ mod requests;
 mod routes;
 mod run;
 mod settings;
+mod socket;
 mod sql;
 mod sqlite;
 mod status;
