@@ -1,0 +1,8 @@
+{
+  "name": "backend-checker",
+  "description": "Shows what an edit changed in what your backend does, and which lines did it",
+  "author": { "name": "elajeff" },
+  "homepage": "https://github.com/elajeff/backend-checker",
+  "repository": "https://github.com/elajeff/backend-checker",
+  "license": "MIT"
+}
