@@ -66,4 +66,28 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --no-self-update
       # Many Python servers connect with it.
       - run: pip install --break-system-packages uvloop
-      - run: cargo test --locked -- --ignored
+      - run: cargo test --locked -- --ignored --skip mysql
+
+  mysql:
+    name: Tests with ${{ matrix.image }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["mysql:8.0", "mysql:8.4", "mysql:9", "mariadb:10.11", "mariadb:11.8"]
+    services:
+      mysql:
+        image: ${{ matrix.image }}
+        env:
+          MYSQL_ROOT_PASSWORD: test
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -ptest || mariadb-admin ping -h 127.0.0.1 -ptest" --health-interval 2s
+          --health-retries 60
+    env:
+      TEST_MYSQL_URL: mysql://root:test@127.0.0.1:3306
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal --no-self-update
+      - run: pip install --break-system-packages "pymysql[rsa]"
+      - run: cargo test --locked mysql -- --ignored

@@ -6,6 +6,7 @@ mod files;
 mod find;
 mod init;
 mod lines;
+mod mysql;
 mod notes;
 mod outside;
 mod record;

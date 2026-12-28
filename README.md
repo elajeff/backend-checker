@@ -6,7 +6,7 @@ Shows what your backend does differently after an edit. It runs the last commit 
 
 I write a lot of code with AI tools. A diff shows which lines an edit changed, and the tests show whether the things I thought of still work. Neither tells me that a page now loads every row twice, or that an endpoint stopped checking who's asking.
 
-Built with Rust. It works with any backend that speaks HTTP, whatever language it's written in. It copies PostgreSQL and SQLite databases. With SQLite, the queries are only compared in Python apps so far.
+Built with Rust. It works with any backend that speaks HTTP, whatever language it's written in. It copies PostgreSQL, MySQL, MariaDB and SQLite databases. With SQLite, the queries are only compared in Python apps so far.
 
 ## What it looks like
 
@@ -52,7 +52,7 @@ Ria and Ola can now delete each other's comments. None of that project's own tes
 - Checks out the last commit next to your files, then builds and starts both. `--against <commit>` compares with another one.
 - Gives each version its own copy of your database. The original is only read, and [an online one](docs/settings.md#postgresql-on-another-machine) is copied to your machine.
 - Sends the requests from your settings file, as different users if you want. It can record them while you use the app.
-- Compares the status, the headers, every JSON field and the SQL each request ran, with the values in it. A small proxy in front of PostgreSQL notes the statements, and Python tells which ones SQLite gets, so the app needs no plugin.
+- Compares the status, the headers, every JSON field and the SQL each request ran, with the values in it. A small proxy in front of PostgreSQL or MySQL notes the statements, and Python tells which ones SQLite gets, so the app needs no plugin.
 - Holds back emails and calls that change something at another service, and compares them like the rest. The app gets an empty answer, as if it had worked. This works in Java, Node and Python.
 - Compares what the app writes to [its Redis](docs/settings.md#redis), and the jobs it puts into a queue there.
 - Compares the messages it sends over [WebSockets](docs/settings.md#websockets), also the ones that a request of someone else causes.
@@ -316,7 +316,7 @@ With it off, run `backend-checker` yourself or ask the AI to.
 
 The last three are built from their documentation. If you use one of them, tell me how it went.
 
-Your dev server can keep running. If something is connected to the database, it's copied with `pg_dump` from PostgreSQL's container, or from your machine if it doesn't run in Docker.
+Your dev server can keep running. If something is connected to the database, it's copied with `pg_dump` from PostgreSQL's container, or from your machine if it doesn't run in Docker. MySQL and MariaDB are always copied with their own tools, and [a server in memory](docs/settings.md#mysql-and-mariadb) makes that a lot faster.
 
 ### On GitHub pull requests
 
@@ -407,7 +407,7 @@ cargo test                       # without a database
 cargo test -- --include-ignored  # also the ones that need a database, Python, Java or Node
 ```
 
-The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test@127.0.0.1:5432`. They create and drop databases there, so use a throwaway server. The Redis test reads `TEST_REDIS_URL`, such as `redis://127.0.0.1:6379`. GitHub Actions runs the tests on Linux and Windows, and the database tests on Linux with PostgreSQL 14 to 18, with Supabase's image, and with PgBouncer in front of the original. They run with Redis 8 and once with Valkey 9.
+The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test@127.0.0.1:5432`. They create and drop databases there, so use a throwaway server. The MySQL test reads `TEST_MYSQL_URL`, such as `mysql://root:test@127.0.0.1:3306`, and needs `pymysql` for Python. The Redis test reads `TEST_REDIS_URL`, such as `redis://127.0.0.1:6379`. GitHub Actions runs the tests on Linux and Windows, and the database tests on Linux with PostgreSQL 14 to 18, with Supabase's image, and with PgBouncer in front of the original. They run with Redis 8 and once with Valkey 9.
 
 ## Project layout
 
@@ -425,6 +425,7 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 | `src/auto.rs`, `src/switch.rs` | Checking after an AI edit, and turning that on and off |
 | `src/init.rs`, `src/init/database.rs` | Writing the first settings file, and finding the database for it |
 | `src/checkout.rs`, `src/app.rs`, `src/database.rs`, `src/sqlite.rs` | Checking out a version, starting an app, copying the database |
+| `src/mysql.rs`, `src/mysql/proxy.rs` | Copying a MySQL or MariaDB database, and noting its statements |
 | `src/record.rs`, `src/recording.rs` | Recording requests, and writing them as settings |
 | `src/routes.rs` | Writing the first requests from the app's OpenAPI description |
 | `src/status.rs` | What the last check found |
@@ -455,7 +456,7 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 - After three requests that never get an answer, the rest aren't sent. The report says how many are missing.
 - Recording leaves out uploads, WebSockets, streams and Next.js server actions. If your login is a server action, [set its cookie yourself](docs/settings.md#recording). A CSRF token that goes from a cookie into a header isn't updated, so those requests get a 403.
 - Three copies of the app run at once, two of the old version and one of the new.
-- Only PostgreSQL and SQLite are copied. A check stops if it finds the address of another database, such as MySQL, unless you [allow it](docs/settings.md#app) to change that one. An address that's written in the code isn't found.
+- Only PostgreSQL, MySQL, MariaDB and SQLite are copied, and one database per project. A check stops if it finds the address of another one, such as MongoDB, unless you [allow it](docs/settings.md#app) to change that one. An address that's written in the code isn't found.
 - Pulling or switching branches looks like one big edit to the automatic checks.
 - Emails and calls to other services are only held back [in Java, Node and Python](docs/settings.md#calls-to-other-services). In other languages a check really sends them, at least three times. Point email and payment settings at something harmless in `env` there.
 - A list that the app returns in random order, such as a Java `Set`, isn't reported if any request got it in two orders from the old version. If that list is in only one or two answers, it can still show up as a change, and get an edit as its cause that has nothing to do with it.
@@ -465,7 +466,7 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 
 - [ ] Try the automatic checks in Antigravity, Gemini CLI and Grok Build
 - [ ] Compare SQLite queries in apps that aren't in Python
-- [ ] MySQL
+- [ ] Find MySQL and MariaDB in `init`
 - [ ] Downloads for Intel Macs and ARM Linux
 
 ## License

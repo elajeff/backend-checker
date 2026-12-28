@@ -85,11 +85,15 @@ fn binary(bytes: &[u8], kind: u32) -> String {
             ];
             parts.join("-")
         }
-        _ => match std::str::from_utf8(bytes) {
-            // jsonb has a version number in front.
-            Ok(text) => text.trim_start_matches('\u{1}').into(),
-            Err(_) => hex(bytes),
-        },
+        // jsonb has a version number in front.
+        _ => text(bytes).trim_start_matches('\u{1}').into(),
+    }
+}
+
+pub fn text(bytes: &[u8]) -> String {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => text.into(),
+        Err(_) => hex(bytes),
     }
 }
 
@@ -99,7 +103,7 @@ fn is_recent(time: i64) -> bool {
     now.is_ok_and(|now| (time - now.as_secs() as i64).abs() < YEARS)
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 

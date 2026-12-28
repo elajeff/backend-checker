@@ -18,6 +18,7 @@ mod jvm;
 mod log;
 mod mail;
 mod monitor;
+mod mysql;
 mod notes;
 mod outside;
 mod parameters;

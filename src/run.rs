@@ -12,6 +12,7 @@ use crate::edits::{Followed, Lines};
 use crate::files;
 use crate::follow::Follower;
 use crate::log::{self, Log, Moment, Transaction};
+use crate::mysql;
 use crate::outside::Outside;
 use crate::progress;
 use crate::proxy::Proxy;
@@ -96,6 +97,11 @@ impl<'a> Version<'a> {
                 let port = proxy.insert(Proxy::start(server.port(), &log)?).port;
                 vec![("{db_port}", port.to_string()), ("{db_name}", name)]
             }
+            Some(Source::Mysql(server)) => {
+                let name = server.copy(name)?;
+                let port = proxy.insert(mysql::proxy::start(server, &name, &log)?).port;
+                vec![("{db_port}", port.to_string()), ("{db_name}", name)]
+            }
             Some(Source::Sqlite(file)) => {
                 proxy = Some(Proxy::for_sqlite(&log)?);
                 let path = &copy.insert(file.copy(name, folder)?).path;
@@ -139,7 +145,13 @@ impl<'a> Version<'a> {
             settings.app.answer_seconds,
             log.clone(),
         );
-        session.folders = checkout::own_folders(folder)?;
+        let folders = checkout::own_folders(folder)?.into_iter();
+        session.own = folders.map(|folder| (folder, "{folder}")).collect();
+        // MySQL puts the name of the database into errors.
+        let names = places.iter().filter(|(place, _)| *place == "{db_name}");
+        session
+            .own
+            .extend(names.map(|(place, name)| (name.clone(), *place)));
         // The app was asked this during startup too, and that isn't background work.
         log.set_moment(Moment::ReadyCheck);
         session.get(settings.app.ready_path())?;

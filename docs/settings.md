@@ -29,10 +29,10 @@ If the app doesn't start, it says why and leaves the file for you to correct. A 
 | `let_through` | Hosts of other services that really get everything the app sends them, such as `["login.example.com"]`. A name counts for its subdomains too |
 | `openapi` | Path where the app serves its OpenAPI description as JSON |
 | `ready_seconds` | How long to wait for `ready`. 60 by default |
-| `change_data` | `true` lets a check change a database that isn't copied. Without it, a check stops if `.env` or the settings of Spring or Django name one, such as MySQL |
+| `change_data` | `true` lets a check change a database that isn't copied. Without it, a check stops if `.env` or the settings of Spring or Django name one, such as MongoDB |
 | `answer_seconds` | How long to wait for each answer. After three requests without one, the rest aren't sent. 30 by default |
 
-`start` and `env` can contain `{port}`, and `{db_port}` and `{db_name}` for PostgreSQL or `{db_file}` for SQLite, and `{redis_port}` for [Redis](#redis). The app has to listen on `{port}`.
+`start` and `env` can contain `{port}`, and `{db_port}` and `{db_name}` for PostgreSQL and MySQL or `{db_file}` for SQLite, and `{redis_port}` for [Redis](#redis). The app has to listen on `{port}`.
 
 In `cmd` a program path needs backslashes: `start = '.venv\Scripts\python.exe -m uvicorn app.main:app --port {port}'`. The single quotes keep TOML from reading them as escapes.
 
@@ -68,8 +68,8 @@ Once the file is complete, change something a request returns and run a check. I
 
 | Key | Meaning |
 | --- | --- |
-| `url` | The PostgreSQL database to copy, such as `postgresql://app:app@127.0.0.1:5432/app` |
-| `copy_to` | The PostgreSQL server for the copies, if `url` is on another one, such as `postgresql://postgres:postgres@127.0.0.1:55432` |
+| `url` | The PostgreSQL, MySQL or MariaDB database to copy, such as `postgresql://app:app@127.0.0.1:5432/app` or `mysql://root:root@127.0.0.1:3306/app` |
+| `copy_to` | The server for the copies, if `url` is on another machine, such as `postgresql://postgres:postgres@127.0.0.1:55432` |
 | `file` | The SQLite file to copy instead, such as `db.sqlite3`. Relative to `folder` |
 
 ### PostgreSQL
@@ -110,6 +110,34 @@ copy_to = "postgresql://supabase_admin:postgres@127.0.0.1:54322"
 If you develop against the local one anyway, use `supabase_admin` instead of `postgres` in `url`, with the same password. `postgres` isn't allowed to copy everything. The app can keep signing in as `postgres`, so its row level security works as usual.
 
 For the online one use the direct connection or the session pooler on port 5432. The direct one only has an IPv6 address, which Docker often can't reach.
+
+### MySQL and MariaDB
+
+MySQL can't copy a database by itself. So `mysqldump` reads it once, and every version gets it written into a new one. The tools come from the server's container, or from your `PATH` if it doesn't run in Docker. The original is only read, and the copies are dropped after the run.
+
+That's slow on a disk, because MySQL saves each table on its own. Copying 30 small tables took 3 to 7 seconds on mine, and 0.5 in memory. A second server that keeps everything in memory does that:
+
+```sh
+docker run -d --tmpfs /var/lib/mysql -e MYSQL_ROOT_PASSWORD=root -p 127.0.0.1:53306:3306 mysql:8.4
+```
+
+```toml
+[app.env]
+DATABASE_URL = "mysql://root:root@127.0.0.1:{db_port}/{db_name}"
+
+[database]
+url = "mysql://app:secret@127.0.0.1:3306/app"
+copy_to = "mysql://root:root@127.0.0.1:53306"
+```
+
+- Use the same version as your own server, or `mariadb` with `MARIADB_ROOT_PASSWORD`.
+- The app signs in to the copy with the login of `copy_to`. Without `copy_to` it's the one in `url`, and that one has to be allowed to create databases. The user in many Compose files only has rights for its own database.
+- Connect with `127.0.0.1`. Many drivers take `localhost` for a socket on Linux and macOS and ignore the port, and then the check says that the app never connected.
+- Encryption has to be off or optional.
+- If the app names the original database, as in `SELECT id FROM app.users`, that query gets an error in the check, or it would change the original. Leave the name out.
+- Triggers, views and procedures in the copy belong to the login that writes it.
+
+It works the same way for a database on another machine.
 
 ### SQLite
 

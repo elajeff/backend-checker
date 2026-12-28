@@ -81,8 +81,9 @@ pub struct Session {
     agent: ureq::Agent,
     pub saved: HashMap<String, String>,
     not_saved: BTreeSet<String>,
-    /// Folders to leave out of the answers, since each version runs in another one.
-    pub folders: Vec<String>,
+    /// What's different for each version, such as its folder, and what to write in the answers
+    /// instead.
+    pub own: Vec<(String, &'static str)>,
     seconds: u64,
     /// How many requests got no answer in that time.
     pub unanswered: usize,
@@ -102,7 +103,7 @@ impl Session {
             agent,
             saved: HashMap::new(),
             not_saved: BTreeSet::new(),
-            folders: Vec::new(),
+            own: Vec::new(),
             seconds,
             unanswered: 0,
             cookies: HashMap::new(),
@@ -178,12 +179,11 @@ impl Session {
     /// versions.
     fn hide(&self) -> impl Fn(&str) -> String + Send + 'static {
         let port = format!(":{}", self.url.rsplit(':').next().unwrap_or_default());
-        let folders = self.folders.clone();
+        let own = self.own.clone();
         move |text| {
             let text = text.replace(&port, ":{port}");
-            folders
-                .iter()
-                .fold(text, |text, folder| text.replace(folder, "{folder}"))
+            own.iter()
+                .fold(text, |text, (own, place)| text.replace(own, place))
         }
     }
 

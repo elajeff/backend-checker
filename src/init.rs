@@ -31,16 +31,16 @@ pub fn refuse_without_copy(settings: &Settings, folder: &Path) -> Result<()> {
     if *change_data {
         return Ok(());
     }
-    let has_copy = settings.database.is_some();
-    let found = database::without_copy(folder, &above(folder)?, has_copy, env)?;
+    let copied = settings.database.as_ref();
+    let found = database::without_copy(folder, &above(folder)?, copied, env)?;
     let Some(place) = found else {
         return Ok(());
     };
     bail!(
         "\
 the requests of a check would change your real data, since the database in {place} isn't copied. \
-backend-checker can only copy PostgreSQL and SQLite so far, and for those the settings need \
-[database]. For another one, start a second database with test data and put its address into \
+backend-checker can only copy PostgreSQL, MySQL, MariaDB and SQLite so far, and for those the \
+settings need [database]. For another one, start a second database with test data and put its address into \
 [app.env]. If the requests may change the usual one, allow it with this line. Only the user can \
 decide that:
 
