@@ -1,10 +1,11 @@
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::net::{Ipv6Addr, Shutdown, TcpListener, TcpStream};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::thread::{self, JoinHandle};
 
 use anyhow::Result;
+use regex::Regex;
 
 use crate::log::{Kind, Log, Moment, Statement, Transaction};
 use crate::parameters;
@@ -218,39 +219,80 @@ fn read_answers(
     }
 }
 
+/// Puts the statements of a connection into the log by transaction, where only their text says when
+/// one starts and ends.
+pub struct Told {
+    log: Log,
+    pending: Pending,
+    is_open: bool,
+    /// Every statement starts a transaction if there isn't one, as Python's drivers want it.
+    is_manual: bool,
+}
+
+impl Told {
+    pub fn new(log: &Log) -> Self {
+        Self {
+            log: log.clone(),
+            pending: Pending::default(),
+            is_open: false,
+            is_manual: false,
+        }
+    }
+
+    pub fn add(&mut self, moment: Moment, statement: Statement) {
+        static MANUAL: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"(?i)^\s*SET\s+(SESSION\s+|@@)?(SESSION\.)?autocommit\s*=\s*(\w+)").unwrap()
+        });
+        let sql = statement.sql.to_uppercase();
+        let mut words = sql.split_whitespace();
+        self.is_open = match words.next() {
+            Some("BEGIN" | "START") => true,
+            Some("COMMIT" | "END") | None => false,
+            Some("ROLLBACK") if words.all(|word| word != "TO") => false,
+            _ => self.is_open || self.is_manual,
+        };
+        if let Some(set) = MANUAL.captures(&sql) {
+            self.is_manual = ["0", "OFF", "FALSE"].contains(&&set[3]);
+            self.is_open = false;
+        }
+        self.pending.transaction.push((moment, statement));
+        if !self.is_open {
+            self.log.add(self.pending.take());
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.log.add(self.pending.take());
+        (self.is_open, self.is_manual) = (false, false);
+    }
+}
+
+impl Drop for Told {
+    fn drop(&mut self) {
+        self.log.add(self.pending.take());
+    }
+}
+
 /// Reads the statements of a connection to a SQLite file, each after its length. An empty one means
 /// that another connection starts. The app waits for the answer, so none of them can be taken for one
 /// of the next request.
 fn read_told(mut client: TcpStream, log: &Log) -> io::Result<()> {
     client.set_nodelay(true)?;
-    let mut pending = Pending::default();
-    let mut is_open = false;
+    let mut told = Told::new(log);
     let mut length = [0; 4];
     while client.read_exact(&mut length).is_ok() {
         let sql = String::from_utf8_lossy(&read_body(&mut client, length)?).into_owned();
-        let mut words = sql.split_whitespace().map(str::to_uppercase);
-        match words.next().as_deref() {
-            Some("BEGIN") => is_open = true,
-            Some("COMMIT" | "END") | None => is_open = false,
-            Some("ROLLBACK") if words.all(|word| word != "TO") => is_open = false,
-            _ => {}
-        }
-        let moment = log.sent();
-        pending.transaction.push((moment, query(sql, Vec::new())));
-        if !is_open {
-            log.add(pending.take());
-        }
+        told.add(log.sent(), query(sql, Vec::new()));
         client.write_all(&[0])?;
     }
-    log.add(pending.take());
     Ok(())
 }
 
-type Reader<'a> = BufReader<&'a TcpStream>;
-type Writer<'a> = BufWriter<&'a TcpStream>;
+pub type Reader<'a> = BufReader<&'a TcpStream>;
+pub type Writer<'a> = BufWriter<&'a TcpStream>;
 
 /// Every row is a message, and passing them on one by one makes a query with many rows slow.
-fn buffered<'a>(from: &'a TcpStream, to: &'a TcpStream) -> (Reader<'a>, Writer<'a>) {
+pub fn buffered<'a>(from: &'a TcpStream, to: &'a TcpStream) -> (Reader<'a>, Writer<'a>) {
     const SIZE: usize = 64 * 1024;
     (
         BufReader::with_capacity(SIZE, from),

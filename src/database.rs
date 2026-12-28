@@ -9,11 +9,12 @@ use anyhow::{Context, Result, bail};
 use postgres::config::{Host, SslMode};
 use postgres::{Client, Config, NoTls};
 
-use crate::sqlite;
+use crate::{mysql, sqlite};
 
 /// Where the copies for the versions come from.
 pub enum Source {
     Postgres(Box<Server>),
+    Mysql(mysql::Server),
     Sqlite(sqlite::File),
 }
 
@@ -43,7 +44,7 @@ impl Server {
             Some(url) => url.parse().context("can't use copy_to")?,
             None => original.clone(),
         };
-        if !is_local(&server) {
+        if !is_on_this_machine(&server) {
             bail!(
                 "\
 the database runs on another machine, and the copies need a PostgreSQL on this one. Add its address \
@@ -56,9 +57,7 @@ is only read"
         // server only listens on IPv4, as one in Docker often does.
         server.hostaddr(Ipv4Addr::LOCALHOST.into());
 
-        let mut id = DefaultHasher::new();
-        project.hash(&mut id);
-        let id = id.finish();
+        let id = id_of(project);
         let copy = |template| DatabaseCopy::create(&server, copy_name(&name, "data", id), template);
         let data = if copy_to.is_some() {
             dump_to_other_server(&original, &name, &server, || copy("template0"))
@@ -107,15 +106,25 @@ impl Drop for Server {
     }
 }
 
+pub fn id_of(project: &Path) -> u64 {
+    let mut id = DefaultHasher::new();
+    project.hash(&mut id);
+    id.finish()
+}
+
 /// Postgres cuts names off at 63 bytes, and then the versions would share a copy.
-fn copy_name(name: &str, version: &str, id: u64) -> String {
+pub fn copy_name(name: &str, version: &str, id: u64) -> String {
     let name = &name[..name.floor_char_boundary(20)];
     format!("{name}_backend_checker_{version}_{id:x}")
 }
 
-fn is_local(server: &Config) -> bool {
+pub fn is_local(host: &str) -> bool {
+    ["localhost", "127.0.0.1", "::1"].contains(&host)
+}
+
+fn is_on_this_machine(server: &Config) -> bool {
     server.get_hosts().iter().all(|host| match host {
-        Host::Tcp(name) => ["localhost", "127.0.0.1", "::1"].contains(&name.as_str()),
+        Host::Tcp(name) => is_local(name),
         #[cfg(unix)]
         Host::Unix(_) => false,
     })
@@ -156,7 +165,11 @@ fn dump(
     options: &[&str],
 ) -> Result<()> {
     // `pg_dump` can't be older than the server, and the one next to the server never is.
-    let near = if is_local(original) { original } else { server };
+    let near = if is_on_this_machine(original) {
+        original
+    } else {
+        server
+    };
     let mut dump = program("pg_dump", near, original)
         .args(options)
         .arg(name)
@@ -173,27 +186,35 @@ fn dump(
     let dump = dump.wait_with_output()?;
     // If one stops, the other one only says that the connection is gone.
     for (name, output) in [("psql", restore), ("pg_dump", dump)] {
-        let text = String::from_utf8_lossy(&output.stderr);
-        let text = text
-            .lines()
-            .find(|line| line.to_lowercase().contains("error"));
         if !output.status.success() {
-            bail!("{name} failed: {}", text.unwrap_or("it gave no reason"));
+            bail!("{name} failed: {}", reason(&output.stderr));
         }
     }
     Ok(())
 }
 
-/// Runs in the container of the server `near` if it has one, and connects to `server`.
-fn program(name: &str, near: &Config, server: &Config) -> Command {
-    let filter = format!("publish={}", port(near));
+/// The line of a tool's output that says what went wrong.
+pub fn reason(output: &[u8]) -> String {
+    let text = String::from_utf8_lossy(output);
+    let mut lines = text.lines();
+    let reason = lines.find(|line| line.to_lowercase().contains("error"));
+    reason.unwrap_or("it gave no reason").into()
+}
+
+/// The Docker container that has this port on this machine.
+pub fn container(port: u16) -> Option<String> {
+    let filter = format!("publish={port}");
     let containers = Command::new("docker")
         .args(["ps", "--filter", &filter, "--format", "{{.ID}}"])
         .output();
-    let containers = containers.map(|output| String::from_utf8_lossy(&output.stdout).into());
-    let containers: String = containers.unwrap_or_default();
-    let container = containers.lines().next();
-    let mut command = match container {
+    let containers = String::from_utf8_lossy(&containers.ok()?.stdout).into_owned();
+    containers.lines().next().map(String::from)
+}
+
+/// Runs in the container of the server `near` if it has one, and connects to `server`.
+fn program(name: &str, near: &Config, server: &Config) -> Command {
+    let container = container(port(near));
+    let mut command = match &container {
         Some(id) => {
             let mut docker = Command::new("docker");
             docker.args([
@@ -211,11 +232,11 @@ fn program(name: &str, near: &Config, server: &Config) -> Command {
         None => Command::new(name),
     };
     let host = match server.get_hosts().first() {
-        Some(Host::Tcp(name)) if !is_local(server) => name,
+        Some(Host::Tcp(name)) if !is_local(name) => name,
         _ => "127.0.0.1",
     };
     // Inside its own container a server has another port.
-    if container.is_none() || !is_local(server) {
+    if container.is_none() || !is_on_this_machine(server) {
         command.args(["-h", host, "-p", &port(server).to_string()]);
     }
     command.args(["-U", server.get_user().unwrap_or("postgres")]);

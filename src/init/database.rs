@@ -55,16 +55,24 @@ pub fn variables(folder: &Path, above: &[String]) -> Variables {
 pub fn without_copy(
     folder: &Path,
     above: &[String],
-    has_copy: bool,
+    copied: Option<&Place>,
     set: &Variables,
 ) -> Result<Option<String>> {
-    let mut kinds = String::from("mysql2?|mariadb|mongodb|sqlserver|mssql|oracle|libsql");
-    if !has_copy {
+    let has_mysql = copied.is_some_and(Place::is_mysql);
+    let mut kinds = String::from("mongodb|sqlserver|mssql|oracle|libsql");
+    if !has_mysql {
+        kinds += "|mysql2?|mariadb";
+    }
+    if copied.is_none() || has_mysql {
         kinds += "|postgres(ql)?";
     }
     let url = Regex::new(&format!(r"^(jdbc:)?({kinds})[+:]")).unwrap();
     let part = Regex::new(r"^(DB|DATABASE|MYSQL|MARIADB|MONGO(DB)?)_").unwrap();
-    let value = Regex::new(r"^(mysql2?|mariadb|mongodb|3306|27017)$").unwrap();
+    let value = match has_mysql {
+        true => r"^(mongodb|27017)$",
+        false => r"^(mysql2?|mariadb|mongodb|3306|27017)$",
+    };
+    let value = Regex::new(value).unwrap();
     // Such as `TEST_DATABASE_URL`, or the one Prisma needs for migrations.
     let is_other = |name: &str| name.contains("TEST") || name.contains("SHADOW");
     let variables = variables(folder, above)
@@ -89,9 +97,9 @@ pub fn without_copy(
     {
         return Ok(Some("Spring's settings".into()));
     }
-    Ok(match has_copy {
-        true => None,
-        false => in_django_settings(folder, "(mysql|oracle)"),
+    Ok(match copied {
+        Some(_) => None,
+        None => in_django_settings(folder, "(mysql|oracle)"),
     })
 }
 

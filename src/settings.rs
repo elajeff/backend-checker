@@ -8,7 +8,7 @@ use serde::Deserialize;
 
 use crate::database::{Server, Source};
 use crate::init::refuse_without_copy;
-use crate::sqlite;
+use crate::{mysql, sqlite};
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -29,12 +29,19 @@ pub struct Settings {
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Database {
-    /// Of a Postgres database.
+    /// Of a Postgres, MySQL or MariaDB database.
     pub url: Option<String>,
-    /// The Postgres server that gets the copies, if it's another one.
+    /// The server that gets the copies, if it's another one.
     pub copy_to: Option<String>,
     /// Of SQLite, relative to the folder of the app.
     pub file: Option<PathBuf>,
+}
+
+impl Database {
+    pub fn is_mysql(&self) -> bool {
+        let url = self.url.as_deref().unwrap_or_default();
+        url.starts_with("mysql:") || url.starts_with("mariadb:")
+    }
 }
 
 /// The Redis whose empty databases the versions get.
@@ -213,6 +220,11 @@ impl Settings {
         Ok(Some(match (&database.url, &database.file) {
             (Some(url), None) => {
                 let copy_to = database.copy_to.as_deref();
+                if database.is_mysql() {
+                    return Ok(Some(Source::Mysql(mysql::Server::open(
+                        url, copy_to, project,
+                    )?)));
+                }
                 Source::Postgres(Box::new(Server::open(url, copy_to, project)?))
             }
             (None, Some(path)) => Source::Sqlite(sqlite::File::open(path, project)?),
@@ -233,8 +245,8 @@ impl Settings {
             toml::from_str(&text).with_context(|| format!("can't use {}", path.display()))?;
         settings.app.adapt_to(std::env::consts::OS);
         let database = settings.database.as_ref();
-        let is_postgres = database.is_some_and(|database| database.url.is_some());
-        if is_postgres && !(settings.app.uses("{db_port}") && settings.app.uses("{db_name}")) {
+        let has_server = database.is_some_and(|database| database.url.is_some());
+        if has_server && !(settings.app.uses("{db_port}") && settings.app.uses("{db_name}")) {
             // The app would connect to its usual database, and the requests would change it.
             bail!("`start` or `env` has to pass {{db_port}} and {{db_name}} to the app");
         }

@@ -6,7 +6,7 @@ use regex::{Captures, Regex};
 static VALUES: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r#"(?xs)
-        (?<name> "[^"]*")
+        (?<name> "[^"]*" | `[^`]*`)
         | (?<comment> /\*.*?\*/ | --[^\n]*)
         | \b[eE]'(?<escaped>(?:[^'\\]|''|\\.)*)'
         | '(?<text>(?:[^']|'')*)'
