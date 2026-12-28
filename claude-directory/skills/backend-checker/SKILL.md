@@ -20,7 +20,7 @@ Do what the user asked for. If they only typed the command, show the status.
 | To take that back | Delete the entry in `backend-checker.accepted.toml` |
 | To know which commit did it | `backend-checker find <commit before it>` |
 | More requests | Read `backend-checker settings`, then add them to `backend-checker.toml` |
-| Checks after every edit | This plugin only runs when it's asked. Link to https://github.com/elajeff/backend-checker#after-every-ai-edit, where the user can turn them on |
+| Checks after every edit | Say that this plugin only runs when it's asked |
 
 If there's no `backend-checker.toml`, offer to set it up.
 
