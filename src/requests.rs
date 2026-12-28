@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind};
 use std::path::Path;
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -201,7 +201,14 @@ impl Session {
         if self.sockets.get(&label).is_some_and(Socket::is_open) {
             return Ok(answer(101, Vec::new()));
         }
-        let url = self.url.replacen("http", "ws", 1) + &self.fill(path)?;
+        let mut path = self.fill(path)?;
+        let mut login = None;
+        if let Some(complete) = socket::socket_io_path(&path) {
+            path = complete;
+            let sent = request.body.as_ref().map(as_sent);
+            login = Some(self.fill(&sent.unwrap_or_default())?);
+        }
+        let url = self.url.replacen("http", "ws", 1) + &path;
         let mut opening = url.as_str().into_client_request()?;
         // Some apps only take connections from their own pages.
         opening.headers_mut().insert("origin", self.url.parse()?);
@@ -210,7 +217,8 @@ impl Session {
             opening.headers_mut().insert(name, value.parse()?);
         }
         let longest = Duration::from_secs(self.seconds);
-        match socket::open(opening, longest, label.clone(), &self.log, self.hide()) {
+        let hide = self.hide();
+        match socket::open(opening, login, longest, label.clone(), &self.log, hide) {
             Ok((socket, response)) => {
                 self.keep_cookies(request, response.headers());
                 self.sockets.insert(label, socket);
@@ -220,7 +228,7 @@ impl Session {
                 let status = response.status().as_u16();
                 Ok(answer(status, compared(response.headers())))
             }
-            Err(tungstenite::Error::Io(error)) if error.kind() == ErrorKind::TimedOut => {
+            Err(tungstenite::Error::Io(error)) if is_timeout(&error) => {
                 self.unanswered += 1;
                 Ok(broken(format!("no answer within {} seconds", self.seconds)))
             }
@@ -232,7 +240,7 @@ impl Session {
     pub fn send_message(&mut self, request: &Request, message: &Value) -> Result<()> {
         let message = self.fill(&as_sent(message))?;
         if let Some(socket) = self.sockets.get_mut(&request.label()) {
-            socket.send(message);
+            socket.send(message)?;
         }
         Ok(())
     }
@@ -420,6 +428,11 @@ fn without_build(page: &str) -> String {
         Regex::new(parts).unwrap()
     });
     BUILD.replace_all(page, "").into_owned()
+}
+
+/// The name depends on the system.
+fn is_timeout(error: &io::Error) -> bool {
+    [ErrorKind::TimedOut, ErrorKind::WouldBlock].contains(&error.kind())
 }
 
 fn broken(reason: String) -> Answer {
