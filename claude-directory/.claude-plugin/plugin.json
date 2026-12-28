@@ -4,5 +4,6 @@
   "author": { "name": "elajeff" },
   "homepage": "https://github.com/elajeff/backend-checker",
   "repository": "https://github.com/elajeff/backend-checker",
-  "license": "MIT"
+  "license": "MIT",
+  "privacyPolicyUrl": "https://github.com/elajeff/backend-checker/blob/main/claude-directory/README.md#privacy"
 }
