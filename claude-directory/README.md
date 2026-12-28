@@ -23,9 +23,17 @@ It only runs when you ask. Checks after every AI edit need hooks, which this plu
 - It copies the database and only changes the copies. If it finds one it can't copy, such as MySQL, it stops unless you allow it. It doesn't find an address that's written in the code.
 - The new version runs in your project folder, so files that the app writes end up there.
 - In Java, Node and Python, it holds back emails and calls that change something at another service. Calls that only read go through. In other languages everything is really sent, so use test settings there.
-- Copies, reports and saved answers stay in the `.git` folder of your project. Nothing is sent to me.
 
 [Settings](https://github.com/elajeff/backend-checker/blob/main/docs/settings.md) and [limitations](https://github.com/elajeff/backend-checker#limitations) are in the repository.
+
+## Privacy
+
+I don't get any data. The program has no account and no analytics, and it doesn't call a server of mine.
+
+- The copies of your database are on your computer, and have the same personal data as the original.
+- Reports can quote values from answers and queries. They stay in `.git/backend-checker` in your project, and so do saved answers. Delete that folder to remove them.
+- Claude reads the report, so what's in it goes to Anthropic like the rest of your chat.
+- Your app's own calls to other services go through as described above. An AI service or another host that you add to the settings gets what your app sends it.
 
 ## If it doesn't work
 
