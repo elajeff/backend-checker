@@ -3,7 +3,6 @@
 use std::collections::BTreeSet;
 use std::env;
 use std::fs;
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -71,13 +70,7 @@ fn content(bytes: Vec<u8>) -> Value {
         }
         other => {
             let bytes = other.map_or_else(|error| error.into_bytes(), String::into_bytes);
-            let mut hash = DefaultHasher::new();
-            bytes.hash(&mut hash);
-            json!(format!(
-                "{} bytes, {:08x}",
-                bytes.len(),
-                hash.finish() as u32
-            ))
+            values::summary(&bytes).into()
         }
     }
 }

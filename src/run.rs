@@ -103,7 +103,7 @@ impl<'a> Version<'a> {
             None => Vec::new(),
         };
         let redis = settings.redis.as_ref();
-        let redis = redis.map(|redis| Redis::start(&redis.url, folder, name));
+        let redis = redis.map(|redis| Redis::start(&redis.url, folder, name, &log));
         let redis = redis.transpose()?;
         places.extend(
             redis
@@ -203,7 +203,7 @@ impl<'a> Version<'a> {
         let requests = self.settings.sent().take(self.most_requests);
         for (index, request) in requests.enumerate() {
             progress::show(self.name, &format!("request {} of {total}", index + 1));
-            self.log.set_moment(Moment::Request(index));
+            self.go_to(Moment::Request(index))?;
             let sent = Instant::now();
             self.run.answers.push(self.session.send(request)?);
             self.run.times.push(sent.elapsed());
@@ -219,12 +219,20 @@ impl<'a> Version<'a> {
         // Java also tells from another thread which lines ran, so that comes later too.
         sleep(LONG_WAIT);
         self.idle_since = Instant::now();
-        self.log.set_moment(Moment::After(self.idle_since));
+        self.go_to(Moment::After(self.idle_since))?;
         self.log_files(Moment::After(self.idle_since));
         progress::show(self.name, "done");
         let ended = SystemTime::now().duration_since(UNIX_EPOCH)?;
         self.run.started = started.as_secs_f64();
         self.run.seconds = (ended - started).as_secs_f64();
+        Ok(())
+    }
+
+    fn go_to(&mut self, moment: Moment) -> Result<()> {
+        if let Some(redis) = &mut self.redis {
+            redis.catch_up()?;
+        }
+        self.log.set_moment(moment);
         Ok(())
     }
 

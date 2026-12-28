@@ -91,6 +91,53 @@ send = 'GET /empty'
     );
 }
 
+/// Keeps a login for an hour and puts an email in a queue. The answer is always the same.
+const WRITES: &str = "\
+const net = require('net');
+const http = require('http');
+http.createServer((request, answer) => {
+  const redis = net.connect(process.env.REDIS_PORT, '127.0.0.1');
+  const id = require('crypto').randomUUID();
+  const email = JSON.stringify({ to: 'ria', at: Date.now() });
+  const send = (parts) => redis.write(`*${parts.length}\\r\\n` + parts.map((part) => `$${part.length}\\r\\n${part}\\r\\n`).join(''));
+  if (request.url === '/login') {
+    send(['SET', `login:${id}`, 'ria', 'EX', '3600']);
+    send(['EVAL', \"return redis.call('HSET', KEYS[1], 'name', 'welcome', 'data', ARGV[1], 'opts', '{}')\", '1', 'bull:emails:1', email]);
+  } else send(['PING']);
+  let answers = request.url === '/login' ? 2 : 1;
+  redis.on('data', (data) => {
+    answers -= data.toString().split('\\r\\n').length - 1;
+    if (answers === 0) redis.end(() => answer.end('{}'));
+  });
+}).listen(process.env.PORT);
+";
+
+#[test]
+#[ignore = "needs TEST_REDIS_URL and Node"]
+fn compares_what_is_written_to_redis() {
+    let url = std::env::var("TEST_REDIS_URL").expect("TEST_REDIS_URL is not set");
+    let requests = format!("[redis]\nurl = '{url}'\n\n[[request]]\nsend = 'POST /login'\n");
+    let project = Project::new("redis-writes", &requests, "{}");
+    let settings = fs::read_to_string(project.0.join("backend-checker.toml")).unwrap();
+    let settings = settings.replace("env = {", "env = { REDIS_PORT = \"{redis_port}\",");
+    project.write("backend-checker.toml", &settings);
+    project.start_with("start = 'node app.js'");
+    project.write("app.js", WRITES);
+    project.commit("app");
+    let text = printed(&project.check());
+    assert!(text.contains("0 of 1 requests changed"), "{text}");
+
+    let edited = WRITES
+        .replace("3600", "60")
+        .replace("to: 'ria'", "to: 'ola'");
+    project.write("app.js", &edited);
+    let text = printed(&project.run(&["--full"]));
+    let expires = "options: \"EX 3600\" -> \"EX 60\" in Redis SET login:*";
+    assert!(text.contains(expires), "{text}");
+    let email = "data.to: \"ria\" -> \"ola\" in job emails/welcome";
+    assert!(text.contains(email), "{text}");
+}
+
 #[test]
 #[ignore = "needs TEST_REDIS_URL and Node"]
 fn init_finds_redis_and_a_check_says_if_it_is_shared() {

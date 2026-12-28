@@ -2,6 +2,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
 use std::net::{Shutdown, TcpStream};
 use std::path::Path;
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -10,10 +11,12 @@ use anyhow::{Context, Result, bail};
 use percent_encoding::percent_decode_str;
 use ureq::http::Uri;
 
+use crate::log::{Log, Transaction};
+use crate::monitor::Monitor;
 use crate::proxy::Proxy;
 
 /// Says which version a database belongs to, so one that a killed check left behind is used again.
-const OWNER: &str = "backend-checker";
+pub const OWNER: &str = "backend-checker";
 
 /// Most servers have 16.
 const MOST_DATABASES: usize = 64;
@@ -27,6 +30,12 @@ const LONGEST: Duration = Duration::from_secs(5);
 pub struct Redis {
     proxy: Proxy,
     databases: Arc<Databases>,
+    /// Where Redis tells what it runs.
+    monitor: TcpStream,
+    /// For what the check itself sends.
+    server: Connection,
+    /// Gets something each time `monitor` has come to an `ECHO` of the check.
+    caught_up: Receiver<()>,
 }
 
 struct Databases {
@@ -39,8 +48,8 @@ struct Databases {
 }
 
 impl Redis {
-    /// `name` keeps the versions apart that run at the same time.
-    pub fn start(url: &str, folder: &Path, name: &str) -> Result<Self> {
+    /// `name` keeps the versions apart that run at the same time. What the app writes goes into `log`.
+    pub fn start(url: &str, folder: &Path, name: &str, log: &Log) -> Result<Self> {
         let (port, login) = parse(url)?;
         let mut owner = DefaultHasher::new();
         (folder, name).hash(&mut owner);
@@ -50,22 +59,47 @@ impl Redis {
             owner: format!("{:x}", owner.finish()),
             used: Mutex::default(),
         });
+        let mut monitor = databases.connect()?;
+        monitor
+            .ask(&["MONITOR"])
+            .context("can't see what the app writes to Redis")?;
+        monitor.0.get_ref().set_read_timeout(None)?;
+        let (watched, log) = (Arc::clone(&databases), log.clone());
+        let connection = monitor.0.get_ref().try_clone()?;
+        let (has_caught_up, caught_up) = channel();
+        thread::spawn(move || watch(monitor.0, &watched, &log, &has_caught_up));
+        let server = databases.connect()?;
         // Not only when the app connects, so that a problem with the server is reported.
         databases.number("0")?;
         let shared = Arc::clone(&databases);
         let proxy = Proxy::listen(move |client| pass_on(&client, &shared))?;
-        Ok(Self { proxy, databases })
+        Ok(Self {
+            proxy,
+            databases,
+            monitor: connection,
+            server,
+            caught_up,
+        })
     }
 
     pub fn port(&self) -> u16 {
         self.proxy.port
     }
 
+    /// Waits until everything that Redis has run is in the log. On a busy computer that can take
+    /// longer than the app's answer.
+    pub fn catch_up(&mut self) -> Result<()> {
+        self.server.ask(&["ECHO", &self.databases.owner])?;
+        let waited = self.caught_up.recv_timeout(LONGEST);
+        waited.context("Redis stopped telling what the app writes")
+    }
+
     /// Empties the databases again. The app has to be stopped first. Returns whether it ever
     /// connected.
-    pub fn finish(self) -> Result<bool> {
+    pub fn finish(mut self) -> Result<bool> {
         let was_used = self.proxy.finish();
-        let mut server = self.databases.connect()?;
+        let _ = self.monitor.shutdown(Shutdown::Both);
+        let server = &mut self.server;
         for (_, number) in &*self.databases.used.lock().unwrap() {
             server.ask(&["SELECT", &number.to_string()])?;
             server.ask(&["FLUSHDB"])?;
@@ -174,6 +208,36 @@ impl Connection {
             "$" | "_" => Ok(None),
             _ => Ok(Some(text.into())),
         }
+    }
+}
+
+/// Every server lists the commands for all its databases.
+fn watch(
+    mut lines: BufReader<TcpStream>,
+    databases: &Databases,
+    log: &Log,
+    has_caught_up: &Sender<()>,
+) {
+    let mut monitor = Monitor::new(&databases.owner);
+    let echo = format!("\"ECHO\" \"{}\"", databases.owner);
+    let mut line = String::new();
+    while lines.read_line(&mut line).is_ok_and(|length| length > 0) {
+        let is_own = |number| {
+            let used = databases.used.lock().unwrap();
+            used.iter().any(|(_, own)| *own == number)
+        };
+        let written = monitor.statements(&line, is_own);
+        if !written.is_empty() {
+            let moment = log.sent();
+            log.add(written.into_iter().map(|done| Transaction {
+                moment,
+                statements: vec![done],
+            }));
+        }
+        if line.contains(&echo) {
+            let _ = has_caught_up.send(());
+        }
+        line.clear();
     }
 }
 
