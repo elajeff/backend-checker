@@ -278,7 +278,12 @@ fn share_path(from: &Path, to: &Path) -> Result<()> {
         fs::copy(from, to).with_context(|| format!("can't copy {}", from.display()))?;
     } else if !from.is_dir() {
         bail!("{} is in `share` but doesn't exist", from.display());
-    } else if !to.exists() {
+    }
+    // It still points to the old place if the project was moved.
+    if to.is_symlink() && to.canonicalize().ok() != from.canonicalize().ok() {
+        remove_link(to)?;
+    }
+    if from.is_dir() && !to.exists() {
         link_folder(&absolute(from)?, &absolute(to)?)
             .with_context(|| format!("can't link {}", from.display()))?;
     }
@@ -296,9 +301,19 @@ fn link_folder(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
+#[cfg(windows)]
+fn remove_link(link: &Path) -> Result<()> {
+    Ok(fs::remove_dir(link)?)
+}
+
 #[cfg(unix)]
 fn link_folder(from: &Path, to: &Path) -> Result<()> {
     Ok(std::os::unix::fs::symlink(from, to)?)
+}
+
+#[cfg(unix)]
+fn remove_link(link: &Path) -> Result<()> {
+    Ok(fs::remove_file(link)?)
 }
 
 pub fn git(folder: &Path, args: &[&str]) -> Result<String> {

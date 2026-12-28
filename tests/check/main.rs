@@ -413,6 +413,15 @@ fn shares_files_that_are_not_in_git() {
     // pnpm would write through the link into the project's own packages.
     let pnpm = value("pnpm_config_verify_deps_before_run=");
     assert_eq!(pnpm, Some("false"));
+
+    let moved = project.0.with_file_name("shares-moved");
+    let _ = fs::remove_dir_all(&moved);
+    fs::rename(&project.0, &moved).unwrap();
+    let project = Project(moved);
+    let output = project.check();
+    assert!(output.status.success(), "{}", printed(&output));
+    let shared = project.0.join(".git/backend-checker/a/packages/one.txt");
+    assert!(shared.exists());
 }
 
 #[test]
