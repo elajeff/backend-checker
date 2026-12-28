@@ -466,7 +466,6 @@ The database tests read `TEST_DATABASE_URL`, such as `postgresql://postgres:test
 
 - [ ] Try the automatic checks in Antigravity, Gemini CLI and Grok Build
 - [ ] Compare SQLite queries in apps that aren't in Python
-- [ ] Find MySQL and MariaDB in `init`
 - [ ] Downloads for Intel Macs and ARM Linux
 
 ## License
