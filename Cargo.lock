@@ -113,7 +113,7 @@ dependencies = [
 
 [[package]]
 name = "backend-checker"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "ctrlc",
