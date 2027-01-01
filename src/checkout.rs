@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Write;
@@ -55,13 +56,13 @@ pub fn check_out(
         "objects",
     ];
     let objects = git(project, &args)?;
-    if fill(&copy, &objects, &commit).is_err() {
+    if fill(project, &copy, &objects, &commit).is_err() {
         // Such as after a cleanup tool has deleted the empty folders in it.
         if copy.exists() {
             fs::remove_dir_all(&copy)
                 .with_context(|| format!("can't delete {}", copy.display()))?;
         }
-        fill(&copy, &objects, &commit)?;
+        fill(project, &copy, &objects, &commit)?;
     }
 
     let folder = copy.join(subfolder);
@@ -74,16 +75,39 @@ pub fn check_out(
     Ok(folder)
 }
 
-fn fill(copy: &Path, objects: &str, commit: &str) -> Result<()> {
+fn fill(project: &Path, copy: &Path, objects: &str, commit: &str) -> Result<()> {
+    let wanted = line_endings(project);
+    if copy.exists() && line_endings(copy) != wanted {
+        // Git leaves files alone that didn't change between two commits.
+        fs::remove_dir_all(copy)?;
+    }
     if !copy.exists() {
         fs::create_dir(copy)?;
         git(copy, &["init", "--quiet"])?;
+        for (name, value) in &wanted {
+            git(copy, &["config", name, value])?;
+        }
     }
     let alternates = copy.join(".git/objects/info/alternates");
     fs::write(alternates, format!("{objects}\n"))?;
     let checkout = ["checkout", "--quiet", "--force", "--detach", commit];
     git(copy, &checkout)?;
     Ok(())
+}
+
+/// The project can have other settings for them than the ones for all projects, which the copy gets
+/// too.
+fn line_endings(folder: &Path) -> BTreeMap<String, String> {
+    let settings = git(
+        folder,
+        &["config", "--get-regexp", r"^core\.(autocrlf|eol)$"],
+    );
+    // The last one counts, and without any it's an error.
+    let settings = settings.unwrap_or_default();
+    let settings = settings.lines().filter_map(|line| line.split_once(' '));
+    settings
+        .map(|(name, value)| (name.into(), value.into()))
+        .collect()
 }
 
 /// Builds the version in `folder`, unless it's a copy from `check_out` that's already built.

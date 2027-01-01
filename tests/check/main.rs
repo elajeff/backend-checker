@@ -566,6 +566,19 @@ fn runs_after_a_check_that_was_stopped() {
 }
 
 #[test]
+fn checks_out_the_line_endings_of_the_project() {
+    let project = Project::new("line-endings", HEALTH, &item_routes(200));
+    for (setting, text) in [("true", "one\r\ntwo\r\n"), ("false", "one\ntwo\n")] {
+        project.git(&format!("config core.autocrlf {setting}"));
+        project.write("page.txt", text);
+        project.commit(setting);
+        assert!(project.check().status.success());
+        let copy = project.0.join(".git/backend-checker/a/page.txt");
+        assert_eq!(fs::read_to_string(copy).unwrap(), text);
+    }
+}
+
+#[test]
 fn makes_a_damaged_copy_again() {
     let settings = format!("share = [\"packages\"]\n{HEALTH}");
     let project = Project::new("damaged", &settings, &item_routes(200));
