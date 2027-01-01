@@ -21,6 +21,11 @@ pub const OWNER: &str = "backend-checker";
 /// Most servers have 16.
 const MOST_DATABASES: usize = 64;
 
+/// Empties a database and puts the mark back in one step. Without it, another version would take the
+/// database as an empty one.
+const FLUSH: &str = "local done = redis.call('FLUSHDB', unpack(ARGV, 2)) \
+                     redis.call('SET', KEYS[1], ARGV[1]) return done";
+
 /// How long the server can take to answer the check itself.
 const LONGEST: Duration = Duration::from_secs(5);
 
@@ -273,8 +278,15 @@ fn pass_commands(client: &TcpStream, server: &TcpStream, databases: &Databases) 
                 let mapped = databases.number(&wanted).map_err(io::Error::other)?;
                 *number = mapped.to_string().into();
             }
-            // It would empty the project's own databases too.
-            [name, ..] if name.eq_ignore_ascii_case(b"FLUSHALL") => *name = b"FLUSHDB".to_vec(),
+            // `FLUSHALL` would empty the project's own databases too.
+            [name, options @ ..]
+                if name.eq_ignore_ascii_case(b"FLUSHALL")
+                    || name.eq_ignore_ascii_case(b"FLUSHDB") =>
+            {
+                let flush = ["EVAL", FLUSH, "1", OWNER, &databases.owner];
+                let flush = flush.map(|part| part.as_bytes().to_vec());
+                command = [&flush[..], options].concat();
+            }
             _ => {}
         }
         server.write_all(&encode(&command))?;
@@ -322,6 +334,25 @@ fn encode(command: &[Vec<u8>]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "needs TEST_REDIS_URL"]
+    fn keeps_its_database_when_the_app_empties_it() {
+        let url = std::env::var("TEST_REDIS_URL").expect("TEST_REDIS_URL is not set");
+        let start = |name| Redis::start(&url, Path::new("empties"), name, &Log::default()).unwrap();
+        let old = start("old");
+        let mut app = TcpStream::connect(("127.0.0.1", old.port())).unwrap();
+        app.write_all(&encode(&[b"FLUSHALL".to_vec()])).unwrap();
+        let mut answer = [0; 5];
+        app.read_exact(&mut answer).unwrap();
+        assert_eq!(&answer, b"+OK\r\n");
+        let new = start("new");
+        let number = |redis: &Redis| redis.databases.used.lock().unwrap()[0].1;
+        assert_ne!(number(&old), number(&new));
+        drop(app);
+        old.finish().unwrap();
+        new.finish().unwrap();
+    }
 
     #[test]
     fn reads_the_address() {
