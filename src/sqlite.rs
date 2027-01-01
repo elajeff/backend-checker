@@ -44,9 +44,12 @@ impl File {
         let number = self.count.fetch_add(1, Ordering::Relaxed);
         let path = self.copy_for(&format!("{version}{number}"));
         copy(&self.copy_for("data"), &path)?;
+        let replaced = folder.join(&self.path);
+        // It often isn't in Git, and the app can keep other files there too.
+        fs::create_dir_all(replaced.parent().unwrap())?;
         Ok(Copy {
             path,
-            originals: [self.original.clone(), folder.join(&self.path)],
+            originals: [self.original.clone(), replaced],
         })
     }
 
@@ -100,16 +103,17 @@ mod tests {
         fs::create_dir_all(folder.join("data")).unwrap();
         fs::write(folder.join("data/copy.sqlite3"), "notes").unwrap();
         let file = File {
-            path: "app.db".into(),
+            path: "latest/app.db".into(),
             original: folder.join("app.db"),
             copies: folder.clone(),
             count: AtomicUsize::new(0),
         };
-        let copy = || file.copy("new", &folder).unwrap();
+        let copy = || file.copy("new", &folder.join("version")).unwrap();
         let (first, second) = (copy(), copy());
         let path = first.path.clone();
         drop(first);
         assert!(!path.exists());
         assert!(second.path.exists());
+        assert!(folder.join("version/latest").exists());
     }
 }
