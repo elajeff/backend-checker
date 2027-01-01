@@ -13,8 +13,11 @@ static CHANGING: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"(?x)
         (?<id> [0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})
-        | (?<time> (?<year>\d{4})-(?<month>\d\d)-(?<day>\d\d)(?<gap>[T\ ])
-            (?<hour>\d\d):(?<minute>\d\d)(:(?<second>\d\d(\.\d+)?))?(?<zone>Z|[+-]\d\d(:?\d\d)?)?)
+        | (?<time> (?<year>\d{4})[-.](?<month>\d\d)[-.](?<day>\d\d)(?<gap>[T\ _.-])
+            (?<hour>\d\d)[:.-](?<minute>\d\d)([:.-](?<second>\d\d(\.\d+)?))?(?<zone>Z|[+-]\d\d(:?\d\d)?)?)
+        | \b(?<packed>20\d\d[01]\d[0-3]\d[T_-]?[0-2]\d[0-5]\d[0-5]\d)Z?\b
+        | \b(?<word_month>[A-Z][a-z]{2})[a-z]*\.?\ (?<word_day>\d\d?),\ (?<word_year>\d{4}),?\ (at\ )?
+            (?<word_hour>\d\d?)(:(?<word_minute>\d\d))?(:(?<word_second>\d\d))?\s?(?<half>[AaPp])\.?[Mm]\b
         | (?<header_day>\d\d)\ (?<header_month>[A-Z][a-z]{2})\ (?<header_year>\d{4})\ (?<clock>\d\d:\d\d:\d\d)
         | eyJ[\w-]+\.(?<claims>[\w-]+)\.[\w-]+
         | :(?<signed>1[0-9A-Za-z]{5}):[\w-]{43}
@@ -209,12 +212,39 @@ fn seconds(found: &Captures) -> Option<f64> {
             Some(time * 62.0 + DIGITS.find(digit)? as f64)
         });
     }
-    if let Some(clock) = found.name("clock") {
+    let month = |name: &str| {
         const MONTHS: &str = "JanFebMarAprMayJunJulAugSepOctNovDec";
-        let month = MONTHS.find(&found["header_month"])? / 3 + 1;
-        let (year, day) = (&found["header_year"], &found["header_day"]);
-        let text = format!("{year}-{month:02}-{day} {}", clock.as_str());
-        return seconds(&CHANGING.captures(&text)?);
+        Some(MONTHS.find(&found[name])? / 3 + 1)
+    };
+    let usual = |text: String| seconds(&CHANGING.captures(&text)?);
+    if let Some(packed) = found.name("packed") {
+        let digits = packed.as_str().replace(['T', '_', '-'], "");
+        let (date, time) = digits.split_at(8);
+        let (year, month, day) = (&date[..4], &date[4..6], &date[6..]);
+        let (hour, minute, second) = (&time[..2], &time[2..4], &time[4..]);
+        return usual(format!("{year}-{month}-{day} {hour}:{minute}:{second}"));
+    }
+    if let Some(half) = found.name("half") {
+        let (year, month, day) = (
+            &found["word_year"],
+            month("word_month")?,
+            number("word_day")?,
+        );
+        let is_afternoon = half.as_str().eq_ignore_ascii_case("p");
+        let hour = number("word_hour")? % 12.0 + if is_afternoon { 12.0 } else { 0.0 };
+        let minute = number("word_minute").unwrap_or_default();
+        let second = number("word_second").unwrap_or_default();
+        return usual(format!(
+            "{year}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}"
+        ));
+    }
+    if let Some(clock) = found.name("clock") {
+        let (year, month, day) = (
+            &found["header_year"],
+            month("header_month")?,
+            &found["header_day"],
+        );
+        return usual(format!("{year}-{month:02}-{day} {}", clock.as_str()));
     }
     let (year, month, day) = (number("year")?, number("month")?, number("day")?);
     // Counted from March, so the leap day is the last one of the year.
@@ -304,6 +334,11 @@ mod tests {
         assert!(values.same("22 Dec 2026 10:00:01 GMT", "22 Dec 2026 10:00:06 GMT"));
         assert!(!values.same("22 Dec 2026 10:00:01 GMT", "22 Jan 2027 10:00:06 GMT"));
         assert!(values.same("1797933601123", "1797933606123"));
+        // In an address, a file name and a page made with Django.
+        assert!(values.same("/web/20261222100001/", "/web/20261222100006/"));
+        assert!(values.same("a_2026-12-22_10-00-01.csv", "a_2026-12-22_10-00-06.csv"));
+        assert!(values.same("Dec. 22, 2026, 10 a.m.", "Dec. 22, 2026, 10:01 a.m."));
+        assert!(!values.same("Dec. 22, 2026, 10 a.m.", "Dec. 22, 2026, 10 p.m."));
         // A deadline 6 hours from now, and then 24.
         assert!(!values.same("2026-12-22 16:00:01", "2026-12-23 10:00:06"));
         // Written in another way.
