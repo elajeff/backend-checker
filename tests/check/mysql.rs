@@ -12,7 +12,9 @@ class Handler(BaseHTTPRequestHandler):
         rows = []
         if self.path == '/notes':
             db = pymysql.connect(host='127.0.0.1', port=int(os.environ['DB_PORT']), user=os.environ['DB_USER'],
-                password=os.environ['DB_PASSWORD'], database=os.environ['DB_NAME'])
+                password=os.environ['DB_PASSWORD'], database=os.environ['DB_NAME'],
+                # mysql2 3.24 asks for query attributes too, even if the server doesn't offer them.
+                client_flag=1 << 27)
             cursor = db.cursor()
             if self.command == 'POST':
                 cursor.execute('INSERT INTO notes (title) VALUES (%s)', (\"it's\",))

@@ -83,7 +83,8 @@ fn pass_on(mut client: TcpStream, port: u16, names: &Names, log: &Log) -> io::Re
     let mut greeting = read_packet(&mut server)?;
     without_encryption(&mut greeting);
     client.write_all(&greeting)?;
-    let login = read_packet(&mut client)?;
+    let mut login = read_packet(&mut client)?;
+    without_attributes(&mut login);
     if database(&login[HEADER..]).is_some_and(|name| name == names.original.as_bytes()) {
         return client.write_all(&refused(&names.original, login[3] + 1));
     }
@@ -123,6 +124,13 @@ fn without_encryption(greeting: &mut [u8]) {
     const MANY_ROWS: u8 = 1 << 2;
     if greeting[lower] & 1 == 0 {
         greeting[upper + 2 + 1 + 6] &= !MANY_ROWS;
+    }
+}
+
+/// mysql2 3.24 asks for them at login even if the server doesn't offer them, and then sends none.
+fn without_attributes(login: &mut [u8]) {
+    if let Some(features) = login.get_mut(HEADER..HEADER + 4) {
+        features[3] &= !QUERY_ATTRIBUTES.to_le_bytes()[3];
     }
 }
 
