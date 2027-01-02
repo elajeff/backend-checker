@@ -36,6 +36,33 @@ HTTPServer(('127.0.0.1', int(os.environ['PORT'])), Handler).serve_forever()
     project
 }
 
+#[test]
+#[ignore = "needs Python 3.12"]
+fn finds_a_change_next_to_a_python_set() {
+    let app = "\
+import os
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        tags = ', '.join({'bread', 'cake', 'pie', 'rice', 'soup', 'stew'})
+        self.wfile.write(f'Tags: {tags}'.encode())
+
+
+HTTPServer(('127.0.0.1', int(os.environ['PORT'])), Handler).serve_forever()
+";
+    let project = Project::new("python-set", "[[request]]\nsend = \"GET /tags\"\n", "{}");
+    project.start_with(&format!("start = '{} app.py'", python()));
+    project.write("app.py", app);
+    project.commit("python");
+    assert_eq!(project.check().status.code(), Some(0));
+    project.write("app.py", &app.replace("Tags:", "Tgas:"));
+    assert_eq!(project.check().status.code(), Some(1));
+}
+
 /// Every edit has a part that `GET /notes/1` doesn't run.
 #[test]
 #[ignore = "needs Python 3.12"]
