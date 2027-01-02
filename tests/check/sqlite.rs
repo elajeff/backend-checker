@@ -17,7 +17,7 @@ send = 'GET /add'
 
 /// Every request adds a note and answers with all of them. The path of the database is in the code.
 const APP: &str = "\
-import json, os, sqlite3
+import gc, json, os, sqlite3
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -29,7 +29,11 @@ class Handler(BaseHTTPRequestHandler):
             with db:
                 db.execute('INSERT INTO notes VALUES (?)', ('new',))
             notes = db.execute('SELECT * FROM notes').fetchall()
-            db.close()
+            # It's only closed by the garbage collector, as in a cycle with an exception.
+            cycle = [db]
+            cycle.append(cycle)
+            del db, cycle
+            gc.collect()
         self.send_response(200)
         self.end_headers()
         self.wfile.write(json.dumps(notes).encode())
