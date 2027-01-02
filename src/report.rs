@@ -419,6 +419,7 @@ mod tests {
             what: what.into(),
             text: text.into(),
             whole: String::new(),
+            at: None,
             is_call: false,
         }
     }

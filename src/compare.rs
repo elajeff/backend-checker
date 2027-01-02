@@ -34,6 +34,9 @@ pub struct Difference {
     pub text: String,
     /// The place with positions in lists, and the values without anything cut off.
     pub whole: String,
+    /// Which part of a longer text it is, counted in the old one. Without it, parts were added or
+    /// removed.
+    pub at: Option<usize>,
     /// It's about a call to another service and not about a query.
     pub is_call: bool,
 }
@@ -88,6 +91,7 @@ impl Difference {
             place,
             text,
             whole,
+            at: None,
             is_call: false,
         }
     }
@@ -114,6 +118,7 @@ impl Difference {
             text: format!("{count:+}x {shape}"),
             whole: format!("{count:+}x"),
             place: shape,
+            at: None,
             is_call: false,
         }
     }
@@ -171,7 +176,10 @@ pub fn changed(settings: &Settings, unchanged: Runs, old: Runs, new: Runs) -> Ve
     {
         let again = again.get(index).map_or(&[][..], Vec::as_slice);
         changes.retain(|change| {
-            noise.iter().all(|other| other.place != change.place)
+            let is_noise = |other: &Difference| {
+                other.place == change.place && (other.at.is_none() || other.at == change.at)
+            };
+            !noise.iter().any(is_noise)
                 && !random.contains(&change.place)
                 && (!is_unsure(change) || again.iter().any(|other| other.what == change.what))
         });
@@ -459,6 +467,7 @@ fn other_values(
                 statement: shape.into(),
             },
             whole,
+            at: None,
             is_call,
         };
         if !found.contains(&difference) {
@@ -468,9 +477,13 @@ fn other_values(
     for (old, new) in left.iter().zip(&new) {
         if is_call {
             for field in answers::bodies(&old[0], &new[0], values) {
-                // With the position in a list, so one random item doesn't hide the others.
+                // With the position in a list or text, so one random part doesn't hide the others.
                 let name = field.text.split([':', ' ']).next().unwrap_or_default();
-                add(name, &field.what, field.text.clone(), field.whole);
+                let name = match field.at {
+                    Some(at) => format!("{name} {at}"),
+                    None => name.into(),
+                };
+                add(&name, &field.what, field.text.clone(), field.whole);
             }
             continue;
         }
@@ -616,11 +629,41 @@ mod tests {
         assert_eq!(background, HashSet::from(["DELETE FROM sessions".into()]));
     }
 
+    #[test]
+    fn a_random_token_does_not_hide_the_rest_of_the_page() {
+        let page = |title: &str, token: &str, notes: &str| {
+            let body = format!(
+                "<h1>{title}</h1>\n<form>\n<input name=\"token\" value=\"{token}\">\n</form>\n{notes}"
+            );
+            let answer = Answer {
+                status: Some(200),
+                body,
+                ..Answer::default()
+            };
+            Run {
+                answers: vec![answer, Answer::default()],
+                ..Run::default()
+            }
+        };
+        let note = "<p>First</p>";
+        let old = [&page("Notes", "Xq3", note), &page("Notes", "b9K", note)];
+        let same = [&page("Notes", "Zt7", note), &page("Notes", "mW2", note)];
+        assert_eq!(changes(old, same), []);
+        let more = "<p>New</p><p>First</p>";
+        let new = [&page("Noets", "Zt7", more), &page("Noets", "mW2", more)];
+        let expected = [
+            r#"answer: "<h1>Notes" -> "<h1>Noets""#,
+            r#"answer: "" -> "<p>New</p>""#,
+        ];
+        let expected = expected.map(String::from).to_vec();
+        assert_eq!(changes(old, new), [(0, expected)]);
+    }
+
     /// The changes of every request, after its position.
     fn changes(old: Runs, new: Runs) -> Vec<(usize, Vec<String>)> {
         let settings = "request = [{ send = 'GET /a' }, { send = 'GET /b' }]\n[app]\nstart = ''";
         let settings: Settings = toml::from_str(settings).unwrap();
-        let changed = changed(&settings, [old[0]; 2], old, new);
+        let changed = changed(&settings, old, old, new);
         let changed = changed.into_iter();
         changed
             .map(|request| (request.index, texts(request.changes)))

@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
 use serde_json::Value;
 
@@ -120,6 +121,10 @@ fn json(path: &str, old: &Value, new: &Value, values: &mut Values, found: &mut V
             }
         }
         (Value::Array(old), Value::Array(new)) => lists(path, old, new, values, found),
+        // A file such as a PDF isn't a text, and its parts are in other places every time.
+        (Value::String(old), Value::String(new)) if !old.contains(char::REPLACEMENT_CHARACTER) => {
+            texts(name, old, new, values, found)
+        }
         _ if !values.same(&old.to_string(), &new.to_string()) => {
             let (old, new) = (old.to_string(), new.to_string());
             let text = format!("{name}: {}", change(&old, &new));
@@ -127,6 +132,109 @@ fn json(path: &str, old: &Value, new: &Value, values: &mut Values, found: &mut V
         }
         _ => {}
     }
+}
+
+/// Line by line, and tag by tag in a page. As one value, a page with a form token that's different
+/// every time would hide every change to the rest of it.
+fn texts(name: &str, old: &str, new: &str, values: &mut Values, found: &mut Vec<Difference>) {
+    if values.same(old, new) {
+        return;
+    }
+    let (old, new) = (pieces(old), pieces(new));
+    for (old_range, new_range) in aligned(&old, &new) {
+        let one_by_one = old_range.len() == new_range.len();
+        let parts: Vec<_> = match one_by_one {
+            true => old_range
+                .zip(new_range)
+                .map(|(at, other)| (Some(at), old[at].to_string(), new[other].to_string()))
+                .collect(),
+            false => vec![(None, old[old_range].concat(), new[new_range].concat())],
+        };
+        for (at, old, new) in parts {
+            if values.same(&old, &new) {
+                continue;
+            }
+            let (old, new) = (Value::from(old).to_string(), Value::from(new).to_string());
+            let text = format!("{name}: {}", change(&old, &new));
+            found.push(Difference {
+                at,
+                ..Difference::new(name, "", text).with_values(&old, &new)
+            });
+        }
+    }
+}
+
+fn pieces(text: &str) -> Vec<&str> {
+    let lines = text.split_inclusive('\n');
+    let mut pieces = Vec::new();
+    for mut line in lines {
+        while let Some(tag) = line
+            .char_indices()
+            .skip(1)
+            .find(|(_, letter)| *letter == '<')
+        {
+            let (piece, rest) = line.split_at(tag.0);
+            pieces.push(piece);
+            line = rest;
+        }
+        pieces.push(line);
+    }
+    pieces
+}
+
+/// The positions of the pieces that belong together: each one that's in both texts, and what's
+/// between two of those.
+fn aligned(old: &[&str], new: &[&str]) -> Vec<(Range<usize>, Range<usize>)> {
+    // Above this it would take too much time and memory.
+    const MOST_PAIRS: usize = 4_000_000;
+    let masked =
+        |pieces: &[&str]| -> Vec<_> { pieces.iter().map(|text| values::masked(text)).collect() };
+    let (left, right) = (masked(old), masked(new));
+    let same = |(old, new): &(&String, &String)| old == new;
+    let start = left.iter().zip(&right).take_while(same).count();
+    let after_start = left[start..].iter().rev().zip(right[start..].iter().rev());
+    let end = after_start.take_while(same).count();
+    let (old_end, new_end) = (left.len() - end, right.len() - end);
+    let (rows, columns) = (old_end - start, new_end - start);
+
+    let mut pairs: Vec<_> = (0..start).map(|at| (at, at)).collect();
+    if rows * columns <= MOST_PAIRS {
+        // How many pieces can still be paired from each position on.
+        let mut longest = vec![vec![0u32; columns + 1]; rows + 1];
+        for row in (0..rows).rev() {
+            for column in (0..columns).rev() {
+                longest[row][column] = match left[start + row] == right[start + column] {
+                    true => longest[row + 1][column + 1] + 1,
+                    false => longest[row + 1][column].max(longest[row][column + 1]),
+                };
+            }
+        }
+        let (mut row, mut column) = (0, 0);
+        while row < rows && column < columns {
+            if left[start + row] == right[start + column] {
+                pairs.push((start + row, start + column));
+                (row, column) = (row + 1, column + 1);
+            } else if longest[row + 1][column] >= longest[row][column + 1] {
+                row += 1;
+            } else {
+                column += 1;
+            }
+        }
+    }
+    pairs.extend((0..end).map(|at| (old_end + at, new_end + at)));
+
+    let mut ranges = Vec::new();
+    let (mut old_at, mut new_at) = (0, 0);
+    for (row, column) in pairs.into_iter().chain([(old.len(), new.len())]) {
+        if row > old_at || column > new_at {
+            ranges.push((old_at..row, new_at..column));
+        }
+        if row < old.len() {
+            ranges.push((row..row + 1, column..column + 1));
+        }
+        (old_at, new_at) = (row + 1, column + 1);
+    }
+    ranges
 }
 
 /// Comparing two lists goes through many pairs of items, so their texts are only made once.
@@ -370,7 +478,11 @@ mod tests {
         );
         assert_eq!(
             bodies("<p>old</p>", "<p>new</p>"),
-            [r#"answer: "<p>old</p>" -> "<p>new</p>""#]
+            [r#"answer: "<p>old" -> "<p>new""#]
+        );
+        assert_eq!(
+            bodies("%PDF \u{fffd}\n1\n2", "%PDF \u{fffd}\n3\n4").len(),
+            1
         );
         let long = "a line of code, ".repeat(10);
         assert_eq!(
