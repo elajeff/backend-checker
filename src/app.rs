@@ -93,6 +93,8 @@ impl RunningApp {
         command
             .current_dir(folder)
             .envs(NO_INSTALL)
+            // Otherwise Python has the texts in a set in another order every time it starts.
+            .env("PYTHONHASHSEED", "0")
             .envs(app.env.iter().map(|(name, value)| (name, fill(value))))
             .envs(env.iter().map(|(name, value)| {
                 let filled = value.to_str().map(|value| fill(value).into());
