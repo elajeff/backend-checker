@@ -410,7 +410,7 @@ fn first_shape(transaction: &Transaction) -> Option<String> {
 
 /// Statements that were sent more or less often, or with other values.
 fn statements(old: &[Statement], new: &[Statement], values: &mut Values) -> Vec<Difference> {
-    let mut sent = BTreeMap::<String, [Vec<Vec<String>>; 2]>::new();
+    let mut sent = BTreeMap::<String, [Vec<Vec<Vec<String>>>; 2]>::new();
     let mut calls = HashSet::new();
     for (version, statements) in [old, new].into_iter().enumerate() {
         for statement in statements {
@@ -441,15 +441,15 @@ fn statements(old: &[Statement], new: &[Statement], values: &mut Values) -> Vec<
 fn other_values(
     shape: &str,
     is_call: bool,
-    old: Vec<Vec<String>>,
-    mut new: Vec<Vec<String>>,
+    old: Vec<Vec<Vec<String>>>,
+    mut new: Vec<Vec<Vec<String>>>,
     values: &mut Values,
 ) -> Vec<Difference> {
     // Some apps send statements at the same time, so they can come in another order.
     let mut left = Vec::new();
     for sent in old {
-        let same = |other: &Vec<String>| {
-            sent.len() == other.len() && sent.iter().zip(other).all(|(a, b)| values.same(a, b))
+        let same = |other: &Vec<Vec<String>>| {
+            sent.len() == other.len() && sent.iter().zip(other).all(|(a, b)| values.same_list(a, b))
         };
         match new.iter().position(same) {
             Some(position) => drop(new.remove(position)),
@@ -476,7 +476,7 @@ fn other_values(
     };
     for (old, new) in left.iter().zip(&new) {
         if is_call {
-            for field in answers::bodies(&old[0], &new[0], values) {
+            for field in answers::bodies(&old[0][0], &new[0][0], values) {
                 // With the position in a list or text, so one random part doesn't hide the others.
                 let name = field.text.split([':', ' ']).next().unwrap_or_default();
                 let name = match field.at {
@@ -488,11 +488,13 @@ fn other_values(
             continue;
         }
         for index in 0..old.len().max(new.len()) {
-            let value = |sent: &[String]| sent.get(index).cloned().unwrap_or("nothing".into());
+            let value =
+                |sent: &[Vec<String>]| sent.get(index).cloned().unwrap_or(vec!["nothing".into()]);
             let (old, new) = (value(old), value(new));
-            if values.same(&old, &new) {
+            if values.same_list(&old, &new) {
                 continue;
             }
+            let (old, new) = (old.join(", "), new.join(", "));
             let name = format!("value {}", index + 1);
             let change = format!("{name}: {}", change(&old, &new)).replace('\n', "\\n");
             add(&name, &name, change, format!("{old} -> {new}"));
@@ -582,6 +584,16 @@ mod tests {
                 &[statement(sql, &["f", "2"]), first]
             ),
             ["value 1: t -> f in UPDATE notes SET pinned = ? WHERE id = ?"]
+        );
+        let sql = "SELECT * FROM notes WHERE id IN ($1, $2) LIMIT 5";
+        let list = |ids: &[&str]| [statement(sql, ids)];
+        assert_eq!(
+            compared(&list(&["1", "2"]), &list(&["2", "1"])),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            compared(&list(&["1", "2"]), &list(&["3", "1"])),
+            ["value 1: 1, 2 -> 3, 1 in SELECT * FROM notes WHERE id IN (?) LIMIT ?"]
         );
     }
 

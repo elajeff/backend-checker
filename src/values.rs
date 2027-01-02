@@ -62,6 +62,22 @@ impl<'a> Values<'a> {
         same
     }
 
+    /// For one value, or the ones in an `IN` list. Their order has no meaning, and it can be another
+    /// one in every run.
+    pub fn same_list(&mut self, old: &[String], new: &[String]) -> bool {
+        if let ([old], [new]) = (old, new) {
+            return self.same(old, new);
+        }
+        let mut left: Vec<_> = new.iter().collect();
+        let mut is_there = |value: &String| {
+            let fits = |other: &&String| self.fits(value, other, &mut Vec::new());
+            let equal = left.iter().position(|other| *other == value);
+            let found = equal.or_else(|| left.iter().position(fits));
+            found.map(|index| left.swap_remove(index)).is_some()
+        };
+        old.len() == new.len() && old.iter().all(&mut is_there)
+    }
+
     fn fits(&self, old: &str, new: &str, pairs: &mut Vec<(String, String)>) -> bool {
         if old == new {
             return true;
