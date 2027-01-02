@@ -73,6 +73,9 @@ class Statements:
     # Some apps open the file for every request, and Windows runs out of sockets if each time gets a
     # new one.
     free = []
+    # Python closes a socket that it collects together with its connection, and then the next one
+    # would get a closed one from `free`.
+    sockets = []
 
     def __init__(self, port):
         import socket
@@ -82,6 +85,7 @@ class Statements:
         except IndexError:
             self.socket = socket.create_connection(("127.0.0.1", port))
             self.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            self.sockets.append(self.socket)
         # The connection before could have left a transaction open.
         self("")
 
