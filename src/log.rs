@@ -58,10 +58,10 @@ impl Statement {
         }
     }
 
-    pub fn values(&self) -> Vec<String> {
+    pub fn values(&self) -> Vec<Vec<String>> {
         match self.kind {
             Kind::Query => sql::values(&self.sql, &self.parameters),
-            Kind::Passed | Kind::Held => self.parameters.clone(),
+            Kind::Passed | Kind::Held => vec![self.parameters.clone()],
         }
     }
 }

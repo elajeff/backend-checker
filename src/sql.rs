@@ -17,6 +17,7 @@ static VALUES: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 static LISTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\(\s*\?(\s*,\s*\?)+\s*\)").unwrap());
+static IN_LISTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bIN\s*\([^()]*\)").unwrap());
 // Django, GORM and Sequelize name their savepoints differently in every run, and Django its cursors.
 static NAMES: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"^((?:RELEASE |ROLLBACK TO )?SAVEPOINT|DECLARE|FETCH .*FROM|CLOSE) ("[^"]*"|\S+)"#)
@@ -46,9 +47,9 @@ pub fn shape(sql: &str) -> Option<String> {
     (!by_driver).then(|| NAMES.replace(shape, "$1 ?").to_string())
 }
 
-/// The values that `shape` takes out, in the same order.
-pub fn values(sql: &str, parameters: &[String]) -> Vec<String> {
-    let value = |found: Captures| {
+/// The values that `shape` takes out, in the same order. The ones in an `IN` list are together.
+pub fn values(sql: &str, parameters: &[String]) -> Vec<Vec<String>> {
+    let value = |found: &Captures| {
         if found.name("name").is_some() || found.name("comment").is_some() {
             return None;
         }
@@ -60,7 +61,20 @@ pub fn values(sql: &str, parameters: &[String]) -> Vec<String> {
         });
         Some(parameter.cloned().unwrap_or_else(|| found[0].to_string()))
     };
-    VALUES.captures_iter(sql).filter_map(value).collect()
+    let lists: Vec<_> = IN_LISTS.find_iter(sql).map(|list| list.range()).collect();
+    let mut values = Vec::<Vec<String>>::new();
+    let mut last_list = None;
+    for found in VALUES.captures_iter(sql) {
+        let Some(value) = value(&found) else { continue };
+        let start = found.get(0).unwrap().start();
+        let list = lists.iter().position(|list| list.contains(&start));
+        match values.last_mut() {
+            Some(values) if list.is_some() && list == last_list => values.push(value),
+            _ => values.push(vec![value]),
+        }
+        last_list = list;
+    }
+    values
 }
 
 #[cfg(test)]
@@ -72,7 +86,12 @@ mod tests {
         let sql = "SELECT 'it''s', $2 FROM \"Tag 2\" WHERE id = $1 LIMIT 5 -- 7";
         assert_eq!(
             values(sql, &["a".into(), "b".into()]),
-            ["it's", "b", "a", "5"]
+            [["it's"], ["b"], ["a"], ["5"]]
+        );
+        let sql = "SELECT 7 FROM a WHERE b IN ($1::UUID, $2::UUID) AND c IN (3)";
+        assert_eq!(
+            values(sql, &["a".into(), "b".into()]),
+            [vec!["7"], vec!["a", "b"], vec!["3"]]
         );
     }
 

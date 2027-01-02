@@ -456,7 +456,7 @@ mod tests {
         );
         assert_eq!(
             sql::values(&written, &["1".into(), "x".into()]),
-            ["it's", "say \"no\"", "1", "x"]
+            [["it's"], ["say \"no\""], ["1"], ["x"]]
         );
     }
 
